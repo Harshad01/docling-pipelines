@@ -3,7 +3,6 @@
 
 """Utility functions and helpers shared across docpipe operators."""
 
-import datetime
 import hashlib
 import importlib.util
 import io
@@ -15,6 +14,7 @@ import threading
 import zipfile
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -576,7 +576,7 @@ class OperatorUtils:
         if not epoch_ms:
             return None
         try:
-            dt = datetime.datetime.fromtimestamp(epoch_ms / 1000, tz=datetime.UTC)
+            dt = datetime.fromtimestamp(epoch_ms / 1000, tz=UTC)
             return dt.strftime("%Y-%m-%dT%H:%M:%SZ")
         except (ValueError, TypeError, OverflowError) as e:
             logger.error("Failed to convert epoch milliseconds to ISO8601: %s", e)

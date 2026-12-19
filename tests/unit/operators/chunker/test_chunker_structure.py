@@ -46,7 +46,7 @@ def _operator(**config) -> ChunkerOperator:
 
 
 def _rows(*, names: list[str], json_values: list[str | None] | None = None, with_json_column: bool = True) -> pa.Table:
-    columns = {
+    columns: dict[str, list] = {
         "id": names,
         "name": names,
         "content": [doclang(name) if name.endswith((".pdf", ".docx")) else "# Heading\n\nSome text." for name in names],

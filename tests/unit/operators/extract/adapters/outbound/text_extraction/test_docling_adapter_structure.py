@@ -5,6 +5,7 @@
 
 import math
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -111,7 +112,7 @@ class TestLibraryConfidence:
         assert result.get(CONFIDENCE) is None
 
 
-def _pdf_options(*, config: dict) -> object | None:
+def _pdf_options(*, config: dict) -> Any:
     """The PDF pipeline options the adapter hands to the converter, or None when it hands none."""
     adapter = DoclingAdapter(config={"max_workers": 1, "use_processes": False, **config})
     with patch.object(OperatorUtils, "extract_content", return_value={SUCCESS: True, "metadata": {}}) as extract:
