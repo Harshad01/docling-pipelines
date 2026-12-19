@@ -21,7 +21,7 @@ from docpipe.core.constants.constants import DocpipeConstants, ExecutionStatus, 
 from docpipe.core.constants.operator_constants import OperatorConstants
 from docpipe.core.job_management.domain.models.node_stats import NodeMetadataItem
 from docpipe.core.operators.abstract_operator import AbstractOperator
-from docpipe.core.operators.docling_confidence import DOCLING_CONFIDENCE_TYPE, record_low_quality_document
+from docpipe.core.operators.docling_confidence import record_low_quality_document, set_confidence_column
 from docpipe.core.operators.functional.doc_id_hash import DocIdHashOperator
 from docpipe.core.operators.operator_utils import OperatorUtils, format_failed_docs_summary
 from docpipe.utils.data.transform import TransformUtils
@@ -464,10 +464,8 @@ class TextExtractionPort(ABC):
                 table=table, name=OperatorConstants.Columns.PAGES_PROCESSED, content=doc_pages_processed
             )
 
-        # The column is always added with its explicit type, so a batch without reports still concatenates
-        table = table.append_column(
-            OperatorConstants.Columns.DOCLING_CONFIDENCE, pa.array(docling_confidences, type=DOCLING_CONFIDENCE_TYPE)
-        )
+        # The column is always written with its explicit type, so a batch without reports still concatenates
+        table = set_confidence_column(table=table, values=docling_confidences)
 
         # Generate document hash IDs
         logger.info("Generating hash id and adding it to table")

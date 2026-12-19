@@ -124,7 +124,7 @@ from docpipe.core.job_management.adapters.config import get_default_factory
 from docpipe.core.job_management.adapters.stores.json.json_job_stats_store import JsonJobStatsStore
 from docpipe.core.job_management.domain.models.node_stats import NodeMetadataItem, NodeStats
 from docpipe.core.operators.abstract_operator import AbstractOperator, OperatorCategory
-from docpipe.core.operators.docling_confidence import DOCLING_CONFIDENCE_TYPE, record_low_quality_document
+from docpipe.core.operators.docling_confidence import record_low_quality_document, set_confidence_column
 from docpipe.core.operators.extract.adapters.outbound.factories.entity_extraction_adapter_factory import (
     EntityExtractionAdapterFactory,
 )
@@ -1247,9 +1247,7 @@ class ExtractOperator(AbstractOperator):  # type: ignore[misc]
         )
 
         # Same column and explicit type as the non-streaming path, so batches without reports still concatenate
-        table = table.append_column(
-            OperatorConstants.Columns.DOCLING_CONFIDENCE, pa.array(docling_confidences, type=DOCLING_CONFIDENCE_TYPE)
-        )
+        table = set_confidence_column(table=table, values=docling_confidences)
 
         # Generate doc_id_hash
         logger.info("Generating hash id and adding it to table")

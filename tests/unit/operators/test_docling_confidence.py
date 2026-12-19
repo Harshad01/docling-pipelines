@@ -128,12 +128,31 @@ class TestRecordLowQualityDocument:
 
 
 class TestUnusableValuesNeverRaise:
-    @pytest.mark.parametrize("value", ["abc", [1], {"a": 1}, math.inf, -math.inf, math.nan])
+    @pytest.mark.parametrize("value", ["abc", [1], {"a": 1}, math.inf, -math.inf, math.nan, 10**400])
     def test_serve_score_that_is_not_a_finite_number_becomes_null(self, value):
         confidence = from_serve_response(confidence={"mean_grade": "good", "layout_score": value})
 
         assert confidence["layout_score"] is None
         assert confidence["mean_grade"] == "good"
+
+    @pytest.mark.parametrize("page_key", ["2147483648", "-2147483649"])
+    def test_serve_page_key_outside_int32_is_skipped_and_arrow_safe(self, page_key):
+        confidence = from_serve_response(
+            confidence={"low_grade": "fair", "pages": {page_key: {"low_grade": "poor"}, "1": {"low_grade": "good"}}}
+        )
+
+        assert [page["page_no"] for page in confidence["pages"]] == [1]
+        pa.array([confidence], type=DOCLING_CONFIDENCE_TYPE)
+
+    def test_library_report_with_out_of_range_page_and_score_is_arrow_safe(self):
+        page = SimpleNamespace(parse_score=10**400, ocr_score=0.5, low_grade="good")
+        report = SimpleNamespace(pages={1: page, 2147483648: page, -2147483649: page}, mean_score=10**400)
+
+        confidence = from_library_report(report=report)
+
+        assert [(p["page_no"], p["parse_score"], p["ocr_score"]) for p in confidence["pages"]] == [(1, None, 0.5)]
+        assert confidence["mean_score"] is None
+        pa.array([confidence], type=DOCLING_CONFIDENCE_TYPE)
 
     def test_serve_confidence_with_garbled_pages_keeps_the_rest(self):
         confidence = from_serve_response(

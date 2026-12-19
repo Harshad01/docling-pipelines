@@ -127,6 +127,53 @@ class TestConfidenceColumn:
         assert text_only.schema.field(CONFIDENCE).type == streaming.schema.field(CONFIDENCE).type
         assert text_only[CONFIDENCE].to_pylist() == streaming[CONFIDENCE].to_pylist()
 
+    @pytest.mark.parametrize("with_entities", [False, True], ids=["text_only", "streaming_text_and_entities"])
+    def test_pre_existing_confidence_column_is_replaced_not_duplicated(self, with_entities):
+        results = {
+            "a.pdf": _extracted(text="A", confidence=_confidence(low_grade="good")),
+            "b.pdf": _extracted(text="B", confidence=_confidence(low_grade="fair", pages=2)),
+        }
+        input_table = _table(names=["a.pdf", "b.pdf"]).append_column(CONFIDENCE, pa.nulls(2, type=pa.null()))
+        operator = _operator(with_entities=with_entities, results=results)
+
+        table = operator.transform(input_table)[0][0]
+
+        assert table.column_names.count(CONFIDENCE) == 1
+        assert table.schema.field(CONFIDENCE).type == DOCLING_CONFIDENCE_TYPE
+        a_conf, b_conf = table[CONFIDENCE].to_pylist()
+        assert (a_conf["low_grade"], len(a_conf["pages"])) == ("good", 1)
+        assert (b_conf["low_grade"], len(b_conf["pages"])) == ("fair", 2)
+
+    @pytest.mark.parametrize(
+        ("layout_score", "page_key"),
+        [
+            pytest.param(10**400, None, id="score_overflow"),
+            pytest.param(None, "2147483648", id="page_key_above_int32"),
+            pytest.param(10**400, "2147483648", id="both"),
+        ],
+    )
+    @pytest.mark.parametrize("with_entities", [False, True], ids=["text_only", "streaming_text_and_entities"])
+    def test_out_of_range_confidence_values_keep_both_rows(self, with_entities, layout_score, page_key):
+        bad_response = load_result("invoice.pdf")
+        if layout_score is not None:
+            bad_response["confidence"]["layout_score"] = layout_score
+        if page_key is not None:
+            bad_response["confidence"]["pages"][page_key] = {"low_grade": "poor"}
+        responses = {"invoice.pdf": bad_response, "contract.pdf": load_result("contract.pdf")}
+
+        with _serve_operator(responses=responses, with_entities=with_entities) as operator:
+            tables, metadata = operator.transform(_table(names=["invoice.pdf", "contract.pdf"]))
+
+        table = tables[0]
+        assert metadata[Metrics.External.FAILED_DOCS_COUNT] == 0
+        assert table["name"].to_pylist() == ["invoice.pdf", "contract.pdf"]
+        assert table.schema.field(CONFIDENCE).type == DOCLING_CONFIDENCE_TYPE
+        bad_conf, good_conf = table[CONFIDENCE].to_pylist()
+        if layout_score is not None:
+            assert bad_conf["layout_score"] is None
+        assert [page["page_no"] for page in bad_conf["pages"]] == [1]
+        assert good_conf["low_grade"] == load_result("contract.pdf")["confidence"]["low_grade"]
+
 
 @pytest.mark.unit
 class TestLowQualityCount:
@@ -170,22 +217,40 @@ class TestLowQualityCount:
 
 
 @contextmanager
-def _serve_operator(*, responses: dict[str, dict]) -> Iterator[ExtractOperator]:
+def _serve_operator(*, responses: dict[str, dict], with_entities: bool = False) -> Iterator[ExtractOperator]:
     """An operator on the docling_serve provider (JSON requested) whose server answers from `responses`."""
-    config = {
+    config: dict = {
         "text_extraction": {
             "provider": "docling_serve",
             "provider_config": {"base_url": "http://serve", "additional_formats": ["json"]},
         },
         "max_workers": 1,
     }
+    if with_entities:
+        config["entity_extraction"] = {
+            "provider": "litellm",
+            "provider_config": {
+                "model_id": "openai/llama3.2",
+                "api_base": "http://localhost:11434/v1",
+                "api_key": "t",
+            },  # pragma: allowlist secret
+            "custom_schema": {"title": "string"},
+        }
     client = MagicMock()
     client.process_document.side_effect = lambda *, filename, **kw: responses[filename]
-    with patch(
-        "docpipe.core.operators.extract.adapters.outbound.text_extraction.docling_serve_adapter.DoclingServeClient",
-        return_value=client,
+    with (
+        patch(
+            "docpipe.core.operators.extract.adapters.outbound.text_extraction.docling_serve_adapter.DoclingServeClient",
+            return_value=client,
+        ),
+        patch.object(LiteLLMLLMClient, "__init__", return_value=None),
     ):
-        yield ExtractOperator(config=config)
+        operator = ExtractOperator(config=config)
+        if with_entities:
+            operator.entity_adapter.extract_entities_single = MagicMock(
+                return_value={"success": True, "entities": {"title": "t"}, "error": None}
+            )
+        yield operator
 
 
 def _without_json(*, name: str) -> dict:
