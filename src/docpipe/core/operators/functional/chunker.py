@@ -1285,23 +1285,31 @@ class ChunkerOperator(AbstractOperator):
         return self._is_local_docling_chunking() and OperatorConstants.Columns.CONTENT_JSON in row
 
     def _split_document(
-        self, *, doc: dict[str, Any], content: str, doc_name: str, metadata: dict[str, Any]
+        self, *, doc: dict[str, Any], content: str | None, doc_name: str, metadata: dict[str, Any]
     ) -> list[Document]:
-        """Chunk the row's Docling JSON document when it has a loadable one, else the document column as before."""
-        raw_json = doc.get(OperatorConstants.Columns.CONTENT_JSON) if self._reads_structure(row=doc) else None
-        if not raw_json:
-            return self._split_text(content=content, doc_name=doc_name)
+        """Chunk the row's Docling JSON document when it has a loadable one, else the document column as before.
 
-        counters = (Metrics.External.STRUCTURE_DOCS, Metrics.External.STRUCTURE_UNPARSED_DOCS)
-        for counter in counters:
-            metadata.setdefault(counter, 0)
-        structured_document = self._load_docling_json(raw_json=raw_json)
+        A JSON value that is present but empty or invalid counts as unloadable. The document column may be
+        blank when the JSON loads, because the JSON is then the only chunk source.
+        """
+        raw_json = doc.get(OperatorConstants.Columns.CONTENT_JSON) if self._reads_structure(row=doc) else None
+        structured_document = None
+        if raw_json is not None:
+            metadata.setdefault(Metrics.External.STRUCTURE_DOCS, 0)
+            metadata.setdefault(Metrics.External.STRUCTURE_UNPARSED_DOCS, 0)
+            structured_document = self._load_docling_json(raw_json=raw_json)
+
         if structured_document is None:
-            metadata[Metrics.External.STRUCTURE_UNPARSED_DOCS] += 1
+            if not content or not content.strip():
+                raise DocpipeException(
+                    f"The column '{self.doc_column}' exists but contains empty or whitespace-only content."
+                )
+            if raw_json is not None:
+                metadata[Metrics.External.STRUCTURE_UNPARSED_DOCS] += 1
             return self._split_text(content=content, doc_name=doc_name)
 
         chunks = self._docling_split_text(
-            content=content,
+            content=content or "",
             doc_name=doc_name,
             structured_document=structured_document,
             confidence=doc.get(OperatorConstants.Columns.DOCLING_CONFIDENCE),
@@ -1484,11 +1492,7 @@ class ChunkerOperator(AbstractOperator):
                     f"(3) a merge operator is using 'columns' merge type instead of 'rows'."
                 )
 
-            content: str = doc[self.doc_column]
-            if not content or (isinstance(content, str) and not content.strip()):
-                raise DocpipeException(
-                    f"The column '{self.doc_column}' exists but contains empty or whitespace-only content."
-                )
+            content: str | None = doc[self.doc_column]
             doc_name = str(doc.get(OperatorConstants.Misc.NAME, doc.get(OperatorConstants.Columns.ID, "")))
             chunks: list[Document] = self._split_document(
                 doc=doc, content=content, doc_name=doc_name, metadata=metadata

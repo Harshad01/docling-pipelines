@@ -239,6 +239,35 @@ class TestUnloadableJson:
         assert Metrics.External.STRUCTURE_DOCS not in metadata
         assert _warnings(logger) == []
 
+    def test_empty_json_text_counts_as_unloadable_and_is_warned(self):
+        with patch(f"{CHUNKER_MODULE}.logger") as logger:
+            tables, metadata = _operator().transform(_rows(names=["a.html", "b.html"], json_values=["", "  "]))
+
+        assert metadata[Metrics.External.STRUCTURE_UNPARSED_DOCS] == 2
+        assert metadata[Metrics.External.STRUCTURE_DOCS] == 0
+        assert metadata[Metrics.External.FAILED_DOCS_COUNT] == 0
+        assert "2 document(s)" in _warnings(logger)[0]
+        assert all(chunk[STRUCTURE] is None for chunks in _chunks(tables[0]) for chunk in chunks)
+
+    def test_blank_primary_text_does_not_drop_a_row_with_loadable_json(self):
+        table = _rows(names=["invoice.pdf"]).set_column(2, "content", pa.array(["  "]))
+
+        tables, metadata = _operator().transform(table)
+
+        assert metadata[Metrics.External.FAILED_DOCS_COUNT] == 0
+        assert metadata[Metrics.External.STRUCTURE_DOCS] == 1
+        assert tables[0].num_rows == 1
+        assert all(chunk[STRUCTURE] is not None for chunk in _chunks(tables[0])[0])
+
+    @pytest.mark.parametrize("json_value", [None, UNLOADABLE_JSON, ""])
+    def test_blank_primary_text_without_loadable_json_still_fails_the_document(self, json_value):
+        table = _rows(names=["page.html"], json_values=[json_value]).set_column(2, "content", pa.array([" "]))
+
+        tables, metadata = _operator().transform(table)
+
+        assert metadata[Metrics.External.FAILED_DOCS_COUNT] == 1
+        assert tables[0].num_rows == 0
+
     def test_chunking_failure_is_recorded_as_a_failed_document_and_not_counted(self):
         operator = _operator()
         with patch.object(operator, "_get_docling_chunker", side_effect=RuntimeError("boom")):
@@ -318,6 +347,22 @@ class TestFixedChunkedContentType:
 
         assert tables[0].num_rows == 0
         assert Metrics.External.STRUCTURE_DOCS not in metadata
+
+    def test_output_without_a_chunked_row_has_no_chunked_content_column_and_combines_with_one_that_has(self):
+        empty_input, failed_input = (
+            _rows(names=[]).slice(0, 0),
+            _rows(names=["page.html"], json_values=[None]).set_column(2, "content", pa.array([""])),
+        )
+        structured, _ = _operator().transform(_rows(names=["invoice.pdf"]))
+
+        for no_chunks in (empty_input, failed_input):
+            tables, _ = _operator().transform(no_chunks)
+
+            assert tables[0].num_rows == 0
+            assert CHUNKED not in tables[0].column_names
+            combined = _combine_tables([structured[0], tables[0]], "chunker")
+            assert combined.num_rows == 1
+            assert combined.schema.field(CHUNKED).type == structured[0].schema.field(CHUNKED).type
 
     def test_missing_confidence_column_gives_null_page_values(self):
         tables, _ = _operator().transform(_rows(names=["invoice.pdf"]))
