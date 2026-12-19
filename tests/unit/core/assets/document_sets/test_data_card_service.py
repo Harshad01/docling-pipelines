@@ -333,12 +333,20 @@ class TestExtractionSourceUnion:
         assert documents.input_count == 8
 
     def test_repeated_and_out_of_order_batches_keep_each_source_once(self, service: DataCardService) -> None:
-        batches = [["structure"], ["open_llm", "structure"], ["structure"], ["schema_llm"], ["open_llm"]]
-        for sources in batches:
+        batches = [
+            (["structure"], "2026-01-03T00:00:00Z"),
+            (["open_llm", "structure"], "2026-01-01T00:00:00Z"),
+            (["structure"], "2026-01-05T00:00:00Z"),
+            (["schema_llm"], "2026-01-02T00:00:00Z"),
+            (["open_llm"], "2026-01-04T00:00:00Z"),
+        ]
+        for sources, executed_at in batches:
             card = service.record_run(
-                document_set_id=SET_ID, run=self._extraction_record(sources=sources, executed_at="2026-01-01T00:00:00Z")
+                document_set_id=SET_ID, run=self._extraction_record(sources=sources, executed_at=executed_at)
             )
 
+        (run,) = _runs(card=card)
+        assert run.executed_at == "2026-01-03T00:00:00Z"
         assert self._sources(card=card) == ["open_llm", "schema_llm", "structure"]
 
     def test_batch_without_facts_keeps_the_earlier_sources(self, service: DataCardService) -> None:
