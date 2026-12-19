@@ -453,7 +453,7 @@ class DoclingServeAdapter(TextExtractionPort):
                     extra=self.common_log_arguments,
                 )
                 if fmt == primary_format:
-                    primary_error = f"the '{artifact_type}' artifact could not be fetched: {fetch_err}"
+                    primary_error = f"the '{artifact_type}' artifact could not be fetched: {reason}"
                 elif fmt == json_format:
                     json_error = f"the '{artifact_type}' artifact could not be fetched: {reason}"
                 continue

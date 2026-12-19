@@ -1177,7 +1177,7 @@ class TestDoclingServeAdapterV2Response:
         assert result[OperatorConstants.Extraction.SUCCESS] is False
         error = result[OperatorConstants.Extraction.ERROR]
         assert "no markdown content" in error
-        assert "could not be fetched: Timeout" in error
+        assert "could not be fetched: Exception" in error
         assert result[OperatorConstants.Columns.DOC_COLUMN_DEFAULT] is None
 
     @patch("docpipe.core.operators.extract.adapters.outbound.text_extraction.docling_serve_adapter.DoclingServeClient")
@@ -1439,7 +1439,7 @@ class TestDoclingServeAdapterV2MissingPrimary:
 
         assert result[OperatorConstants.Extraction.SUCCESS] is False
         assert f"no {doc_format} content" in result[OperatorConstants.Extraction.ERROR]
-        assert "403 Forbidden" in result[OperatorConstants.Extraction.ERROR]
+        assert "could not be fetched: ConnectionError" in result[OperatorConstants.Extraction.ERROR]
         assert result[OperatorConstants.Columns.DOC_COLUMN_DEFAULT] is None
 
     def test_transform_counts_the_document_as_failed(self):
