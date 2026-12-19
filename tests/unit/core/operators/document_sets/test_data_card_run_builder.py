@@ -637,7 +637,10 @@ class TestGraphStore:
             {
                 "embedding_provider": "watsonx",
                 "embedding_model": "m",
-                "embedding_provider_config": {"api_key": "sentinel-embed-key", "url": "https://sentinel-embed-url"},
+                "embedding_provider_config": {
+                    "api_key": "sentinel-embed-key",  # pragma: allowlist secret
+                    "url": "https://sentinel-embed-url",
+                },
             }
         )
         assert "sentinel" not in json.dumps(store.to_dict())
@@ -775,7 +778,12 @@ class TestKgExtract:
 
     def test_credentials_and_endpoint_are_not_recorded(self):
         extraction = self._extraction(
-            {"provider": "watsonx", "model_name": "m", "api_key": "sentinel-key", "url": "https://sentinel-url"}
+            {
+                "provider": "watsonx",
+                "model_name": "m",
+                "api_key": "sentinel-key",  # pragma: allowlist secret
+                "url": "https://sentinel-url",
+            }
         )
         assert "sentinel" not in json.dumps(extraction.to_dict())
 
