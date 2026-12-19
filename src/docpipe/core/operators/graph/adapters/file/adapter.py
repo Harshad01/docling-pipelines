@@ -45,15 +45,18 @@ class FileGraphStore(GraphStorePort):
 
     @classmethod
     def from_config(cls, *, provider_config: Mapping[str, Any], namespace: str) -> "FileGraphStore":
+        """Build the store from a node's `provider_config`."""
         settings = FileGraphConfig.model_validate(dict(provider_config))
         return cls(storage_path=settings.storage_path, namespace=namespace)
 
     @property
     def namespace(self) -> str:
+        """Namespace this store reads and writes."""
         return self._namespace
 
     @staticmethod
     def _open_connection(*, path: str) -> _SharedConnection:
+        """Return the shared connection of a resolved file path, opening it on first use."""
         with _connections_guard:
             shared = _connections.get(path)
             if shared is None:
@@ -66,6 +69,7 @@ class FileGraphStore(GraphStorePort):
 
     @contextmanager
     def document_transaction(self) -> Iterator[GraphTransaction]:
+        """Hold the namespace lock and run one transaction, committing on exit and rolling back on error."""
         with held(lock=self._namespace_lock), self._shared.lock:
             connection = self._shared.connection
             connection.begin()
@@ -78,41 +82,46 @@ class FileGraphStore(GraphStorePort):
                 raise
 
     def read_documents(self, *, document_ids: list[str] | None = None) -> dict[str, DocumentRows]:
+        """Return the stored rows of the given documents, or of all documents."""
         with self._shared.lock:
             query = _Query(connection=self._shared.connection, namespace=self._namespace)
             ids = (
                 document_ids
                 if document_ids is not None
-                else [row["document_id"] for row in query.select("kg_documents")]
+                else [row["document_id"] for row in query.select(table="kg_documents")]
             )
             result: dict[str, DocumentRows] = {}
             for document_id in ids:
-                documents = query.select("kg_documents", "document_id = ?", [document_id])
+                documents = query.select(table="kg_documents", where="document_id = ?", params=[document_id])
                 if not documents:
                     continue
                 rows = DocumentRows(document=documents[0])
                 for field_name in CHILD_COLUMNS:
                     getattr(rows, field_name).extend(
                         {key: value for key, value in row.items() if key != "document_id"}
-                        for row in query.select(f"kg_{field_name}", "document_id = ?", [document_id])
+                        for row in query.select(table=f"kg_{field_name}", where="document_id = ?", params=[document_id])
                     )
                 rows.support.extend(
-                    query.select("kg_support", "document_a = ? OR document_b = ?", [document_id, document_id])
+                    query.select(
+                        table="kg_support", where="document_a = ? OR document_b = ?", params=[document_id, document_id]
+                    )
                 )
                 sort_rows(rows=rows)
                 result[document_id] = rows
             return result
 
     def entities_in_chunk(self, *, document_id: str, chunk_sequence: int) -> list[Row]:
+        """Return the local entities mentioned in one chunk of a document."""
         with self._shared.lock:
             return _Query(connection=self._shared.connection, namespace=self._namespace).raw(
-                "SELECT DISTINCT e.* EXCLUDE (namespace) FROM kg_local_entities e JOIN kg_mentions m "
+                sql="SELECT DISTINCT e.* EXCLUDE (namespace) FROM kg_local_entities e JOIN kg_mentions m "
                 "ON m.namespace = e.namespace AND m.document_id = e.document_id AND m.local_id = e.local_id "
                 "WHERE e.namespace = ? AND m.document_id = ? AND m.chunk_sequence = ? ORDER BY e.local_id",
-                [self._namespace, document_id, chunk_sequence],
+                params=[self._namespace, document_id, chunk_sequence],
             )
 
     def close(self) -> None:
+        """Release this store's use of its connection."""
         if self._closed:
             return
         self._closed = True
@@ -124,6 +133,7 @@ class FileGraphStore(GraphStorePort):
 
 
 def _create_schema(*, connection: duckdb.DuckDBPyConnection) -> None:
+    """Create the graph tables if they do not exist."""
     tables = {"documents": DOCUMENT_COLUMNS, "support": SUPPORT_COLUMNS} | {
         name: {"document_id": "VARCHAR", **columns} for name, columns in CHILD_COLUMNS.items()
     }
@@ -139,34 +149,40 @@ class _Query:
         self._connection = connection
         self._namespace = namespace
 
-    def select(self, table: str, where: str = "TRUE", params: list[Any] | None = None) -> list[Row]:
+    def select(self, *, table: str, where: str = "TRUE", params: list[Any] | None = None) -> list[Row]:
+        """Select the rows of one table of this namespace that match `where`."""
         return self.raw(
-            f"SELECT * EXCLUDE (namespace) FROM {table} WHERE namespace = ? AND ({where})",
-            [self._namespace, *(params or [])],
+            sql=f"SELECT * EXCLUDE (namespace) FROM {table} WHERE namespace = ? AND ({where})",  # nosec B608
+            params=[self._namespace, *(params or [])],
         )
 
-    def raw(self, sql: str, params: list[Any]) -> list[Row]:
+    def raw(self, *, sql: str, params: list[Any]) -> list[Row]:
+        """Run a read query and return its rows as dicts."""
         cursor = self._connection.execute(sql, params)
         names = [column[0] for column in cursor.description]
         return [dict(zip(names, values, strict=True)) for values in cursor.fetchall()]
 
 
 class _FileTransaction(GraphTransaction):
+    """Writes of one document, inside an open DuckDB transaction."""
+
     def __init__(self, *, connection: duckdb.DuckDBPyConnection, namespace: str) -> None:
         self._connection = connection
         self._namespace = namespace
         self._query = _Query(connection=connection, namespace=namespace)
 
     def delete_document(self, *, document_id: str) -> list[str] | None:
-        if not self._query.select("kg_documents", "document_id = ?", [document_id]):
+        """Delete every row of a document and return its name keys, or None when it was not stored."""
+        if not self._query.select(table="kg_documents", where="document_id = ?", params=[document_id]):
             return None
         name_keys = [
-            row["name_key"] for row in self._query.select("kg_local_entities", "document_id = ?", [document_id])
+            row["name_key"]
+            for row in self._query.select(table="kg_local_entities", where="document_id = ?", params=[document_id])
         ]
         for table in ("kg_documents", *(f"kg_{name}" for name in CHILD_COLUMNS)):
-            self._connection.execute(
-                f"DELETE FROM {table} WHERE namespace = ? AND document_id = ?", [self._namespace, document_id]
-            )
+            # Table names come from the schema constants; only values are bound.
+            statement = f"DELETE FROM {table} WHERE namespace = ? AND document_id = ?"  # nosec B608
+            self._connection.execute(statement, [self._namespace, document_id])
         self._connection.execute(
             "DELETE FROM kg_support WHERE namespace = ? AND (document_a = ? OR document_b = ?)",
             [self._namespace, document_id, document_id],
@@ -174,18 +190,19 @@ class _FileTransaction(GraphTransaction):
         return sorted(set(name_keys))
 
     def entities_named(self, *, name_keys: list[str]) -> list[Row]:
+        """Return the local entities with these name keys, with source revision and located quotes."""
         marks = ", ".join("?" for _ in name_keys)
         entities = self._query.raw(
-            "SELECT e.* EXCLUDE (namespace), d.source_revision FROM kg_local_entities e JOIN kg_documents d "
+            sql="SELECT e.* EXCLUDE (namespace), d.source_revision FROM kg_local_entities e JOIN kg_documents d "  # nosec B608
             "ON d.namespace = e.namespace AND d.document_id = e.document_id "
             f"WHERE e.namespace = ? AND e.name_key IN ({marks})",
-            [self._namespace, *name_keys],
+            params=[self._namespace, *name_keys],
         )
         mentions = self._query.raw(
-            "SELECT m.document_id, m.local_id, m.chunk_sequence, m.quote FROM kg_mentions m JOIN kg_local_entities e "
+            sql="SELECT m.document_id, m.local_id, m.chunk_sequence, m.quote FROM kg_mentions m JOIN kg_local_entities e "  # nosec B608
             "ON e.namespace = m.namespace AND e.document_id = m.document_id AND e.local_id = m.local_id "
             f"WHERE m.namespace = ? AND e.name_key IN ({marks}) AND m.quote_start IS NOT NULL AND m.quote_end IS NOT NULL",
-            [self._namespace, *name_keys],
+            params=[self._namespace, *name_keys],
         )
         for entity in entities:
             entity["quotes"] = [
@@ -196,10 +213,12 @@ class _FileTransaction(GraphTransaction):
         return entities
 
     def support_pairs(self, *, name_keys: list[str]) -> list[Row]:
+        """Return the stored qualifying pairs of these name keys."""
         marks = ", ".join("?" for _ in name_keys)
-        return self._query.select("kg_support", f"name_key IN ({marks})", list(name_keys))
+        return self._query.select(table="kg_support", where=f"name_key IN ({marks})", params=list(name_keys))
 
     def write_document(self, *, rows: DocumentRows) -> None:
+        """Write all rows of a document, with the completion stamp last."""
         document_id = rows.document["document_id"]
         for field_name, columns in CHILD_COLUMNS.items():
             self._insert(
@@ -213,6 +232,7 @@ class _FileTransaction(GraphTransaction):
         self._insert(table="kg_documents", columns=list(DOCUMENT_COLUMNS), rows=[stamped])
 
     def update_resolution(self, *, updates: list[Row]) -> None:
+        """Apply changed entity assignments to stored local entities."""
         for update in updates:
             self._connection.execute(
                 "UPDATE kg_local_entities SET canonical_id = ?, decision = ?, candidates_json = ? "
@@ -228,15 +248,17 @@ class _FileTransaction(GraphTransaction):
             )
 
     def _insert(self, *, table: str, columns: list[str], rows: list[Row]) -> None:
+        """Insert rows into one table of this namespace."""
         if not rows:
             return
         names = ", ".join(["namespace", *columns])
         marks = ", ".join("?" for _ in range(len(columns) + 1))
         self._connection.executemany(
-            f"INSERT INTO {table} ({names}) VALUES ({marks})",
+            f"INSERT INTO {table} ({names}) VALUES ({marks})",  # nosec B608
             [[self._namespace, *(row[column] for column in columns)] for row in rows],
         )
 
 
 def _with(*, rows: list[Row], document_id: str) -> list[Row]:
+    """Add the document id to child rows that do not carry it."""
     return [{"document_id": document_id, **row} for row in rows]

@@ -37,6 +37,8 @@ class Evidence:
 
 @dataclass(frozen=True)
 class SourceChunk:
+    """One chunk of a source document."""
+
     sequence: int
     text: str
     start_index: int | None
@@ -45,6 +47,8 @@ class SourceChunk:
 
 @dataclass(frozen=True)
 class SourceEntity:
+    """One producer entity with its evidence."""
+
     entity_id: str
     name: str
     entity_type: str | None
@@ -54,6 +58,8 @@ class SourceEntity:
 
 @dataclass(frozen=True)
 class SourceFact:
+    """One producer fact with its roles and evidence."""
+
     fact_id: str
     statement: str
     predicate: str
@@ -68,11 +74,14 @@ class SourceFact:
 
     @property
     def accepted(self) -> bool:
+        """Tell whether the producer accepted this record."""
         return self.disposition == DISPOSITION_ACCEPTED
 
 
 @dataclass(frozen=True)
 class SourceAlias:
+    """One producer alias."""
+
     entity_id: str | None
     short_name: str
     full_name: str
@@ -82,6 +91,7 @@ class SourceAlias:
 
     @property
     def accepted(self) -> bool:
+        """Tell whether the producer accepted this record."""
         return self.disposition == DISPOSITION_ACCEPTED
 
 

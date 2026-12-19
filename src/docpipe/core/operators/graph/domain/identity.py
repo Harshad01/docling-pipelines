@@ -36,12 +36,14 @@ def canonical_entity_id(*, namespace: str, name_key: str, first_member: LocalKey
     return hashlib.sha256(seed.encode()).hexdigest()[:32]
 
 
-def cosine(left: Sequence[float], right: Sequence[float]) -> float:
+def cosine(*, left: Sequence[float], right: Sequence[float]) -> float:
+    """Return the cosine similarity of two vectors."""
     dot = sum(a * b for a, b in zip(left, right, strict=True))
     return dot / (math.sqrt(sum(a * a for a in left)) * math.sqrt(sum(b * b for b in right)))
 
 
-def pair_key(first: LocalKey, second: LocalKey) -> frozenset[LocalKey]:
+def pair_key(*, first: LocalKey, second: LocalKey) -> frozenset[LocalKey]:
+    """Return the order-independent key of two local entities."""
     return frozenset((first, second))
 
 
@@ -93,7 +95,11 @@ def _qualifying_clusters(
     for index, cluster in enumerate(clusters):
         if any(other[0] == member[0] for other in cluster):
             continue
-        scores = [qualifying_pairs[key] for other in cluster if (key := pair_key(other, member)) in qualifying_pairs]
+        scores = [
+            qualifying_pairs[key]
+            for other in cluster
+            if (key := pair_key(first=other, second=member)) in qualifying_pairs
+        ]
         if scores:
             scored.append((index, max(scores)))
     return scored

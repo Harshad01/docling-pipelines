@@ -64,10 +64,12 @@ class Neo4jGraphStore(GraphStorePort):
 
     @property
     def namespace(self) -> str:
+        """Namespace this store reads and writes."""
         return self._namespace
 
     @contextmanager
     def document_transaction(self) -> Iterator[GraphTransaction]:
+        """Hold the namespace lock and run one transaction, committing on exit and rolling back on error."""
         with held(lock=self._namespace_lock):
             self._ensure_schema()
             with self._driver.session(database=self._database) as session:
@@ -80,19 +82,20 @@ class Neo4jGraphStore(GraphStorePort):
                     transaction.close()
 
     def read_documents(self, *, document_ids: list[str] | None = None) -> dict[str, DocumentRows]:
+        """Return the stored rows of the given documents, or of all documents."""
         params = {"ns": self._namespace, "ids": document_ids}
         documents = self._read(
-            "MATCH (d:KGDocument {namespace: $ns}) WHERE $ids IS NULL OR d.document_id IN $ids "
+            query="MATCH (d:KGDocument {namespace: $ns}) WHERE $ids IS NULL OR d.document_id IN $ids "
             f"RETURN {_returns(DOCUMENT_COLUMNS, prefix='d')}",
-            params,
+            params=params,
         )
         result = {row["document_id"]: DocumentRows(document=row) for row in documents}
         for field_name in _CHILD_READS:
-            for row in self._read(_CHILD_READS[field_name], params):
+            for row in self._read(query=_CHILD_READS[field_name], params=params):
                 document_id = row.pop("document_id")
                 if document_id in result:
                     getattr(result[document_id], field_name).append(row)
-        for row in self._read(_SUPPORT_READ, params):
+        for row in self._read(query=_SUPPORT_READ, params=params):
             for document_id in {row["document_a"], row["document_b"]} & result.keys():
                 result[document_id].support.append(row)
         for rows in result.values():
@@ -100,33 +103,39 @@ class Neo4jGraphStore(GraphStorePort):
         return result
 
     def entities_in_chunk(self, *, document_id: str, chunk_sequence: int) -> list[Row]:
+        """Return the local entities mentioned in one chunk of a document."""
         return self._read(
-            "MATCH (l:KGLocalEntity {namespace: $ns, document_id: $doc})"
+            query="MATCH (l:KGLocalEntity {namespace: $ns, document_id: $doc})"
             "-[:MENTIONED_IN]->(:KGChunk {namespace: $ns, document_id: $doc, sequence: $seq}) "
             "RETURN DISTINCT l.document_id AS document_id, "
             f"{_returns(CHILD_COLUMNS['local_entities'], prefix='l')} ORDER BY local_id",
-            {"ns": self._namespace, "doc": document_id, "seq": chunk_sequence},
+            params={"ns": self._namespace, "doc": document_id, "seq": chunk_sequence},
         )
 
     def close(self) -> None:
+        """Release this store's use of its connection."""
         self._driver.close()
 
-    def _read(self, query: str, params: dict[str, Any] | None = None) -> list[Row]:
+    def _read(self, *, query: str, params: dict[str, Any] | None = None) -> list[Row]:
         # An auto-commit run is never retried by the driver, so a failed read or schema change surfaces once.
+        """Run one auto-commit query, which the driver never retries, and return its rows."""
         with self._driver.session(database=self._database) as session:
             return session.run(query, params or {}).data()
 
     def _ensure_schema(self) -> None:
+        """Create the indexes once per store."""
         with _schema_guard:
             if self._identity[1:] in _schema_ready:
                 return
             for label in _NODE_LABELS:
                 self._read(
-                    f"CREATE INDEX kg_{label.lower()}_document IF NOT EXISTS "
+                    query=f"CREATE INDEX kg_{label.lower()}_document IF NOT EXISTS "
                     f"FOR (n:{label}) ON (n.namespace, n.document_id)"
                 )
-            self._read("CREATE INDEX kg_local_name IF NOT EXISTS FOR (n:KGLocalEntity) ON (n.namespace, n.name_key)")
-            self._read("CREATE INDEX kg_entity_id IF NOT EXISTS FOR (n:KGEntity) ON (n.namespace, n.entity_id)")
+            self._read(
+                query="CREATE INDEX kg_local_name IF NOT EXISTS FOR (n:KGLocalEntity) ON (n.namespace, n.name_key)"
+            )
+            self._read(query="CREATE INDEX kg_entity_id IF NOT EXISTS FOR (n:KGEntity) ON (n.namespace, n.entity_id)")
             _schema_ready.add(self._identity[1:])
 
 
@@ -163,11 +172,14 @@ _SUPPORT_READ = (
 
 
 class _Neo4jTransaction(GraphTransaction):
+    """Writes of one document, inside an open Neo4j transaction."""
+
     def __init__(self, *, transaction: Any, namespace: str) -> None:
         self._tx = transaction
         self._ns = namespace
 
     def delete_document(self, *, document_id: str) -> list[str] | None:
+        """Delete every row of a document and return its name keys, or None when it was not stored."""
         found = self._run(
             "MATCH (d:KGDocument {namespace: $ns, document_id: $doc}) "
             "OPTIONAL MATCH (d)-[:HAS_LOCAL_ENTITY]->(l) RETURN d.document_id AS id, collect(DISTINCT l.name_key) AS keys",
@@ -179,6 +191,7 @@ class _Neo4jTransaction(GraphTransaction):
         return sorted(found[0]["keys"])
 
     def entities_named(self, *, name_keys: list[str]) -> list[Row]:
+        """Return the local entities with these name keys, with source revision and located quotes."""
         return self._run(
             "MATCH (l:KGLocalEntity {namespace: $ns}) WHERE l.name_key IN $keys "
             "MATCH (d:KGDocument {namespace: $ns, document_id: l.document_id}) "
@@ -190,6 +203,7 @@ class _Neo4jTransaction(GraphTransaction):
         )
 
     def support_pairs(self, *, name_keys: list[str]) -> list[Row]:
+        """Return the stored qualifying pairs of these name keys."""
         return self._run(
             "MATCH (a:KGLocalEntity {namespace: $ns})-[s:SAME_NAME_SUPPORT]->(b:KGLocalEntity) "
             "WHERE s.name_key IN $keys "
@@ -200,6 +214,7 @@ class _Neo4jTransaction(GraphTransaction):
         )
 
     def write_document(self, *, rows: DocumentRows) -> None:
+        """Write all rows of a document, with the completion stamp last."""
         doc = rows.document["document_id"]
         self._run(
             "CREATE (d:KGDocument {namespace: $ns, document_id: $doc, name: $name, allowed_users: $users, "
@@ -219,6 +234,7 @@ class _Neo4jTransaction(GraphTransaction):
         )
 
     def update_resolution(self, *, updates: list[Row]) -> None:
+        """Apply changed entity assignments to stored local entities."""
         if updates:
             self._run(
                 "UNWIND $updates AS u "
@@ -234,6 +250,7 @@ class _Neo4jTransaction(GraphTransaction):
         self._run("MATCH (e:KGEntity {namespace: $ns}) WHERE NOT ()-[:RESOLVES_TO]->(e) DETACH DELETE e")
 
     def _write_lexical(self, *, rows: DocumentRows, doc: str) -> None:
+        """Write the document, sections and chunks."""
         self._run(
             "MATCH (d:KGDocument {namespace: $ns, document_id: $doc}) UNWIND $rows AS r "
             f"CREATE (s:KGSection {{namespace: $ns, document_id: $doc, {_props(CHILD_COLUMNS['sections'])}}}) "
@@ -268,6 +285,7 @@ class _Neo4jTransaction(GraphTransaction):
         )
 
     def _write_semantic(self, *, rows: DocumentRows, doc: str) -> None:
+        """Write entities, mentions, facts, roles, groundings, aliases and support pairs."""
         self._run(
             "MATCH (d:KGDocument {namespace: $ns, document_id: $doc}) UNWIND $rows AS r "
             f"CREATE (l:KGLocalEntity {{namespace: $ns, document_id: $doc, {_props(CHILD_COLUMNS['local_entities'])}}}) "
@@ -331,4 +349,5 @@ class _Neo4jTransaction(GraphTransaction):
         )
 
     def _run(self, query: str, **params: Any) -> list[Row]:
+        """Run one statement in the transaction."""
         return self._tx.run(query, ns=self._ns, **params).data()

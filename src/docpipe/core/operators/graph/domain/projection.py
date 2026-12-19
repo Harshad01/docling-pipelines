@@ -76,6 +76,7 @@ def project_evidence(*, stored: dict[str, DocumentRows], caller: str, grants: li
 
 
 def _authorized(*, rows: DocumentRows, caller: str, acl_state: str) -> bool:
+    """Tell whether the caller may see a document under the grant's access state."""
     if acl_state == ACL_UNPROTECTED:
         return True
     allowed_users = rows.document["allowed_users"]
@@ -83,6 +84,7 @@ def _authorized(*, rows: DocumentRows, caller: str, acl_state: str) -> bool:
 
 
 def _entities_with_mentions(*, rows: DocumentRows) -> list[dict[str, Any]]:
+    """Return the entities that have at least one located mention."""
     located = {
         row["local_id"] for row in rows.mentions if row["quote_start"] is not None and row["quote_end"] is not None
     }
@@ -90,6 +92,7 @@ def _entities_with_mentions(*, rows: DocumentRows) -> list[dict[str, Any]]:
 
 
 def _usable_facts(*, document_id: str, rows: DocumentRows) -> list[dict[str, Any]]:
+    """Return the accepted, grounded facts of a document with roles and evidence."""
     facts = []
     for fact in rows.facts:
         groundings = [row for row in rows.groundings if row["fact_id"] == fact["fact_id"]]
@@ -120,9 +123,11 @@ def _visible_links(*, visible: dict[str, DocumentRows]) -> list[tuple[LocalKey, 
 
 
 def _group(*, keys: list[LocalKey], links: list[tuple[LocalKey, LocalKey]]) -> list[list[LocalKey]]:
+    """Group local entities that are linked through direct pairs."""
     parent = {key: key for key in keys}
 
     def find(key: LocalKey) -> LocalKey:
+        """Return the group representative of a key."""
         while parent[key] != key:
             parent[key] = parent[parent[key]]
             key = parent[key]

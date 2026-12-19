@@ -94,14 +94,17 @@ def read_document(*, row: dict[str, Any], semantic: bool) -> SourceDocument:
 
 
 def _allowed_users(value: Any) -> tuple[str, ...] | None:
+    """Normalize the allowed users of a row."""
     return None if value is None else tuple(str(user) for user in value)
 
 
 def _source_revision(modified_time: Any) -> str | None:
+    """Return the source revision text of a modification time."""
     return None if modified_time is None else str(modified_time)
 
 
 def _read_chunks(*, chunked_content: Any) -> tuple[SourceChunk, ...]:
+    """Read the chunks of a row, inline or from a chunk file."""
     if chunked_content is None:
         msg = "Document has no chunks"
         raise InvalidDocumentError(msg)
@@ -115,6 +118,7 @@ def _read_chunks(*, chunked_content: Any) -> tuple[SourceChunk, ...]:
 
 
 def _file_chunks(reference: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    """Yield the chunks of a chunk-file reference."""
     path = reference.get(DocpipeConstants.CHUNKS_MEMMAP_FILE)
     if not path:
         msg = "Chunk reference has no file path"
@@ -128,6 +132,7 @@ def _file_chunks(reference: dict[str, Any]) -> Iterator[dict[str, Any]]:
 
 
 def _read_chunk(*, raw: Any) -> SourceChunk:
+    """Validate and read one chunk."""
     if not isinstance(raw, dict) or not isinstance(raw.get(OperatorConstants.Columns.CHUNK), str):
         msg = "Chunk has no text"
         raise InvalidDocumentError(msg)
@@ -145,6 +150,7 @@ def _read_chunk(*, raw: Any) -> SourceChunk:
 
 
 def _check_chunk_status(*, statuses: list[dict[str, Any]], sequences: set[int]) -> None:
+    """Require a successful status for every chunk exactly once."""
     successful: list[int] = []
     for outcome in statuses:
         if outcome["status"] not in (STATUS_EXTRACTED, STATUS_EMPTY):
@@ -157,6 +163,7 @@ def _check_chunk_status(*, statuses: list[dict[str, Any]], sequences: set[int]) 
 
 
 def _read_evidence(*, raw: dict[str, Any], document_id: str, sequences: set[int]) -> Evidence:
+    """Validate one evidence record against the document and its chunks."""
     if raw["document_id"] != document_id:
         msg = "Evidence names another document"
         raise InvalidDocumentError(msg)
@@ -174,6 +181,7 @@ def _read_evidence(*, raw: dict[str, Any], document_id: str, sequences: set[int]
 
 
 def _read_entity(*, raw: dict[str, Any], document_id: str, sequences: set[int]) -> SourceEntity:
+    """Validate and read one producer entity."""
     return SourceEntity(
         entity_id=raw["entity_id"],
         name=raw["name"],
@@ -186,6 +194,7 @@ def _read_entity(*, raw: dict[str, Any], document_id: str, sequences: set[int]) 
 
 
 def _read_fact(*, raw: dict[str, Any], document_id: str, sequences: set[int], entity_ids: set[str]) -> SourceFact:
+    """Validate and read one producer fact."""
     if raw["document_id"] != document_id:
         msg = "Fact names another document"
         raise InvalidDocumentError(msg)
@@ -212,6 +221,7 @@ def _read_fact(*, raw: dict[str, Any], document_id: str, sequences: set[int], en
 
 
 def _check_accepted_fact(*, fact: SourceFact, entity_ids: set[str]) -> None:
+    """Require located evidence and existing entities for an accepted fact."""
     if not fact.evidence or not all(item.located for item in fact.evidence):
         msg = "Accepted fact has no located evidence"
         raise InvalidDocumentError(msg)
@@ -224,6 +234,7 @@ def _check_accepted_fact(*, fact: SourceFact, entity_ids: set[str]) -> None:
 
 
 def _check_facts(*, facts: tuple[SourceFact, ...], entity_ids: set[str]) -> None:
+    """Reject duplicate fact ids and duplicate accepted statements."""
     if len({fact.fact_id for fact in facts}) != len(facts):
         msg = "Fact ids are not unique"
         raise InvalidDocumentError(msg)
@@ -234,6 +245,7 @@ def _check_facts(*, facts: tuple[SourceFact, ...], entity_ids: set[str]) -> None
 
 
 def _read_alias(*, raw: dict[str, Any], document_id: str, sequences: set[int], entity_ids: set[str]) -> SourceAlias:
+    """Validate and read one alias."""
     if raw["document_id"] != document_id:
         msg = "Alias names another document"
         raise InvalidDocumentError(msg)
@@ -256,6 +268,7 @@ def _read_alias(*, raw: dict[str, Any], document_id: str, sequences: set[int], e
 
 
 def _check_disposition(value: str) -> str:
+    """Require an accepted or flagged disposition."""
     if value not in _DISPOSITIONS:
         msg = "Disposition is neither accepted nor flagged"
         raise InvalidDocumentError(msg)
@@ -263,6 +276,7 @@ def _check_disposition(value: str) -> str:
 
 
 def _check_envelope(attributes_json: str) -> None:
+    """Require the attribute envelope with exactly its agreed keys."""
     try:
         envelope = json.loads(attributes_json)
     except (TypeError, ValueError) as error:

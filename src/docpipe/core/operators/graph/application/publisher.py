@@ -108,6 +108,7 @@ class DocumentPublisher:
     def _load_groups(
         *, transaction: GraphTransaction, name_keys: list[str]
     ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """Load the stored entities and pairs of the given name keys."""
         if not name_keys:
             return [], []
         return transaction.entities_named(name_keys=name_keys), transaction.support_pairs(name_keys=name_keys)
@@ -123,7 +124,9 @@ class DocumentPublisher:
         """Derive the assignments of every affected name group again and list the stored ones that changed."""
         stored_by_key = {(row["document_id"], row["local_id"]): row for row in stored}
         scores = {
-            pair_key((row["document_a"], row["local_a"]), (row["document_b"], row["local_b"])): row["score"]
+            pair_key(first=(row["document_a"], row["local_a"]), second=(row["document_b"], row["local_b"])): row[
+                "score"
+            ]
             for row in pairs
         }
         assignments: dict[LocalKey, Assignment] = {}
@@ -150,6 +153,7 @@ class DocumentPublisher:
 
     @staticmethod
     def _changed(*, row: dict[str, Any], assignment: Assignment) -> bool:
+        """Tell whether a stored assignment differs from the computed one."""
         stored_candidates = [tuple(candidate) for candidate in json.loads(row["candidates_json"])]
         return (row["canonical_id"], row["decision"], stored_candidates) != (
             assignment.entity_id,
@@ -159,6 +163,7 @@ class DocumentPublisher:
 
     @staticmethod
     def _count_committed(*, rows: DocumentRows, replaced: bool) -> PublishCounts:
+        """Count what a committed document wrote."""
         decisions = [row["decision"] for row in rows.local_entities]
         merged = decisions.count(DECISION_MERGED)
         return PublishCounts(
@@ -178,6 +183,7 @@ class DocumentPublisher:
     @staticmethod
     @contextmanager
     def _timed(*, timers: StageTimers, stage: str) -> Iterator[None]:
+        """Add the elapsed time of the block to a stage timer."""
         started = time.perf_counter()
         try:
             yield

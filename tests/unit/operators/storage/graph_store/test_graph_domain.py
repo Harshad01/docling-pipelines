@@ -103,7 +103,7 @@ class TestNameGroupAssignment:
             namespace="library",
             name_key="acme",
             members=members,
-            qualifying_pairs={pair_key(*pair): score for pair, score in pairs.items()},
+            qualifying_pairs={pair_key(first=pair[0], second=pair[1]): score for pair, score in pairs.items()},
         )
 
     def test_unrelated_members_stay_separate(self):
@@ -149,7 +149,7 @@ class TestNameGroupAssignment:
     def test_entity_ids_depend_on_namespace_and_first_member_only(self):
         first = self.assign([A, B], {(A, B): 0.9})
         other_namespace = assign_name_group(
-            namespace="other", name_key="acme", members=[A, B], qualifying_pairs={pair_key(A, B): 0.9}
+            namespace="other", name_key="acme", members=[A, B], qualifying_pairs={pair_key(first=A, second=B): 0.9}
         )
 
         assert first[B].entity_id == first[A].entity_id

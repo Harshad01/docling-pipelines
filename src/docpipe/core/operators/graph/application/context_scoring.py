@@ -19,6 +19,8 @@ class ResolutionError(RuntimeError):
 
 @dataclass(frozen=True)
 class _Mention:
+    """One stored or arriving mention with the embedding inputs of its located quotes."""
+
     key: LocalKey
     name_key: str
     revision: str | None
@@ -39,6 +41,7 @@ class ContextScorer:
 
     @staticmethod
     def context_text(*, name: str, entity_type: str | None, quote: str) -> str:
+        """Return the text that is embedded for one quote: name, type and quote."""
         return f"{name}\n{entity_type or ''}\n{quote}"
 
     def qualifying_pairs(
@@ -72,6 +75,7 @@ class ContextScorer:
 
     @staticmethod
     def _arriving_texts(*, entity: SourceEntity) -> dict[int, str]:
+        """Build the embedding inputs of the arriving document's mentions."""
         return {
             item.chunk_sequence_number: ContextScorer.context_text(
                 name=entity.name, entity_type=entity.entity_type, quote=item.quote
@@ -82,6 +86,7 @@ class ContextScorer:
 
     @staticmethod
     def _stored_texts(*, row: dict[str, Any]) -> dict[int, str]:
+        """Build the embedding inputs of stored mentions that share a name with the arriving ones."""
         return {
             mention["chunk_sequence"]: ContextScorer.context_text(
                 name=row["name"], entity_type=row["entity_type"], quote=mention["quote"]
@@ -90,8 +95,9 @@ class ContextScorer:
         }
 
     def _support_row(self, *, new: _Mention, old: _Mention, vectors: dict[str, list[float]]) -> dict[str, Any] | None:
+        """Build the stored row of one qualifying pair."""
         score, new_chunk, old_chunk = max(
-            (cosine(vectors[new_text], vectors[old_text]), new_sequence, old_sequence)
+            (cosine(left=vectors[new_text], right=vectors[old_text]), new_sequence, old_sequence)
             for new_sequence, new_text in new.texts.items()
             for old_sequence, old_text in old.texts.items()
         )
@@ -112,6 +118,7 @@ class ContextScorer:
         }
 
     def _embed(self, *, texts: set[str]) -> dict[str, list[float]]:
+        """Embed the texts in batches and check every vector."""
         if self._embedder is None:
             msg = "Entity resolution needs an embedding provider"
             raise ResolutionError(msg)
@@ -131,6 +138,7 @@ class ContextScorer:
 
     @staticmethod
     def _check_vectors(*, vectors: list[list[float]], expected: int) -> None:
+        """Reject a wrong count, a wrong dimension or an invalid vector."""
         if len(vectors) != expected or len({len(vector) for vector in vectors}) > 1:
             msg = "Embedding provider returned vectors of the wrong count or dimension"
             raise ResolutionError(msg)

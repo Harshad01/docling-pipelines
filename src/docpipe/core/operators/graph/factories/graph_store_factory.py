@@ -19,6 +19,7 @@ NEO4J_INSTALL_HINT = "The neo4j provider needs the Neo4j driver. Install the gra
 
 
 def neo4j_driver_installed() -> bool:
+    """Tell whether the Neo4j driver can be imported."""
     return importlib.util.find_spec("neo4j") is not None
 
 
@@ -63,6 +64,7 @@ def normalize_embedding_config(*, provider: str, provider_config: Mapping[str, A
 
 
 def create_embedder(*, provider: str, model: str, provider_config: Mapping[str, Any] | None) -> LLMEmbeddingPort:
+    """Build the embedding adapter for the resolved provider settings."""
     return LLMAdapterFactory.create_embedding_adapter(
         provider=provider,
         model_id=model,

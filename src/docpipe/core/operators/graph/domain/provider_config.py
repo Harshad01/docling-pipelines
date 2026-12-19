@@ -43,6 +43,7 @@ class FileGraphConfig(BaseModel):
     @field_validator("storage_path")
     @classmethod
     def _reject_in_memory(cls, value: str) -> str:
+        """Reject an in-memory database, which would not persist the graph."""
         if value.strip().lower() == IN_MEMORY_PATH:
             msg = "storage_path must be a file path; an in-memory graph would not persist"
             raise ValueError(msg)

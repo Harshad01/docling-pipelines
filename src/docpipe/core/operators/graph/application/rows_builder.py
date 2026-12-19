@@ -21,6 +21,7 @@ from docpipe.core.operators.graph.domain.models import (
 
 
 def to_json(value: Any) -> str:
+    """Serialize a value as compact JSON text."""
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
@@ -102,6 +103,7 @@ def alias_statuses(*, aliases: tuple[SourceAlias, ...]) -> list[str]:
 
 
 def _add_lexical_rows(*, rows: DocumentRows, document: SourceDocument) -> None:
+    """Add the document, section and chunk rows."""
     section_paths: dict[tuple[str, ...], None] = {}
     for chunk in document.chunks:
         for depth in range(1, len(chunk.headings) + 1):
@@ -125,6 +127,7 @@ def _add_lexical_rows(*, rows: DocumentRows, document: SourceDocument) -> None:
 
 
 def _evidence_row(*, evidence: Evidence, local_id: str | None = None) -> dict[str, Any]:
+    """Build the stored row of one evidence record."""
     row = {
         "chunk_sequence": evidence.chunk_sequence_number,
         "quote": evidence.quote,
@@ -136,6 +139,7 @@ def _evidence_row(*, evidence: Evidence, local_id: str | None = None) -> dict[st
 
 
 def _add_fact_rows(*, rows: DocumentRows, fact: SourceFact, entity_ids: set[str]) -> None:
+    """Add the fact, role and grounding rows."""
     resolvable = [(role, entity_id) for role, entity_id in fact.roles if entity_id in entity_ids]
     unresolved = [
         {"role": role, "entity_id": entity_id} for role, entity_id in fact.roles if entity_id not in entity_ids

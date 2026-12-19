@@ -102,14 +102,17 @@ class GraphStoreOperator(AbstractOperator):
 
     @staticmethod
     def get_required_features() -> list[str]:
+        """Return the columns every input needs."""
         return [OperatorConstants.Columns.ID, OperatorConstants.Columns.CHUNKED_CONTENT]
 
     @staticmethod
     def get_static_required_features() -> list[str]:
+        """Return the columns every input needs, without an instance."""
         return [OperatorConstants.Columns.ID, OperatorConstants.Columns.CHUNKED_CONTENT]
 
     @staticmethod
     def get_metadata() -> OperatorMetadata:
+        """Return the operator metadata for listing and validation."""
         return {
             "short_name": OperatorConstants.Operators.GRAPH_STORE,
             "description": (
@@ -211,6 +214,7 @@ class GraphStoreOperator(AbstractOperator):
         }
 
     def validate(self, errors: list[str], warnings: list[str], available_features: list[str]) -> None:
+        """Check the node configuration against the columns that reach it."""
         super().validate(errors=errors, warnings=warnings, available_features=available_features)
         self._validate_namespace(errors=errors)
         self._validate_connection_label(errors=errors)
@@ -239,6 +243,7 @@ class GraphStoreOperator(AbstractOperator):
 
     @staticmethod
     def _secret_fields_by_provider() -> dict[str, dict[str, list[str]]]:
+        """Return the secret fields of the graph and embedding providers."""
         graph = build_provider_secret_fields(
             selector=PROVIDER_KEY,
             prefix=PROVIDER_CONFIG_KEY,
@@ -251,6 +256,7 @@ class GraphStoreOperator(AbstractOperator):
 
     @staticmethod
     def _valid_threshold(value: Any) -> bool:
+        """Tell whether a value is a finite number from 0 to 1."""
         return (
             isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value) and 0 <= value <= 1
         )
@@ -262,6 +268,7 @@ class GraphStoreOperator(AbstractOperator):
 
     @staticmethod
     def _new_metadata(*, total_docs: int) -> OperatorOutputMetadata:
+        """Return base metadata with zeroed counters and timers."""
         metadata = GraphStoreOperator.create_base_metadata(total_docs_count=total_docs)
         metadata.update(dict.fromkeys(_COUNTERS, 0))
         metadata.update(dict.fromkeys(_TIMERS, 0.0))
@@ -269,6 +276,7 @@ class GraphStoreOperator(AbstractOperator):
 
     @staticmethod
     def _add_counts(*, metadata: OperatorOutputMetadata, counts: PublishCounts) -> None:
+        """Add the counts of one committed document to the metadata."""
         metadata[Metrics.External.PROCESSED_DOCS] += 1
         metadata["documents_written"] += 1
         metadata["documents_replaced"] += counts.replaced
@@ -282,11 +290,13 @@ class GraphStoreOperator(AbstractOperator):
         metadata["resolution_ambiguities"] += counts.resolution_ambiguities
 
     def _validate_namespace(self, *, errors: list[str]) -> None:
+        """Require a non-empty namespace without a colon."""
         if not isinstance(self.namespace, str) or not self.namespace.strip() or ":" in self.namespace:
             errors.append(f"{NAMESPACE_KEY} must be a non-empty string without ':'")
 
     def _validate_connection_label(self, *, errors: list[str]) -> None:
         # The rejected value is never echoed: a mistyped label can be a URI or a secret reference.
+        """Require the optional connection label to match its pattern."""
         if self.connection is not None and not (
             isinstance(self.connection, str) and CONNECTION_PATTERN.fullmatch(self.connection)
         ):
@@ -296,6 +306,7 @@ class GraphStoreOperator(AbstractOperator):
             )
 
     def _validate_provider(self, *, errors: list[str]) -> None:
+        """Check the provider name, driver and `provider_config`."""
         schema = PROVIDER_CONFIGS.get(self.provider)
         if schema is None:
             errors.append(f"{PROVIDER_KEY} must be one of: {', '.join(PROVIDER_CONFIGS)}")
@@ -308,6 +319,7 @@ class GraphStoreOperator(AbstractOperator):
             errors.extend(format_pydantic_errors(exc=exc, prefix=PROVIDER_CONFIG_KEY))
 
     def _validate_embedding(self, *, errors: list[str], semantic: bool) -> None:
+        """Require the embedding settings when the input has KG columns or they are set."""
         configured = self.embedding_provider is not None or self.embedding_model is not None
         if not (semantic or configured):
             return
@@ -353,6 +365,7 @@ class GraphStoreOperator(AbstractOperator):
             raise FlowExecutionFailedException(msg) from exc
 
     def _unmark_soft_deleted(self, *, job_id: str) -> None:
+        """Revert every soft-delete mark of the job after a failed cleanup."""
         try:
             from docpipe.core.incremental_metadata import get_incremental_update_service
 
@@ -365,6 +378,7 @@ class GraphStoreOperator(AbstractOperator):
             )
 
     def _publish_rows(self, *, table: pa.Table, metadata: OperatorOutputMetadata, timers: StageTimers) -> None:
+        """Publish each row, record failures and set the node status."""
         present = [column for column in SEMANTIC_COLUMNS if column in table.column_names]
         semantic = len(present) == len(SEMANTIC_COLUMNS)
         publisher = DocumentPublisher(
@@ -396,6 +410,7 @@ class GraphStoreOperator(AbstractOperator):
         metadata[Metrics.External.NODE_STATUS] = status.value
 
     def _open_store(self) -> GraphStorePort:
+        """Open the graph store on first use."""
         if self._store is None:
             try:
                 self._store = create_graph_store(
@@ -407,6 +422,7 @@ class GraphStoreOperator(AbstractOperator):
         return self._store
 
     def _open_embedder(self) -> LLMEmbeddingPort:
+        """Build the embedding adapter for entity resolution."""
         try:
             return create_embedder(
                 provider=str(self.embedding_provider),
@@ -418,6 +434,7 @@ class GraphStoreOperator(AbstractOperator):
             raise FlowExecutionFailedException(msg) from None
 
     def _close_store(self) -> None:
+        """Close the store if it was opened."""
         if self._store is None:
             return
         try:
@@ -429,6 +446,7 @@ class GraphStoreOperator(AbstractOperator):
         self._store = None
 
     def _failure_reason(self, *, exc: BaseException) -> str:
+        """Return text for a failure that is safe to store and log."""
         if isinstance(exc, _SAFE_FAILURES):
             return str(exc)
         return sanitize_exception(exc=exc, config_key=f"{self.short_name}.{PROVIDER_CONFIG_KEY}")
