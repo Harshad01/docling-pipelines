@@ -262,7 +262,10 @@ class TestUnusableRequestedJsonIsRetried:
 
     def test_library_dangling_ref_uses_artifact_failure_path(self, tmp_path, with_entities):
         service = _service(tmp_path=tmp_path)
-        converters = {"invoice.pdf": _converter(exported=_with_dangling_ref()), "contract.pdf": _converter()}
+        converters: dict[str, object] = {
+            "invoice.pdf": _converter(exported=_with_dangling_ref()),
+            "contract.pdf": _converter(),
+        }
         with _library_operator(converters=converters, with_entities=with_entities) as operator:
             tables, metadata = operator.transform(_input_table())
 
