@@ -17,6 +17,7 @@ so it is a transparent proxy to the abstract methods under test).
 from unittest.mock import MagicMock, patch
 
 import pyarrow as pa
+import pytest
 
 from docpipe.core.constants.constants import DocpipeConstants, ExecutionStatus, Metrics
 from docpipe.core.constants.operator_constants import OperatorConstants
@@ -467,6 +468,31 @@ class TestEvaluateExecutionSkip:
         empty_table = pa.table({"id": pa.array([], type=pa.string())})
 
         assert orch.evaluate_execution_skip(executor=executor, tables=empty_table, deleted_docs_count=0) is True
+
+    # --- graph_store special case ---
+
+    @pytest.mark.parametrize(
+        ("short_name", "deleted_docs_count", "expected_skip"),
+        [
+            ("graph_store", 3, False),
+            ("graph_store", 0, True),
+            ("entity_store", 3, True),
+            ("storage_output", 3, True),
+        ],
+    )
+    def test_only_graph_store_runs_for_deleted_docs_among_storage_operators(
+        self, short_name, deleted_docs_count, expected_skip
+    ):
+        orch = _make_orchestrator()
+        executor = self._make_executor(OperatorCategory.Storage)
+        executor.get_operator.return_value.short_name = short_name
+        empty_table = pa.table({"id": pa.array([], type=pa.string())})
+
+        skipped = orch.evaluate_execution_skip(
+            executor=executor, tables=empty_table, deleted_docs_count=deleted_docs_count
+        )
+
+        assert skipped is expected_skip
 
 
 # ---------------------------------------------------------------------------
