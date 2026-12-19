@@ -670,7 +670,8 @@ IBM WatsonX.ai LLM-based entity extraction for enterprise deployments.
 |-----------|------|---------|-------------|
 | `text_extraction.provider` | string | `"docling_library"` | Text extraction strategy: `"docling_library"` or `"docling_serve"` |
 | `text_extraction.doc_column` | string | `"doc_content"` | Column name for storing extracted content |
-| `text_extraction.provider_config.additional_formats` | array | `[]` | Additional output formats (e.g., `["html", "markdown"]`) |
+| `text_extraction.provider_config.additional_formats` | array | `[]` | Additional output formats (e.g., `["html", "markdown"]`). Requesting `"json"` is checked, see [Docling JSON and structure](#docling-json-and-structure) |
+| `text_extraction.provider_config.heading_hierarchy` | boolean | `false` | Ask Docling to assign heading levels to PDF headings. Both text providers. See [Heading hierarchy](#heading-hierarchy) |
 | `max_workers` | integer | auto | Maximum number of parallel workers (auto-detected based on CPU) |
 | `use_processes` | boolean | `false` | Use ProcessPoolExecutor instead of ThreadPoolExecutor (top-level parameter) |
 | `entity_extraction.provider` | string | `"none"` | Entity extraction strategy: `"litellm"` (includes Ollama via openai/ prefix), `"docling"`, `"watsonx"`, or `"none"` |
@@ -702,6 +703,7 @@ IBM WatsonX.ai LLM-based entity extraction for enterprise deployments.
 | `text_extraction.provider_config.poll_interval`        | integer  | `2`                       | Polling interval in seconds                                   |
 | `text_extraction.provider_config.max_retries`          | integer  | `3`                       | Maximum retry attempts                                        |
 | `text_extraction.provider_config.additional_formats`   | array    | `[]`                      | Additional output formats beyond markdown (e.g., `["html", "json", "text", "doctags", "doclang"]`) |
+| `text_extraction.provider_config.heading_hierarchy`    | boolean  | `false`                   | Sent to the server as `do_pdf_heading_hierarchy: true` when enabled; not sent at all when `false` |
 | `text_extraction.provider_config.ocr`                  | object   | `null`                    | **Canonical OCR config block** (see OCR Configuration section below) |
 | `text_extraction.provider_config.pdf_backend`          | string   | `"dlparse_v2"`            | PDF backend: `"dlparse_v4"`, `"dlparse_v3"`, or `"pypdfium2"` |
 | `text_extraction.provider_config.table_mode`           | string   | `null`                    | Table extraction mode: `"accurate"` or `"fast"`. Not set by default; the Docling Serve instance uses its own default. |
@@ -904,6 +906,8 @@ All input columns are preserved. The operator appends:
 | `doc_content` | `string` | Extracted markdown text |
 | `doc_id_hash` | `string` | Hash ID generated from document content |
 | `pages_processed` | `int32` | Estimated page count (3000 chars = 1 page) |
+| `content_json` | `string` | Docling JSON of the document (only when `additional_formats` contains `json`) |
+| `docling_confidence` | `struct` | Docling conversion confidence for the document and per page; `null` when Docling reports none (for example `.txt` files). See [Docling confidence](#docling-confidence) |
 | `entities` | `string` | JSON string of extracted entities (when entity extraction is enabled) |
 | `extracted_data` | `string` | Structured data from template extraction (when applicable) |
 
@@ -1299,12 +1303,45 @@ docling:
 - The default pool size equals the default text-extraction worker count, so a single batch at default settings never waits. If you set `max_workers` higher than the pool size, the extra workers wait for a converter; raise the pool size together with `max_workers` if you have the memory for more converters.
 - Each converter runs its models with Docling's own thread count (`AcceleratorOptions.num_threads`, default `4`, overridable with `DOCLING_NUM_THREADS` or `OMP_NUM_THREADS`). Up to `pool size x num_threads` inference threads can run at once (for example 16 x 4 = 64 on a 16-core host). If CPU usage is oversubscribed, lower `DOCLING_NUM_THREADS` or the pool size so that their product is close to the number of cores. These settings change throughput only, not the extracted content.
 
+## Docling JSON and structure
+
+Add `"json"` to `text_extraction.provider_config.additional_formats` to keep Docling's own document model in the
+`content_json` column. The `chunker` reads it to cut chunks and to carry page boxes, tables, lists and form regions
+(see the [chunker readme](../functional/chunker_readme.md)).
+
+A requested JSON is checked before the document leaves extraction. When it is missing, cannot be fetched from a
+docling-serve v2 artifact URL, does not parse, or is not a valid `DoclingDocument` for the installed `docling-core`,
+the document fails with a reason that names the problem. This keeps incremental runs retrying it: a document that
+succeeded without its JSON would be recorded as processed and skipped while unchanged. Other additional formats keep
+their behaviour: a failed export gives a `null` column value. Plain-text files always succeed, because the operator
+builds their JSON itself.
+
+### Heading hierarchy
+
+`heading_hierarchy: true` asks Docling for heading levels in PDFs, so a heading such as `2.1 Fees` is nested under
+`2 Terms`. With `docling_serve` it is sent as `do_pdf_heading_hierarchy: true`; with `docling_library` it turns on the
+standard pipeline's heading hierarchy option. A non-boolean value is rejected by flow validation. When the server does
+not know the option, the document fails and is not retried within the run.
+
+### Docling confidence
+
+`docling_confidence` holds Docling's `mean_grade`, `low_grade` (`poor`, `fair`, `good`, `excellent` or `unspecified`)
+and the scores `mean_score`, `low_score`, `parse_score`, `layout_score`, `table_score`, `ocr_score` for the document,
+plus a `pages` list with the same fields and a `page_no` for each page. Scores Docling reports as NaN or does not
+report are `null`. Office files and HTML report `unspecified` grades and an empty `pages` list. A docling-serve before
+the per-page report returns an empty `pages` list too.
+
+A document with `low_grade` `poor` is still extracted. It is counted in `low_quality_docs` and listed in
+`low_quality_documents` (`doc_id`, `doc_name`, `low_grade`) in the node's run metadata. Those keys appear only when at
+least one document is `poor`, and `node_status` does not change.
+
 ## Execution Metadata
 
 The operator provides the following metadata after execution:
 
 - **`page_type_stats`** (dict): Aggregate estimated pages grouped by source document format (e.g., `{"pdf": 120, "docx": 45}`)
 - **`total_pages_converted`** (int): Total estimated pages across all successfully processed documents
+- **`low_quality_docs`** (int) and **`low_quality_documents`** (list): documents whose Docling `low_grade` is `poor`; present only when at least one is
 
 These metrics are available through the operator's metadata and can be used for tracking document processing volume and performance analysis.
 
@@ -1327,6 +1364,11 @@ Complete sample flows are available in [`sample_flows/`](../../../sample_flows/)
 - Verify the `text_extraction.provider` value is valid: `"docling_library"` or `"docling_serve"`
 - For VLM pipeline (when `vlm_pipeline` is configured), ensure required model files are available
 - For Docling Serve provider, verify the service is running and accessible
+
+**Issue: A document failed with "no usable JSON", "is malformed" or "not a valid DoclingDocument"**
+- The flow asked for `json` in `additional_formats` and the server's JSON was missing, empty or not loadable. The document is retried on the next incremental run
+- For "not a valid DoclingDocument", the docling-serve schema is newer or older than the installed `docling-core`; align the two versions
+- Remove `json` from `additional_formats` if the flow does not need Docling structure
 
 **Issue: "Failed to initialize entity extraction adapter"**
 - Verify the `entity_extraction.provider` value is valid: `"litellm"`, `"docling"`, `"watsonx"`, or `"none"`
