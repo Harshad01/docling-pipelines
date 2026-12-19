@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: The Docling-pipeline Contributors
+# SPDX-License-Identifier: MIT
+
 """Schema alignment and table combination utilities for PyArrow tables."""
 
 import pyarrow as pa
