@@ -42,6 +42,11 @@ class Neo4jGraphStore(GraphStorePort):
         self._identity = ("neo4j", uri, database)
         self._namespace_lock = get_namespace_lock(store_identity=self._identity, namespace=namespace)
         self._driver: Driver = GraphDatabase.driver(uri, auth=(username, reveal_value(password)))
+        try:
+            self._driver.verify_connectivity()
+        except Exception:
+            self._driver.close()
+            raise
 
     @classmethod
     def from_config(cls, *, provider_config: Mapping[str, Any], namespace: str) -> "Neo4jGraphStore":
@@ -104,27 +109,22 @@ class Neo4jGraphStore(GraphStorePort):
     def close(self) -> None:
         self._driver.close()
 
-    def _read(self, query: str, params: dict[str, Any]) -> list[Row]:
-        records, _, _ = self._driver.execute_query(query, params, database_=self._database)
-        return [record.data() for record in records]
+    def _read(self, query: str, params: dict[str, Any] | None = None) -> list[Row]:
+        # An auto-commit run is never retried by the driver, so a failed read or schema change surfaces once.
+        with self._driver.session(database=self._database) as session:
+            return session.run(query, params or {}).data()
 
     def _ensure_schema(self) -> None:
         with _schema_guard:
             if self._identity[1:] in _schema_ready:
                 return
             for label in _NODE_LABELS:
-                self._driver.execute_query(
-                    f"CREATE INDEX kg_{label.lower()}_document IF NOT EXISTS FOR (n:{label}) ON (n.namespace, n.document_id)",
-                    database_=self._database,
+                self._read(
+                    f"CREATE INDEX kg_{label.lower()}_document IF NOT EXISTS "
+                    f"FOR (n:{label}) ON (n.namespace, n.document_id)"
                 )
-            self._driver.execute_query(
-                "CREATE INDEX kg_local_name IF NOT EXISTS FOR (n:KGLocalEntity) ON (n.namespace, n.name_key)",
-                database_=self._database,
-            )
-            self._driver.execute_query(
-                "CREATE INDEX kg_entity_id IF NOT EXISTS FOR (n:KGEntity) ON (n.namespace, n.entity_id)",
-                database_=self._database,
-            )
+            self._read("CREATE INDEX kg_local_name IF NOT EXISTS FOR (n:KGLocalEntity) ON (n.namespace, n.name_key)")
+            self._read("CREATE INDEX kg_entity_id IF NOT EXISTS FOR (n:KGEntity) ON (n.namespace, n.entity_id)")
             _schema_ready.add(self._identity[1:])
 
 

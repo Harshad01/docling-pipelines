@@ -37,6 +37,7 @@ from docpipe.core.operators.graph.factories.graph_store_factory import (
 )
 from docpipe.core.operators.operator_utils import OperatorUtils
 from docpipe.core.operators.secret_fields import build_provider_secret_fields
+from docpipe.core.ports.llm_embedding_port import LLMEmbeddingPort
 from docpipe.exceptions.docpipe_exceptions import FlowExecutionFailedException
 from docpipe.integrations.secrets.secret_value import SecretValue
 from docpipe.types import FlowConfig, OperatorMetadata, OperatorOutputMetadata, TransformResult
@@ -209,7 +210,7 @@ class GraphStoreOperator(AbstractOperator):
             "path": config.get(NAMESPACE_KEY),
         }
 
-    def validate(self, *, errors: list[str], warnings: list[str], available_features: list[str]) -> None:
+    def validate(self, errors: list[str], warnings: list[str], available_features: list[str]) -> None:
         super().validate(errors=errors, warnings=warnings, available_features=available_features)
         self._validate_namespace(errors=errors)
         self._validate_connection_label(errors=errors)
@@ -392,17 +393,25 @@ class GraphStoreOperator(AbstractOperator):
 
     def _open_store(self) -> GraphStorePort:
         if self._store is None:
-            self._store = create_graph_store(
-                provider=self.provider, provider_config=self.provider_config, namespace=str(self.namespace)
-            )
+            try:
+                self._store = create_graph_store(
+                    provider=self.provider, provider_config=self.provider_config, namespace=str(self.namespace)
+                )
+            except Exception as exc:
+                msg = f"Cannot open the graph store: {self._failure_reason(exc=exc)}"
+                raise FlowExecutionFailedException(msg) from None
         return self._store
 
-    def _open_embedder(self):
-        return create_embedder(
-            provider=str(self.embedding_provider),
-            model=str(self.embedding_model),
-            provider_config=self.embedding_provider_config,
-        )
+    def _open_embedder(self) -> LLMEmbeddingPort:
+        try:
+            return create_embedder(
+                provider=str(self.embedding_provider),
+                model=str(self.embedding_model),
+                provider_config=self.embedding_provider_config,
+            )
+        except Exception as exc:
+            msg = f"Cannot open the embedding provider: {self._failure_reason(exc=exc)}"
+            raise FlowExecutionFailedException(msg) from None
 
     def _close_store(self) -> None:
         if self._store is None:
