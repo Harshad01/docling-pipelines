@@ -23,6 +23,7 @@ from docpipe.utils.core.memmap_file_utils import load_chunks_from_file
 from docpipe.utils.data.schema_utils import _combine_tables
 from tests.fixtures.docling_structure import content_json, doclang, load_document, load_result
 from tests.fixtures.docling_structure.chunking import chunks_of, hybrid_chunker
+from tests.fixtures.docling_structure.structure_to_text import chunked_row
 
 CHUNKER_MODULE = "docpipe.core.operators.functional.chunker"
 CONTENT_JSON = OperatorConstants.Columns.CONTENT_JSON
@@ -324,6 +325,28 @@ class TestFixedChunkedContentType:
         pages = [page for chunk in _chunks(tables[0])[0] for page in chunk[STRUCTURE]["pages"]]
         assert pages
         assert all(page["low_grade"] is None for page in pages)
+
+    def test_poor_page_is_still_chunked_and_the_document_is_not_failed(self):
+        confidence = from_serve_response(confidence=load_result("invoice.pdf")["confidence"])
+        confidence["pages"][0]["low_grade"] = "poor"
+        rows = _rows(names=["invoice.pdf"]).append_column(
+            "docling_confidence", pa.array([confidence], type=DOCLING_CONFIDENCE_TYPE)
+        )
+
+        tables, metadata = _operator().transform(rows)
+
+        chunks = _chunks(tables[0])[0]
+        assert chunks
+        assert {chunk[STRUCTURE]["low_grade"] for chunk in chunks} == {"poor"}
+        assert metadata[Metrics.External.FAILED_DOCS_COUNT] == 0
+        assert metadata[Metrics.External.NODE_STATUS] == ExecutionStatus.COMPLETED.value
+
+    def test_shared_row_loads_with_the_explicit_chunk_type(self):
+        row = chunked_row()
+
+        column = pa.array([row["chunked_content"]], type=_operator()._chunked_content_type())
+
+        assert column.type.value_type.field(STRUCTURE).type == CHUNK_STRUCTURE_TYPE
 
     def test_confidence_column_gives_per_page_grades_and_the_chunk_grade(self):
         confidence = from_serve_response(confidence=load_result("invoice.pdf")["confidence"])
