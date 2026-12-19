@@ -38,4 +38,3 @@ Domain API actions SHALL log operational errors with contextual details and re-t
 #### Scenario: Chat action does not log the propagated payload
 - **WHEN** a chat error has passed through the shared interceptor to its domain action
 - **THEN** the action re-throws for UI handling without logging its sensitive body, raw exception or request configuration
-

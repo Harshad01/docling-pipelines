@@ -125,4 +125,3 @@ The BFF SHALL relay error status and body when the backend fails. For non-chat r
 #### Scenario: Sensitive chat error passes through the shared handler
 - **WHEN** a retrieval-agent error body contains query text, answer text, source evidence or a token
 - **THEN** the shared BFF error handler relays the backend status/body for UI handling but its logs contain none of those values, raw error objects or request configuration
-
