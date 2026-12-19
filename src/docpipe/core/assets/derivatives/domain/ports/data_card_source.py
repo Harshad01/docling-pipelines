@@ -35,3 +35,7 @@ class DataCardSourcePort(ABC):
         Raises:
             DocpipeException: 404 with ``DOCUMENT_LIBRARY_NOT_FOUND`` when the library does not exist.
         """
+
+    @abstractmethod
+    def is_shared_document_set(self, *, document_set_id: str) -> bool:
+        """Return True when the document set belongs to two or more libraries."""

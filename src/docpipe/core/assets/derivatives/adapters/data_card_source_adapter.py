@@ -39,3 +39,8 @@ class DataCardSourceAdapter(DataCardSourcePort):
     def list_document_set_ids(self, *, library_id: str) -> list[str]:
         """Return document set IDs in library order via DocumentLibraryService."""
         return self._document_library_service.get_document_sets(library_id=library_id)
+
+    def is_shared_document_set(self, *, document_set_id: str) -> bool:
+        """Return True when two or more libraries list the document set."""
+        libraries = self._document_library_service.list_libraries()
+        return sum(document_set_id in library.document_set_ids for library in libraries) >= 2
