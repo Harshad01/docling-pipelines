@@ -15,6 +15,7 @@ resolved here.
 """
 
 import heapq
+import math
 import re
 from collections import deque
 from datetime import UTC, datetime
@@ -26,10 +27,14 @@ import pyarrow.compute as pc
 
 from docpipe.core.assets.document_sets.application.services.data_card_service import DataCardRunRecord
 from docpipe.core.assets.document_sets.domain.models.data_card import (
+    GRAPH_RESOLUTION_STRATEGY,
     DataCardChunkDetails,
     DataCardDerivativeStore,
     DataCardEmbedding,
+    DataCardExtractionDetails,
     DataCardFeatureMapping,
+    DataCardGraphEmbedding,
+    DataCardGraphResolution,
     DataCardOperator,
     DataCardRun,
     DataCardSource,
@@ -50,7 +55,17 @@ class DataCardRunBuilder:
     EMBEDDING_TYPE_BINARY = "binary"
     VECTOR_MODE_SPARSE = "sparse"
     DIMENSION_SAMPLE_ROWS = 10
+    GRAPH_DEFAULT_PROVIDER = "neo4j"
+    GRAPH_DEFAULT_MERGE_ABOVE = 0.88
+    GRAPH_CONNECTION_KEY = "connection"
+    GRAPH_NAMESPACE_KEY = "namespace"
+    GRAPH_MERGE_ABOVE_KEY = "merge_above"
+    GRAPH_EMBEDDING_PROVIDER_KEY = "embedding_provider"
+    GRAPH_EMBEDDING_MODEL_KEY = "embedding_model"
+    KG_FACTS_COLUMN = "kg_facts"
+    FACT_SOURCES_FIELD = "sources"
 
+    _FACT_SOURCES = frozenset(("structure", "open_llm", "schema_llm"))
     _BINARY_QUANTIZATIONS = frozenset(("binary", "ubinary"))
     _FILESYSTEM_PROVIDERS = frozenset(("filesystem", "local", "file"))
     _WEB_PROVIDERS = frozenset(("web",))
@@ -110,7 +125,7 @@ class DataCardRunBuilder:
         )
         run = DataCardRun(
             id=DataCardRunBuilder._text(value=config.get(DocpipeConstants.JOB_RUN_ID)) or "",
-            operators=[DataCardRunBuilder._operator_entry(node=node, table=table) for node in selected],
+            operators=[DataCardRunBuilder._operator_entry(node=node, table=table, nodes=nodes) for node in selected],
         )
         run.executed_at, run.duration = DataCardRunBuilder._run_timing(start_time=start_time)
 
@@ -277,7 +292,7 @@ class DataCardRunBuilder:
         return visited
 
     @staticmethod
-    def _operator_entry(*, node: dict[str, Any], table: pa.Table) -> DataCardOperator:
+    def _operator_entry(*, node: dict[str, Any], table: pa.Table, nodes: list[dict[str, Any]]) -> DataCardOperator:
         """Build the entry of one node, with the details recorded for its operator type."""
         operator_type = DataCardRunBuilder._text(value=node.get(OperatorConstants.Misc.OPERATOR))
         node_config = DataCardRunBuilder._dict(value=node.get(OperatorConstants.Config.CONFIG))
@@ -294,6 +309,13 @@ class DataCardRunBuilder:
             entry.embeddings = [DataCardRunBuilder._build_embedding(node_config=node_config, table=table)]
         elif operator_type == OperatorConstants.Operators.VECTORDB:
             entry.derivative_store = DataCardRunBuilder._build_derivative_store(node_config=node_config)
+        elif operator_type == OperatorConstants.Operators.GRAPH_STORE:
+            entry.derivative_store = DataCardRunBuilder._build_graph_store(
+                node_config=node_config,
+                extraction_node_ids=DataCardRunBuilder._extraction_ancestor_ids(nodes=nodes, node_id=entry.node_id),
+            )
+        elif operator_type == OperatorConstants.Operators.KG_EXTRACT:
+            entry.extraction = DataCardRunBuilder._build_extraction(node_config=node_config, table=table)
         return entry
 
     @staticmethod
@@ -466,6 +488,99 @@ class DataCardRunBuilder:
                 value=node_config.get(OperatorConstants.Config.FEATURE_MAPPINGS)
             ),
         )
+
+    @staticmethod
+    def _build_graph_store(
+        *, node_config: dict[str, Any], extraction_node_ids: list[str]
+    ) -> DataCardDerivativeStore | None:
+        """Build the derivative store of a ``graph_store`` node. No URI, credential, database or path is read.
+
+        Returns None when the node sets an explicit ``connection`` that is not a usable label, or a
+        ``merge_above`` that is not a finite number. Retrieval reads a missing connection as ``default``,
+        so recording null for a typo would route it to the wrong graph.
+        """
+        connection = node_config.get(DataCardRunBuilder.GRAPH_CONNECTION_KEY)
+        if connection is not None and not is_valid_connection_label(connection):
+            return None
+        merge_above = DataCardRunBuilder._merge_threshold(
+            value=node_config.get(DataCardRunBuilder.GRAPH_MERGE_ABOVE_KEY)
+        )
+        if merge_above is None:
+            return None
+        if OperatorConstants.Config.PROVIDER in node_config:
+            provider = DataCardRunBuilder._name(value=node_config[OperatorConstants.Config.PROVIDER])
+        else:
+            provider = DataCardRunBuilder.GRAPH_DEFAULT_PROVIDER
+        return DataCardDerivativeStore(
+            name=provider,
+            path=DataCardRunBuilder._text(value=node_config.get(DataCardRunBuilder.GRAPH_NAMESPACE_KEY)),
+            connection=connection,
+            resolution=DataCardGraphResolution(
+                merge_above=merge_above,
+                strategy=GRAPH_RESOLUTION_STRATEGY,
+                embedding=DataCardRunBuilder._graph_embedding(node_config=node_config),
+            ),
+            retrievable=True,
+            producing_extraction_node_ids=extraction_node_ids,
+        )
+
+    @staticmethod
+    def _merge_threshold(*, value: Any) -> float | None:
+        """Return the threshold as a float, the default when it is unset, or None when it is not a finite number."""
+        if value is None:
+            return DataCardRunBuilder.GRAPH_DEFAULT_MERGE_ABOVE
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            return None
+        return float(value)
+
+    @staticmethod
+    def _graph_embedding(*, node_config: dict[str, Any]) -> DataCardGraphEmbedding | None:
+        """Return the resolution embedding model, or None when no usable provider or model is set."""
+        provider = DataCardRunBuilder._name(value=node_config.get(DataCardRunBuilder.GRAPH_EMBEDDING_PROVIDER_KEY))
+        model_id = DataCardRunBuilder._text(value=node_config.get(DataCardRunBuilder.GRAPH_EMBEDDING_MODEL_KEY))
+        if provider is None and model_id is None:
+            return None
+        return DataCardGraphEmbedding(provider=provider, model_id=model_id)
+
+    @staticmethod
+    def _extraction_ancestor_ids(*, nodes: list[dict[str, Any]], node_id: str | None) -> list[str]:
+        """Return the ID of the ``kg_extract`` node upstream of the node, found by walking its input edges.
+
+        A flow that passes validation has at most one such node. A flow that bypassed validation with two
+        or more cannot say which one produced the facts, so it yields an empty list, as a store with no
+        extractor does.
+        """
+        by_id = {node[OperatorConstants.Columns.ID]: node for node in nodes}
+        if node_id is None or node_id not in by_id:
+            return []
+        parents = {
+            ident: [ref for ref in DataCardRunBuilder._parent_ids(node=node) if ref in by_id]
+            for ident, node in by_id.items()
+        }
+        extractors = [
+            ident
+            for ident in DataCardRunBuilder._reach(start=node_id, edges=parents)
+            if by_id[ident].get(OperatorConstants.Misc.OPERATOR) == OperatorConstants.Operators.KG_EXTRACT
+        ]
+        return extractors if len(extractors) == 1 else []
+
+    @staticmethod
+    def _build_extraction(*, node_config: dict[str, Any], table: pa.Table) -> DataCardExtractionDetails:
+        """Build the extraction details: provider, model and the fact sources seen in the stored table."""
+        return DataCardExtractionDetails(
+            provider=DataCardRunBuilder._name(value=node_config.get(OperatorConstants.Config.PROVIDER)),
+            model_id=DataCardRunBuilder._text(value=node_config.get(OperatorConstants.Config.MODEL_NAME)),
+            sources=DataCardRunBuilder._fact_sources(table=table),
+        )
+
+    @staticmethod
+    def _fact_sources(*, table: pa.Table) -> list[str]:
+        """Return the sorted fact sources found in the ``kg_facts`` column, empty when the table has no facts."""
+        if DataCardRunBuilder.KG_FACTS_COLUMN not in table.column_names:
+            return []
+        facts = pc.list_flatten(table[DataCardRunBuilder.KG_FACTS_COLUMN])
+        sources = pc.list_flatten(pc.struct_field(facts, DataCardRunBuilder.FACT_SOURCES_FIELD))
+        return sorted(set(pc.unique(sources).to_pylist()) & DataCardRunBuilder._FACT_SOURCES)
 
     @staticmethod
     def _sparse_mode(*, node_config: dict[str, Any], provider_config: dict[str, Any], provider: str | None) -> bool:
