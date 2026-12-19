@@ -294,10 +294,14 @@ class TestTables:
 @pytest.mark.unit
 class TestTableWorkGrowsLinearly:
     @staticmethod
-    def _grid(*, cells: int) -> DoclingDocument:
+    def _grid(*, cells: int, row_headers: bool = False) -> DoclingDocument:
         document = _document()
         rows = cells // 10
-        grid = [_cell(text=f"{r}-{c}", rows=(r, r + 1), cols=(c, c + 1)) for r in range(rows) for c in range(10)]
+        grid = [
+            _cell(text=f"{r}-{c}", rows=(r, r + 1), cols=(c, c + 1), row_header=row_headers and c == 0)
+            for r in range(rows)
+            for c in range(10)
+        ]
         _table(document=document, cells=grid, rows=rows, cols=10)
         return document
 
@@ -316,6 +320,11 @@ class TestTableWorkGrowsLinearly:
 
         assert self._seconds(document=large) < 5 * self._seconds(document=small)
 
+    def test_row_header_table_four_times_larger_takes_under_six_times_as_long(self):
+        small, large = self._grid(cells=1000, row_headers=True), self._grid(cells=4000, row_headers=True)
+
+        assert self._seconds(document=large) < 6 * self._seconds(document=small)
+
     def test_headers_and_sections_still_resolve_in_a_large_table(self):
         document = _document()
         cells = [_cell(text="Region", rows=(0, 1), cols=(0, 1), column_header=True, row_header=False)]
@@ -329,6 +338,20 @@ class TestTableWorkGrowsLinearly:
         value = _cell_by_text(structure={"tables": [t for st in structures for t in st["tables"]]}, text="value 300")
         assert value["section"] == "section 300"
         assert value["column_header_path"] == []
+
+    def test_multi_row_spanning_header_is_not_duplicated_for_a_multi_row_cell(self):
+        document = _document()
+        cells = [
+            _cell(text="Group A", rows=(0, 2), cols=(0, 1), row_header=True),
+            _cell(text="Span", rows=(0, 2), cols=(1, 2)),
+            _cell(text="Other", rows=(2, 3), cols=(1, 2)),
+        ]
+        _table(document=document, cells=cells, rows=3, cols=2)
+
+        (structure,) = structures_of(document=document)
+
+        assert _cell_by_text(structure=structure, text="Span")["row_header_path"] == ["Group A"]
+        assert _cell_by_text(structure=structure, text="Other")["row_header_path"] == []
 
 
 class TestRegionsListsAndCheckboxes:

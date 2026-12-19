@@ -276,10 +276,20 @@ class ChunkStructure:
 
     @staticmethod
     def _cells(*, cells: list[TableCell]) -> list[dict[str, Any]]:
-        # Pick the header and section cells once, so each cell is matched against those only.
-        column_headers = [cell for cell in cells if cell.column_header]
-        row_headers = [cell for cell in cells if cell.row_header]
-        sections = sorted((cell for cell in cells if cell.row_section), key=lambda cell: cell.start_row_offset_idx)
+        # Index headers by the columns or rows they span so each cell checks only overlapping candidates.
+        column_headers_by_col: dict[int, list[TableCell]] = {}
+        row_headers_by_row: dict[int, list[TableCell]] = {}
+        section_cells: list[TableCell] = []
+        for cell in cells:
+            if cell.column_header:
+                for col in range(cell.start_col_offset_idx, cell.end_col_offset_idx):
+                    column_headers_by_col.setdefault(col, []).append(cell)
+            if cell.row_header:
+                for row in range(cell.start_row_offset_idx, cell.end_row_offset_idx):
+                    row_headers_by_row.setdefault(row, []).append(cell)
+            if cell.row_section:
+                section_cells.append(cell)
+        sections = sorted(section_cells, key=lambda cell: cell.start_row_offset_idx)
         return [
             {
                 "text": cell.text,
@@ -290,35 +300,45 @@ class ChunkStructure:
                 "column_header": cell.column_header,
                 "row_header": cell.row_header,
                 "row_section": cell.row_section,
-                "column_header_path": ChunkStructure._column_header_path(cell=cell, column_headers=column_headers),
-                "row_header_path": ChunkStructure._row_header_path(cell=cell, row_headers=row_headers),
+                "column_header_path": ChunkStructure._column_header_path(
+                    cell=cell, column_headers_by_col=column_headers_by_col
+                ),
+                "row_header_path": ChunkStructure._row_header_path(cell=cell, row_headers_by_row=row_headers_by_row),
                 "section": ChunkStructure._section(cell=cell, sections=sections),
             }
             for cell in cells
         ]
 
     @staticmethod
-    def _column_header_path(*, cell: TableCell, column_headers: list[TableCell]) -> list[str]:
+    def _overlapping_headers(*, start: int, end: int, index: dict[int, list[TableCell]]) -> list[TableCell]:
+        if end - start == 1:
+            return index.get(start, [])
+        seen: set[int] = set()
+        candidates: list[TableCell] = []
+        for position in range(start, end):
+            for header in index.get(position, ()):
+                header_id = id(header)
+                if header_id not in seen:
+                    seen.add(header_id)
+                    candidates.append(header)
+        return candidates
+
+    @staticmethod
+    def _column_header_path(*, cell: TableCell, column_headers_by_col: dict[int, list[TableCell]]) -> list[str]:
         """Texts of the column-header cells above `cell` whose columns overlap its columns, top to bottom."""
-        above = [
-            header
-            for header in column_headers
-            if header.end_row_offset_idx <= cell.start_row_offset_idx
-            and header.start_col_offset_idx < cell.end_col_offset_idx
-            and cell.start_col_offset_idx < header.end_col_offset_idx
-        ]
+        candidates = ChunkStructure._overlapping_headers(
+            start=cell.start_col_offset_idx, end=cell.end_col_offset_idx, index=column_headers_by_col
+        )
+        above = [header for header in candidates if header.end_row_offset_idx <= cell.start_row_offset_idx]
         return [header.text for header in sorted(above, key=lambda header: header.start_row_offset_idx)]
 
     @staticmethod
-    def _row_header_path(*, cell: TableCell, row_headers: list[TableCell]) -> list[str]:
+    def _row_header_path(*, cell: TableCell, row_headers_by_row: dict[int, list[TableCell]]) -> list[str]:
         """Texts of the row-header cells left of `cell` whose rows overlap its rows, left to right."""
-        left = [
-            header
-            for header in row_headers
-            if header.end_col_offset_idx <= cell.start_col_offset_idx
-            and header.start_row_offset_idx < cell.end_row_offset_idx
-            and cell.start_row_offset_idx < header.end_row_offset_idx
-        ]
+        candidates = ChunkStructure._overlapping_headers(
+            start=cell.start_row_offset_idx, end=cell.end_row_offset_idx, index=row_headers_by_row
+        )
+        left = [header for header in candidates if header.end_col_offset_idx <= cell.start_col_offset_idx]
         return [header.text for header in sorted(left, key=lambda header: header.start_col_offset_idx)]
 
     @staticmethod
