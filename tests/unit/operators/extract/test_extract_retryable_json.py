@@ -9,7 +9,7 @@ Each case feeds the operator's real failure metadata to `IncrementalUpdateServic
 from collections.abc import Iterator
 from contextlib import contextmanager
 from types import SimpleNamespace
-from typing import ClassVar
+from typing import Any, ClassVar
 from unittest.mock import MagicMock, patch
 
 import pyarrow as pa
@@ -45,7 +45,7 @@ def _input_table() -> pa.Table:
 
 
 def _config(*, provider: str, with_entities: bool) -> dict:
-    provider_config = {"additional_formats": ["json"]}
+    provider_config: dict[str, Any] = {"additional_formats": ["json"]}
     if provider == "docling_serve":
         provider_config["base_url"] = "http://serve"
     config: dict = {"text_extraction": {"provider": provider, "provider_config": provider_config}, "max_workers": 1}
@@ -68,9 +68,10 @@ def _serve_operator(
 ) -> Iterator:
     client = MagicMock()
     client.process_document.side_effect = lambda *, filename, **kw: responses[filename]
+    bodies = bodies or {}
 
     def fetch(url, *, timeout, verify):
-        if url not in (bodies or {}):
+        if url not in bodies:
             raise requests.HTTPError(
                 f"403 Client Error for url: {url}?X-Amz-Signature=secret"
             )  # pragma: allowlist secret

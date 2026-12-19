@@ -354,7 +354,9 @@ class DoclingServeAdapter(TextExtractionPort):
                 )
             except ValueError as json_error:
                 return (
-                    OperatorUtils.retryable_artifact_failure(error=f"docling-serve response for {file_path}: {json_error}"),
+                    OperatorUtils.retryable_artifact_failure(
+                        error=f"docling-serve response for {file_path}: {json_error}"
+                    ),
                     [],
                     {},
                 )

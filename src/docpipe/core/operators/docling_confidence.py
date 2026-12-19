@@ -95,7 +95,7 @@ def from_serve_response(*, confidence: dict[str, Any] | None) -> dict[str, Any] 
         return None
     page_map = confidence.get("pages")
     pages = []
-    for key, page in (page_map.items() if isinstance(page_map, dict) else ()):
+    for key, page in page_map.items() if isinstance(page_map, dict) else ():
         try:
             page_no = int(key)
         except (TypeError, ValueError):
