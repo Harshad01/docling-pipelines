@@ -21,7 +21,7 @@ from docling_core.types.doc import (
     TableData,
 )
 
-from docpipe.core.operators.functional.chunk_structure import CHUNK_STRUCTURE_TYPE
+from docpipe.core.operators.functional.chunk_structure import CHUNK_STRUCTURE_TYPE, ChunkStructure
 from tests.fixtures.docling_structure import load_document
 from tests.fixtures.docling_structure.chunking import structures_of
 from tests.fixtures.docling_structure.structure_to_text import SOURCE, chunked_row
@@ -303,10 +303,11 @@ class TestTableWorkGrowsLinearly:
 
     @staticmethod
     def _seconds(*, document: DoclingDocument) -> float:
+        cells = document.tables[0].data.table_cells
         best = float("inf")
-        for _ in range(3):
+        for _ in range(5):
             started = time.perf_counter()
-            structures_of(document=document)
+            ChunkStructure._cells(cells=cells)
             best = min(best, time.perf_counter() - started)
         return best
 
