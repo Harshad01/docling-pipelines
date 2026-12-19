@@ -3,8 +3,31 @@
 import pyarrow as pa
 import pyarrow.compute as pc
 
+from docpipe.core.constants.constants import DocpipeConstants
 from docpipe.core.constants.operator_constants import OperatorConstants
 from docpipe.utils.infrastructure.logging import get_logger
+
+
+def _has_memmap_chunk_column(*, table: pa.Table) -> bool:
+    name = OperatorConstants.Columns.CHUNKED_CONTENT
+    if name not in table.column_names:
+        return False
+    col_type = table.schema.field(name).type
+    return pa.types.is_struct(col_type) and col_type.get_field_index(DocpipeConstants.CHUNKS_MEMMAP_FILE) != -1
+
+
+def _align_empty_chunked_content(*, tables: list[pa.Table]) -> list[pa.Table]:
+    """Drop empty inline `chunked_content` columns when combining with memmap batches."""
+    if not any(_has_memmap_chunk_column(table=table) for table in tables):
+        return tables
+    name = OperatorConstants.Columns.CHUNKED_CONTENT
+    aligned = []
+    for table in tables:
+        # Empty/all-failed chunker batches emit the typed inline list because they cannot see sibling memmap spills.
+        if table.num_rows == 0 and name in table.column_names and pa.types.is_list(table.schema.field(name).type):
+            table = table.drop_columns([name])
+        aligned.append(table)
+    return aligned
 
 
 def align_table_schema(table: pa.Table, all_cols: dict) -> pa.Table:
@@ -27,7 +50,7 @@ def align_table_schema(table: pa.Table, all_cols: dict) -> pa.Table:
         # Keep consistent column order
         table = table.select(sorted(all_cols))
     except Exception as e:
-        logger.warning(f"[WARN] Failed to align schema: {e}")
+        logger.warning("[WARN] Failed to align schema: %s", e)
     return table
 
 
@@ -52,16 +75,17 @@ def _combine_tables(tables: list[pa.Table], table_type: str) -> pa.Table | None:
         return None
 
     try:
+        valid_tables = _align_empty_chunked_content(tables=valid_tables)
         combined = pa.concat_tables(valid_tables, promote_options="default")
         # Warn if duplicate IDs
         if OperatorConstants.Columns.ID in combined.column_names:
             unique_ids = pc.count_distinct(combined[OperatorConstants.Columns.ID]).as_py()  # type: ignore[attr-defined]
             total_rows = combined.num_rows
             if unique_ids < total_rows:
-                logger.warning(f"{table_type} contains {total_rows - unique_ids} duplicate IDs.")
+                logger.warning("%s contains %s duplicate IDs.", table_type, total_rows - unique_ids)
         return combined
     except Exception as e:
-        logger.warning(f"[WARN] Failed to combine {table_type}: {e}")
+        logger.warning("[WARN] Failed to combine %s: %s", table_type, e)
         return None
 
 

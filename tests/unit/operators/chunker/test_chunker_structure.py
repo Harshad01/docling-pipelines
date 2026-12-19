@@ -385,6 +385,33 @@ class TestFixedChunkedContentType:
                 assert combined.num_rows == 1
                 assert combined.schema.field(CHUNKED).type == expected_type
 
+    @pytest.mark.parametrize("empty_kind", ["zero_row", "all_failed"])
+    def test_memmap_batch_combines_with_empty_batches_in_both_orders(self, tmp_path, empty_kind):
+        operator = _operator(**{DocpipeConstants.MEMMAP_THRESHOLD: 0.000001})
+        empty_input = (
+            _rows(names=[]).slice(0, 0)
+            if empty_kind == "zero_row"
+            else _rows(names=["page.html"], json_values=[None]).set_column(2, "content", pa.array([""]))
+        )
+
+        with patch(f"{CHUNKER_MODULE}.get_data_path", return_value=str(tmp_path)):
+            memmap_tables, _ = operator.transform(_rows(names=["invoice.pdf"]))
+        empty_tables, _ = operator.transform(empty_input)
+
+        assert empty_tables[0].num_rows == 0
+        assert CHUNKED in empty_tables[0].column_names
+        memmap_type = memmap_tables[0].schema.field(CHUNKED).type
+        assert DocpipeConstants.CHUNKS_MEMMAP_FILE in [f.name for f in memmap_type]
+
+        for batch_order in ([memmap_tables[0], empty_tables[0]], [empty_tables[0], memmap_tables[0]]):
+            combined = _combine_tables(batch_order, "chunker")
+            assert combined is not None
+            assert combined.num_rows == 1
+            assert combined["name"].to_pylist() == ["invoice.pdf"]
+            assert combined.schema.field(CHUNKED).type == memmap_type
+            ref = combined[CHUNKED].to_pylist()[0]
+            assert load_chunks_from_file(filepath=ref[DocpipeConstants.CHUNKS_MEMMAP_FILE])
+
     def test_missing_confidence_column_gives_null_page_values(self):
         tables, _ = _operator().transform(_rows(names=["invoice.pdf"]))
 

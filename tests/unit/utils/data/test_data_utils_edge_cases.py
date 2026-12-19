@@ -69,4 +69,5 @@ class TestCombineTablesErrors:
 
         warning = mock_get_logger.return_value.warning
         warning.assert_called_once()
-        assert "Failed to combine chunk tables" in warning.call_args.args[0]
+        assert warning.call_args.args[0] == "[WARN] Failed to combine %s: %s"
+        assert warning.call_args.args[1] == "chunk tables"
