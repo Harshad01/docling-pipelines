@@ -4,8 +4,8 @@
 """Pure Python domain models for document set derivatives.
 
 A derivative is the resolved, credential-free summary of where a document set's
-searchable vector stores live and how they were built. It is computed from the
-document set's data card at read time and never persisted.
+searchable vector and graph stores live and how they were built. It is computed from
+the document set's data card at read time and never persisted.
 """
 
 from dataclasses import dataclass, field
@@ -13,7 +13,13 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Literal
 
-ConflictKind = Literal["embedding_model", "embedding_dimension"]
+ConflictKind = Literal[
+    "embedding_model",
+    "embedding_dimension",
+    "resolution_threshold",
+    "extraction_model",
+    "ambiguous_library_target",
+]
 
 
 class AclState(StrEnum):
@@ -63,10 +69,52 @@ class VectorStoreDerivative:
 
 
 @dataclass(frozen=True)
-class DerivativeConflict:
-    """Conflict reported when multiple flows disagree on one vector store's embedding.
+class GraphExtractionSpec:
+    """The knowledge extraction that produced a graph store's facts."""
 
-    Carries only the store provider and conflict kind, never model names, index, or path.
+    provider: str | None = None
+    model_id: str | None = None
+    sources: list[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class GraphResolutionEmbeddingSpec:
+    """The embedding model a graph store uses to resolve entity names."""
+
+    provider: str | None = None
+    model_id: str | None = None
+
+
+@dataclass(frozen=True)
+class GraphResolutionSpec:
+    """How a graph store merges same-name entities. ``embedding`` is None for lexical-only resolution."""
+
+    strategy: str
+    merge_above: float
+    embedding: GraphResolutionEmbeddingSpec | None = None
+
+
+@dataclass(frozen=True)
+class GraphStoreDerivative:
+    """Resolved summary of one graph store declared in a document set's data card.
+
+    ``connection`` is None for the default connection and is never the string ``"default"``.
+    ``retrievable`` is a static card-level fact, not a live reachability check.
+    """
+
+    backend: str
+    namespace: str
+    resolution: GraphResolutionSpec
+    connection: str | None = None
+    extraction: GraphExtractionSpec | None = None
+    retrievable: bool = True
+
+
+@dataclass(frozen=True)
+class DerivativeConflict:
+    """Conflict reported when flows disagree on one store, or a shared set's graph target is ambiguous.
+
+    Carries only the store provider and conflict kind, never model names, index, namespace, or path.
     """
 
     provider: str
@@ -80,6 +128,7 @@ class DocumentSetDerivative:
     document_set_id: str | None = None
     updated_at: datetime | None = None
     vector_stores: list[VectorStoreDerivative] = field(default_factory=list)
+    graph_stores: list[GraphStoreDerivative] = field(default_factory=list)
     acl_state: AclState = AclState.UNKNOWN
     acl_protected: bool = True
     purpose: str | None = None
