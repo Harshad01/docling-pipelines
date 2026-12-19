@@ -16,8 +16,11 @@ emits null values so that the stored shape is stable.
 The module holds plain dataclasses and no framework imports.
 """
 
+import math
 from dataclasses import dataclass, field
 from typing import Any
+
+GRAPH_RESOLUTION_STRATEGY = "contextual"
 
 
 def _str_or_none(value: Any) -> str | None:
@@ -33,6 +36,20 @@ def _int_or_none(value: Any) -> int | None:
 def _bool_or_none(value: Any) -> bool | None:
     """Return the value when it is a bool, otherwise None."""
     return value if isinstance(value, bool) else None
+
+
+def _finite_float_or_none(value: Any) -> float | None:
+    """Return the value as a float when it is a finite number (not a bool), otherwise None."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        return None
+    return float(value)
+
+
+def _str_items(value: Any) -> list[str]:
+    """Return the string items of a list, or an empty list when the value is not a list."""
+    if not isinstance(value, list):
+        return []
+    return [item for item in value if isinstance(item, str)]
 
 
 def _dict_items(value: Any) -> list[dict[str, Any]]:
@@ -226,15 +243,114 @@ class DataCardFeatureMapping:
 
 
 @dataclass
-class DataCardDerivativeStore:
-    """The vector index a vectordb operator writes to. Holds no connection parameters.
+class DataCardGraphEmbedding:
+    """The embedding model a graph store uses to resolve entity names. Holds no connection settings.
 
     Attributes:
-        name: Provider name, for example ``opensearch``
-        path: Index or collection name
+        provider: Lower-cased provider name; None when it was not set or was a secret reference
+        model_id: Model identifier; None when it was not set or was a secret reference
+    """
+
+    provider: str | None = None
+    model_id: str | None = None
+
+    @classmethod
+    def from_dict(cls, *, data: Any) -> "DataCardGraphEmbedding | None":
+        """Create a graph embedding from a dictionary, or None when the value is not a dictionary."""
+        if not isinstance(data, dict):
+            return None
+        return cls(provider=_str_or_none(data.get("provider")), model_id=_str_or_none(data.get("model_id")))
+
+    def to_dict(self) -> dict[str, Any]:
+        """Convert the graph embedding to its dictionary representation."""
+        return {"provider": self.provider, "model_id": self.model_id}
+
+
+@dataclass
+class DataCardGraphResolution:
+    """How a graph store merges same-name entities.
+
+    Attributes:
+        strategy: Resolution strategy; always ``contextual``
+        merge_above: Similarity at or above which one same-name candidate is merged
+        embedding: Embedding model of the resolution, or None for lexical-only resolution
+    """
+
+    merge_above: float
+    strategy: str = GRAPH_RESOLUTION_STRATEGY
+    embedding: DataCardGraphEmbedding | None = None
+
+    @classmethod
+    def from_dict(cls, *, data: Any) -> "DataCardGraphResolution | None":
+        """Create a resolution from a dictionary.
+
+        Returns None when the value is not a dictionary or ``merge_above`` is not a finite number,
+        because a resolution without a threshold cannot be read back.
+        """
+        if not isinstance(data, dict):
+            return None
+        merge_above = _finite_float_or_none(data.get("merge_above"))
+        if merge_above is None:
+            return None
+        return cls(
+            merge_above=merge_above,
+            strategy=_str_or_none(data.get("strategy")) or GRAPH_RESOLUTION_STRATEGY,
+            embedding=DataCardGraphEmbedding.from_dict(data=data.get("embedding")),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        """Convert the resolution to its dictionary representation."""
+        return {
+            "strategy": self.strategy,
+            "merge_above": self.merge_above,
+            "embedding": self.embedding.to_dict() if self.embedding is not None else None,
+        }
+
+
+@dataclass
+class DataCardExtractionDetails:
+    """The model of a knowledge graph extraction operator and the fact sources seen in its output.
+
+    Attributes:
+        provider: Inference provider; None when it was not set or was a secret reference
+        model_id: Model identifier
+        sources: Sorted unique fact sources observed in the stored table
+    """
+
+    provider: str | None = None
+    model_id: str | None = None
+    sources: list[str] = field(default_factory=list)
+
+    @classmethod
+    def from_dict(cls, *, data: Any) -> "DataCardExtractionDetails | None":
+        """Create extraction details from a dictionary, or None when the value is not a dictionary."""
+        if not isinstance(data, dict):
+            return None
+        return cls(
+            provider=_str_or_none(data.get("provider")),
+            model_id=_str_or_none(data.get("model_id")),
+            sources=_str_items(data.get("sources")),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        """Convert the extraction details to their dictionary representation."""
+        return {"provider": self.provider, "model_id": self.model_id, "sources": list(self.sources)}
+
+
+@dataclass
+class DataCardDerivativeStore:
+    """The index or graph a vectordb or graph_store operator writes to. Holds no connection parameters.
+
+    Attributes:
+        name: Provider name, for example ``opensearch`` or ``neo4j``
+        path: Index or collection name, or the graph namespace
         connection: Non-secret label of the named cluster (an OSS addition); None means the default connection
         add_sparse_vector: Whether the index also holds a sparse or text field (an OSS addition)
         feature_mappings: Mappings as written on the operator, or None when none were set
+        resolution: Entity resolution settings (graph stores only)
+        retrievable: Whether the store is persistent and can be read back; set for graph stores only
+        producing_extraction_node_ids: Node IDs of the extraction operator that feeds a graph store;
+            empty for a lexical-only store, and never longer than one
     """
 
     name: str | None = None
@@ -242,13 +358,16 @@ class DataCardDerivativeStore:
     connection: str | None = None
     add_sparse_vector: bool | None = None
     feature_mappings: list[DataCardFeatureMapping] | None = None
+    resolution: DataCardGraphResolution | None = None
+    retrievable: bool | None = None
+    producing_extraction_node_ids: list[str] = field(default_factory=list)
 
     @classmethod
     def from_dict(cls, *, data: Any) -> "DataCardDerivativeStore | None":
         """Create a derivative store from a dictionary, or None when the value is not a dictionary.
 
         A ``feature_mappings`` value that is not a list loads as None, and list items that are
-        not objects are dropped.
+        not objects are dropped. The graph fields load as None or an empty list when missing.
         """
         if not isinstance(data, dict):
             return None
@@ -264,6 +383,9 @@ class DataCardDerivativeStore:
             connection=_str_or_none(data.get("connection")),
             add_sparse_vector=_bool_or_none(data.get("add_sparse_vector")),
             feature_mappings=mappings,
+            resolution=DataCardGraphResolution.from_dict(data=data.get("resolution")),
+            retrievable=_bool_or_none(data.get("retrievable")),
+            producing_extraction_node_ids=_str_items(data.get("producing_extraction_node_ids")),
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -276,6 +398,9 @@ class DataCardDerivativeStore:
             "feature_mappings": (
                 [mapping.to_dict() for mapping in self.feature_mappings] if self.feature_mappings is not None else None
             ),
+            "resolution": self.resolution.to_dict() if self.resolution is not None else None,
+            "retrievable": self.retrievable,
+            "producing_extraction_node_ids": list(self.producing_extraction_node_ids),
         }
 
 
@@ -290,7 +415,8 @@ class DataCardOperator:
         sources: Data sources (ingest operators)
         embeddings: Embeddings produced (embeddings operators)
         chunk_details: Chunking details (chunker operators)
-        derivative_store: Vector index written (vectordb operators)
+        derivative_store: Index or graph written (vectordb and graph_store operators)
+        extraction: Extraction model and observed fact sources (kg_extract operators)
     """
 
     type: str | None = None
@@ -300,6 +426,7 @@ class DataCardOperator:
     embeddings: list[DataCardEmbedding] = field(default_factory=list)
     chunk_details: DataCardChunkDetails | None = None
     derivative_store: DataCardDerivativeStore | None = None
+    extraction: DataCardExtractionDetails | None = None
 
     @classmethod
     def from_dict(cls, *, data: Any) -> "DataCardOperator":
@@ -314,6 +441,7 @@ class DataCardOperator:
             embeddings=[DataCardEmbedding.from_dict(data=item) for item in _dict_items(data.get("embeddings"))],
             chunk_details=DataCardChunkDetails.from_dict(data=data.get("chunk_details")),
             derivative_store=DataCardDerivativeStore.from_dict(data=data.get("derivative_store")),
+            extraction=DataCardExtractionDetails.from_dict(data=data.get("extraction")),
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -326,6 +454,7 @@ class DataCardOperator:
             "embeddings": [embedding.to_dict() for embedding in self.embeddings],
             "chunk_details": self.chunk_details.to_dict() if self.chunk_details is not None else None,
             "derivative_store": self.derivative_store.to_dict() if self.derivative_store is not None else None,
+            "extraction": self.extraction.to_dict() if self.extraction is not None else None,
         }
 
 

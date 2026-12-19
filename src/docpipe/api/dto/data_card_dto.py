@@ -78,15 +78,47 @@ class DataCardFeatureMappingResponse(BaseModel):
     mapped_column_name: str | None = Field(default=None, description="Column name in the store")
 
 
+class DataCardGraphEmbeddingResponse(BaseModel):
+    """The embedding model a graph store uses to resolve entity names."""
+
+    provider: str | None = Field(default=None, description="Embedding provider", examples=["watsonx"])
+    model_id: str | None = Field(default=None, description="Model identifier")
+
+
+class DataCardGraphResolutionResponse(BaseModel):
+    """How a graph store merges same-name entities."""
+
+    strategy: str = Field(default="contextual", description="Resolution strategy", examples=["contextual"])
+    merge_above: float = Field(description="Similarity at or above which one candidate is merged", examples=[0.88])
+    embedding: DataCardGraphEmbeddingResponse | None = Field(
+        default=None, description="Embedding model of the resolution, null for lexical-only resolution"
+    )
+
+
+class DataCardExtractionResponse(BaseModel):
+    """The model of a knowledge graph extraction operator and the fact sources seen in its output."""
+
+    provider: str | None = Field(default=None, description="Inference provider", examples=["watsonx"])
+    model_id: str | None = Field(default=None, description="Model identifier")
+    sources: list[str] = Field(default_factory=list, description="Fact sources observed in the stored documents")
+
+
 class DataCardDerivativeStoreResponse(BaseModel):
     """A store a flow writes derived data to. Holds no connection parameters."""
 
     name: str | None = Field(default=None, description="Store provider", examples=["opensearch"])
-    path: str | None = Field(default=None, description="Index or collection name", examples=["support_v1"])
+    path: str | None = Field(default=None, description="Index, collection or graph namespace", examples=["support_v1"])
     connection: str | None = Field(default=None, description="Connection label", examples=["opensearch-prod"])
     add_sparse_vector: bool | None = Field(default=None, description="Whether a sparse vector is also written")
     feature_mappings: list[DataCardFeatureMappingResponse] | None = Field(
         default=None, description="Feature to column mappings, null when not set"
+    )
+    resolution: DataCardGraphResolutionResponse | None = Field(
+        default=None, description="Entity resolution settings of a graph store"
+    )
+    retrievable: bool | None = Field(default=None, description="Whether a graph store is persistent and readable")
+    producing_extraction_node_ids: list[str] = Field(
+        default_factory=list, description="Node ID of the extraction operator feeding a graph store, if any"
     )
 
 
@@ -100,6 +132,7 @@ class DataCardOperatorResponse(BaseModel):
     embeddings: list[DataCardEmbeddingResponse] = Field(default_factory=list, description="Embedding models")
     chunk_details: DataCardChunkDetailsResponse | None = Field(default=None, description="Chunking settings")
     derivative_store: DataCardDerivativeStoreResponse | None = Field(default=None, description="Derivative store")
+    extraction: DataCardExtractionResponse | None = Field(default=None, description="Knowledge graph extraction")
 
 
 class DataCardRunResponse(BaseModel):
