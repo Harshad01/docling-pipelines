@@ -126,13 +126,13 @@ Besides the standard counters, `metadata` holds committed counts and stage timer
 | --- | --- |
 | `documents_written`, `documents_replaced`, `documents_deleted` | Documents committed, those that replaced a stored revision, and those removed because the source no longer has them |
 | `chunks_written`, `sections_written` | Lexical nodes committed |
-| `entities_created`, `entities_merged` | Mentions that started a new entity, and those merged into an existing one |
+| `entities_created`, `entities_merged` | Newly created canonical entities and incoming local entities classified as merged |
 | `facts_written`, `flagged_facts` | Facts committed, and those the extractor flagged |
 | `alias_conflicts`, `resolution_ambiguities` | Short names with conflicting definitions, and mentions with several qualifying candidates |
 | `lexical_seconds`, `resolution_seconds`, `persistence_seconds` | Time per stage, including failed attempts |
 
-A row that fails is recorded in `failed_docs` and the node ends as `CompletedWithErrors`. Counts describe committed work
-only.
+A row that fails is recorded in `failed_docs`. Any recoverable row failure gives the node status `CompletedWithErrors`,
+even when every row fails. A deletion cleanup failure raises and fails the run. Write counts cover committed work.
 
 ## Examples
 
@@ -198,14 +198,15 @@ graph LR
     B --> D[next operator]
 ```
 
-For each row the operator reads the document, then inside one store transaction it deletes the stored revision,
-resolves its entities against the entities of the namespace, writes the new rows and sets the completion stamp last.
+Inside one store transaction the operator prepares the lexical rows, resolves entities against the namespace, and writes
+the new revision and updated assignments. The completion stamp is written last. Chunk records retain the supplied
+Docling structure, including native references and source locations.
 Resolution looks only at mentions with the same normalized name. Every Unicode space counts as a space, and case is
 folded. Each quote is embedded together with the entity name and type through the embedding port, and the pair score is
 the highest cosine similarity across quote pairs. One candidate at or above `merge_above` merges, none starts a new
 entity, and several give a separate entity marked as ambiguous. Assignments follow from the stored pairs, so they do not
 depend on arrival order, and deleting a document needs no embeddings.
 
-Entity identity is internal to the store. Readers see only evidence they are entitled to: a scoped projection takes the
-trusted document sets of a caller with their access state and exact source revisions, hides documents whose revision
-cannot be proved, and joins identities only through pairs whose two documents are both visible.
+A scoped projection shows source-local evidence from the caller's trusted document sets. It joins identities through
+support pairs whose two documents are visible at the granted revisions. Graph revisions use the trusted
+`doc_id_hash` with a `content:` prefix. Rows with only a modification timestamp yield incomplete coverage.

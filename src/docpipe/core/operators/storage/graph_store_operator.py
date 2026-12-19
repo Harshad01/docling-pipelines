@@ -14,13 +14,12 @@ from pydantic import ValidationError
 from docpipe.core.constants.constants import AttributeDataTypes, DocpipeConstants, ExecutionStatus, Metrics
 from docpipe.core.constants.operator_constants import OperatorConstants
 from docpipe.core.operators.abstract_operator import AbstractOperator, OperatorCategory
-from docpipe.core.operators.graph.adapters.locks import GraphLockTimeout
 from docpipe.core.operators.graph.application.context_scoring import ContextScorer, ResolutionError
 from docpipe.core.operators.graph.application.document_reader import InvalidDocumentError, read_document
 from docpipe.core.operators.graph.application.publisher import DocumentPublisher
-from docpipe.core.operators.graph.domain.arrow_schema import SEMANTIC_COLUMNS
+from docpipe.core.operators.graph.domain.arrow_schema import KG_COLUMN_TYPES, SEMANTIC_COLUMNS
 from docpipe.core.operators.graph.domain.models import PublishCounts, StageTimers
-from docpipe.core.operators.graph.domain.ports.graph_store import GraphStorePort
+from docpipe.core.operators.graph.domain.ports.graph_store import GraphLockTimeout, GraphStorePort
 from docpipe.core.operators.graph.domain.provider_config import (
     FILE_PROVIDER,
     NEO4J_PROVIDER,
@@ -213,7 +212,7 @@ class GraphStoreOperator(AbstractOperator):
             "path": config.get(NAMESPACE_KEY),
         }
 
-    def validate(self, errors: list[str], warnings: list[str], available_features: list[str]) -> None:
+    def validate(self, *, errors: list[str], warnings: list[str], available_features: list[str]) -> None:
         """Check the node configuration against the columns that reach it."""
         super().validate(errors=errors, warnings=warnings, available_features=available_features)
         self._validate_namespace(errors=errors)
@@ -362,7 +361,7 @@ class GraphStoreOperator(AbstractOperator):
             )
             self._unmark_soft_deleted(job_id=job_id)
             msg = f"Failed to remove soft-deleted documents from the graph: {safe_error}"
-            raise FlowExecutionFailedException(msg) from exc
+            raise FlowExecutionFailedException(msg) from None
 
     def _unmark_soft_deleted(self, *, job_id: str) -> None:
         """Revert every soft-delete mark of the job after a failed cleanup."""
@@ -380,33 +379,43 @@ class GraphStoreOperator(AbstractOperator):
     def _publish_rows(self, *, table: pa.Table, metadata: OperatorOutputMetadata, timers: StageTimers) -> None:
         """Publish each row, record failures and set the node status."""
         present = [column for column in SEMANTIC_COLUMNS if column in table.column_names]
-        semantic = len(present) == len(SEMANTIC_COLUMNS)
-        publisher = DocumentPublisher(
-            store=self._open_store(),
-            scorer=ContextScorer(embedder=self._open_embedder() if semantic else None, merge_above=self.merge_above),
-        )
+        invalid_types = [
+            name
+            for name, expected in KG_COLUMN_TYPES.items()
+            if name in table.column_names and table.schema.field(name).type != expected
+        ]
+        semantic = bool(present)
+        if present and len(present) != len(SEMANTIC_COLUMNS):
+            schema_error = "Only some of the knowledge-graph columns are present"
+        elif invalid_types:
+            schema_error = f"Unexpected Arrow type for: {', '.join(invalid_types)}"
+        else:
+            schema_error = None
+
+        publisher = None
         for row in table.to_pylist():
             doc_id = str(row.get(OperatorConstants.Columns.ID) or "")
             doc_name = str(row.get(OperatorConstants.Columns.NAME) or doc_id)
+            if schema_error is not None:
+                self.record_failed_document(metadata=metadata, doc_id=doc_id, doc_name=doc_name, reason=schema_error)
+                continue
+            if publisher is None:
+                publisher = DocumentPublisher(
+                    store=self._open_store(),
+                    scorer=ContextScorer(
+                        embedder=self._open_embedder() if semantic else None, merge_above=self.merge_above
+                    ),
+                )
             try:
-                if present and not semantic:
-                    msg = "Only some of the knowledge-graph columns are present"
-                    raise InvalidDocumentError(msg)
                 counts = publisher.publish(document=read_document(row=row, semantic=semantic), timers=timers)
             except Exception as exc:
                 reason = self._failure_reason(exc=exc)
-                logger.warning("Graph write failed: %s", reason, extra=self.common_log_arguments)
                 self.record_failed_document(metadata=metadata, doc_id=doc_id, doc_name=doc_name, reason=reason)
                 continue
             self._add_counts(metadata=metadata, counts=counts)
 
         failed = metadata[Metrics.External.FAILED_DOCS_COUNT]
-        if failed == 0:
-            status = ExecutionStatus.COMPLETED
-        elif failed == table.num_rows:
-            status = ExecutionStatus.FAILED
-        else:
-            status = ExecutionStatus.COMPLETED_WITH_ERRORS
+        status = ExecutionStatus.COMPLETED_WITH_ERRORS if failed else ExecutionStatus.COMPLETED
         metadata[Metrics.External.NODE_STATUS] = status.value
 
     def _open_store(self) -> GraphStorePort:

@@ -11,11 +11,15 @@ import pytest
 
 from docpipe.core.constants.constants import DocpipeConstants, ExecutionStatus
 from docpipe.core.operators.abstract_operator import OperatorCategory
+from docpipe.core.operators.graph.domain.arrow_schema import CARD_TYPE
 from docpipe.core.operators.graph.factories import graph_store_factory
 from docpipe.core.operators.operator_registry import DOCPIPE_OPERATORS, get_docpipe_operators
 from docpipe.core.operators.storage.graph_store_operator import GraphStoreOperator
+from docpipe.core.orchestration.python.python_operator_executor import PythonOperatorExecutor
 from docpipe.exceptions.docpipe_exceptions import FlowExecutionFailedException
+from docpipe.integrations.secrets.resolver import inspect_node_references, resolve_node_config
 from docpipe.integrations.secrets.secret_value import SecretValue
+from docpipe.utils.core.memmap_file_utils import write_chunks_to_file
 from tests.unit.operators.storage.graph_store.graph_documents import (
     KeywordEmbedder,
     document_row,
@@ -95,6 +99,33 @@ class TestRegistration:
 
 
 class TestValidation:
+    def test_default_neo4j_backend_accepts_vault_password_in_validation_and_resolution(self, monkeypatch):
+        from docpipe.utils.infrastructure.config_utils import DocpipeConfigLoader
+
+        config = {
+            "namespace": "library",
+            "provider_config": {
+                "uri": "bolt://graph.example.test:7687",
+                "username": "u",
+                "password": "vault://fake/graph#value",
+            },
+        }
+        provider = MagicMock()
+        provider.get_secret.return_value = "resolved-test-value"
+        monkeypatch.setattr("docpipe.integrations.secrets.resolver.get_provider", lambda **_: provider)
+        monkeypatch.setattr(
+            DocpipeConfigLoader,
+            "_config",
+            {"secrets": {"vault": {"allowed_paths": ["*:**"], "allowed_destinations": ["*.example.test"]}}},
+        )
+
+        findings = inspect_node_references(operator_class=GraphStoreOperator, config=config)
+        assert findings == []
+        provider.get_secret.assert_not_called()
+        resolved = resolve_node_config(node_name="store", operator_class=GraphStoreOperator, config=config)
+        assert isinstance(resolved["provider_config"]["password"], SecretValue)
+        assert GraphStoreOperator(resolved).provider == "neo4j"
+
     def test_a_valid_lexical_node_passes(self, config):
         assert errors_of(config) == []
 
@@ -196,6 +227,26 @@ class TestValidation:
 
 
 class TestPassThrough:
+    @pytest.mark.parametrize("memmap", [False, True])
+    def test_page_grades_and_missing_grades_pass_through(self, config, no_deletions, tmp_path, memmap):
+        row = document_row("d1", ("first", "second"), semantic=False)
+        grades = {"mean_grade": "fair", "low_grade": "poor", "mean_score": 0.5, "low_score": 0.2}
+        row["chunked_content"][0]["structure"] = {"pages": [{"page_no": 1, **grades}]}
+        row["chunked_content"][1]["structure"] = {"pages": [{"page_no": 2, **dict.fromkeys(grades)}]}
+        if memmap:
+            path = tmp_path / "chunks.bin"
+            write_chunks_to_file(row["chunked_content"], str(path))
+            row["chunked_content"] = {DocpipeConstants.CHUNKS_MEMMAP_FILE: str(path)}
+        table = pa.Table.from_pylist([row]).replace_schema_metadata({b"source": b"docling"})
+
+        tables, metadata = GraphStoreOperator(config).transform(table)
+
+        assert tables[0] is table
+        assert metadata["documents_written"] == 1
+        assert metadata["skipped_docs_count"] == 0
+        assert metadata["flagged_facts"] == 0
+        assert "low_quality_docs" not in metadata
+
     def test_the_input_table_is_returned_unchanged_with_its_schema_metadata(self, config, embedder, no_deletions):
         table = table_of(
             document_row(
@@ -212,7 +263,7 @@ class TestPassThrough:
 
     def test_a_kg_document_card_column_passes_through(self, config, embedder, no_deletions):
         table = table_of(document_row("d1"))
-        card = pa.array([None], type=pa.struct([("title", pa.string())]))
+        card = pa.array([None], type=CARD_TYPE)
         table = table.append_column("kg_document_card", card)
 
         tables, _ = GraphStoreOperator(config).transform(table)
@@ -321,8 +372,36 @@ class TestMetadata:
         _, metadata = GraphStoreOperator(config).transform(table)
 
         assert (metadata["failed_docs_count"], metadata["documents_written"]) == (2, 0)
-        assert metadata["node_status"] == ExecutionStatus.FAILED.value
+        assert metadata["node_status"] == ExecutionStatus.COMPLETED_WITH_ERRORS.value
         assert metadata["skipped_docs_count"] == 0
+
+    def test_wrong_semantic_arrow_type_fails_the_row(self, config, embedder, no_deletions):
+        """The five KG columns SHALL use the producer's exact types, including typed empty lists."""
+        table = table_of(document_row("d1"))
+        column = table.schema.get_field_index("kg_facts")
+        table = table.set_column(column, "kg_facts", pa.array([[]], type=pa.list_(pa.string())))
+
+        tables, metadata = GraphStoreOperator(config).transform(table)
+
+        assert tables[0] is table
+        assert metadata["documents_written"] == 0
+        assert "kg_facts" in metadata["failed_docs"][0]["reason"]
+
+    def test_failed_row_diagnostics_stay_in_metadata(self, config, no_deletions, caplog):
+        config["id"] = "store"
+        config[DocpipeConstants.JOB_RUN_ID] = "run-1"
+        table = table_of(document_row("d1", semantic=False)).set_column(0, "id", pa.array([""]))
+        executor = PythonOperatorExecutor(
+            name="store", operator="graph_store", params=config, job_stats_service=MagicMock()
+        )
+
+        with caplog.at_level("INFO"):
+            _, metadata = executor._execute_impl(table)
+
+        assert metadata["failed_docs_count"] == 1
+        assert "Graph write failed" not in caplog.text
+        assert caplog.text.count("stats summary:") == 1
+        assert "completed with issues:" not in caplog.text
 
     def test_a_provider_failure_fails_only_that_document(self, config, embedder, no_deletions):
         table = table_of(
@@ -353,6 +432,31 @@ class TestMetadata:
 
 
 class TestDeletedDocuments:
+    def test_driver_details_do_not_reach_executor_traceback(self, config, caplog):
+        from neo4j.exceptions import ServiceUnavailable
+
+        uri = "bolt://graph-private.example:7687"
+        password = "synthetic-driver-canary"
+        config.update(provider="neo4j", provider_config={"uri": uri, "username": "u", "password": password})
+        config["id"] = "store"
+        service = MagicMock()
+        service.get_soft_deleted_doc_ids.return_value = {"d1"}
+        executor = PythonOperatorExecutor(name="store", operator="graph_store", params=config)
+        store = MagicMock()
+        store.document_transaction.side_effect = ServiceUnavailable(f"{uri} {password}")
+
+        with (
+            patch("docpipe.core.incremental_metadata.get_incremental_update_service", return_value=service),
+            patch(f"{MODULE}.create_graph_store", return_value=store),
+            pytest.raises(FlowExecutionFailedException),
+        ):
+            executor._execute_impl(table_of(document_row("d1", semantic=False)))
+
+        assert "Error during transformation" in caplog.text
+        assert uri not in caplog.text
+        assert password not in caplog.text
+        service.unmark_soft_deleted_docs.assert_called_once_with(job_id="job-1")
+
     @staticmethod
     def publish(config, *docs):
         service = MagicMock()
