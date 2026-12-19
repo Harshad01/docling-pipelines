@@ -386,10 +386,14 @@ class GraphStoreOperator(AbstractOperator):
                 continue
             self._add_counts(metadata=metadata, counts=counts)
 
-        failed = metadata[Metrics.External.FAILED_DOCS_COUNT] > 0
-        metadata[Metrics.External.NODE_STATUS] = (
-            ExecutionStatus.COMPLETED_WITH_ERRORS.value if failed else ExecutionStatus.COMPLETED.value
-        )
+        failed = metadata[Metrics.External.FAILED_DOCS_COUNT]
+        if failed == 0:
+            status = ExecutionStatus.COMPLETED
+        elif failed == table.num_rows:
+            status = ExecutionStatus.FAILED
+        else:
+            status = ExecutionStatus.COMPLETED_WITH_ERRORS
+        metadata[Metrics.External.NODE_STATUS] = status.value
 
     def _open_store(self) -> GraphStorePort:
         if self._store is None:

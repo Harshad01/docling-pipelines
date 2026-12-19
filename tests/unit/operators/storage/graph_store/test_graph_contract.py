@@ -365,6 +365,27 @@ class TestProjection:
         assert graph.store.project_evidence(caller="bob", grants=[open_set]).documents == ["open", "private"]
         assert graph.store.project_evidence(caller="ann", grants=[unknown]).documents == []
 
+    def test_a_protected_document_without_allowed_users_is_hidden_from_everyone(self, make_graph):
+        graph = make_graph()
+        graph.publish(document_row("d1", allowed_users=None, semantic=False))
+        revision = graph.store.read_documents()["d1"].document["source_revision"]
+        protected = SetGrant(set_id="s", acl_state="protected", documents={"d1": revision})
+
+        assert graph.store.project_evidence(caller="ann", grants=[protected]).documents == []
+
+    def test_independent_sets_union_their_authorized_documents(self, make_graph):
+        graph = make_graph(*KEYWORDS)
+        revisions = self.stored(graph)
+        mine = SetGrant(set_id="a", acl_state="protected", documents={"private": revisions["private"]})
+        open_set = SetGrant(set_id="b", acl_state="unprotected", documents={"open": revisions["open"]})
+        unknown = SetGrant(set_id="c", acl_state="unknown", documents=revisions)
+
+        projection = graph.store.project_evidence(caller="ann", grants=[mine, open_set, unknown])
+        denied = graph.store.project_evidence(caller="bob", grants=[mine, open_set, unknown])
+
+        assert projection.documents == ["open", "private"]
+        assert denied.documents == ["open"]
+
     def test_a_revision_mismatch_hides_the_document_and_flags_coverage(self, make_graph):
         graph = make_graph(*KEYWORDS)
         revisions = self.stored(graph)

@@ -3,6 +3,7 @@
 
 """The graph_store operator: configuration, validation, pass-through, metadata and deletion."""
 
+import json
 from unittest.mock import MagicMock, patch
 
 import pyarrow as pa
@@ -10,6 +11,7 @@ import pytest
 
 from docpipe.core.constants.constants import DocpipeConstants, ExecutionStatus
 from docpipe.core.operators.abstract_operator import OperatorCategory
+from docpipe.core.operators.graph.factories import graph_store_factory
 from docpipe.core.operators.operator_registry import DOCPIPE_OPERATORS, get_docpipe_operators
 from docpipe.core.operators.storage.graph_store_operator import GraphStoreOperator
 from docpipe.exceptions.docpipe_exceptions import FlowExecutionFailedException
@@ -235,6 +237,53 @@ class TestPassThrough:
         assert (metadata["documents_written"], metadata["chunks_written"]) == (1, 2)
 
 
+class TestCardIdentityAndConfigs:
+    @pytest.mark.parametrize(("connection", "expected"), [(None, None), ("primary", "primary")])
+    def test_card_identity_has_only_backend_label_and_namespace(self, config, connection, expected):
+        config["connection"] = connection
+        config["provider"] = "neo4j"
+        config["provider_config"] = {"uri": "bolt://secret-host:7687", "username": "u", "password": "p"}
+
+        identity = GraphStoreOperator.card_identity(config=config)
+
+        assert identity == {"name": "neo4j", "connection": expected, "path": "library"}
+        assert "secret-host" not in str(identity)
+
+    def test_the_sample_flows_and_readme_examples_validate_against_the_metadata(self):
+        import re
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parents[5]
+        configs = []
+        for flow_file in sorted((root / "sample_flows" / "graph").glob("*.json")):
+            nodes = json.loads(flow_file.read_text())["flow"]
+            configs += [node["config"] for node in nodes if node["type"] == "graph_store"]
+        readme = (root / "docs" / "operators" / "storage" / "graph_store_readme.md").read_text()
+        for block in re.findall(r"```json\n(.*?)```", readme, re.DOTALL):
+            node = json.loads(block)
+            if node.get("type") == "graph_store":
+                configs.append(node["config"])
+
+        assert len(configs) >= 4
+        for node_config in configs:
+            features = [*LEXICAL_FEATURES, *(KG_COLUMNS if "embedding_provider" in node_config else [])]
+            assert errors_of(node_config, features=features) == [], node_config
+
+    def test_protected_embedding_secrets_and_custom_endpoint_reach_the_adapter_unchanged(self):
+        api_key = SecretValue(value="embedding-secret")
+        settings = {"api_base": "http://embeddings.internal:11434/v1", "api_key": api_key}
+
+        with patch("docpipe.core.adapters.llm_adapter_factory.LLMAdapterFactory.create_embedding_adapter") as create:
+            graph_store_factory.create_embedder(provider="litellm", model="m", provider_config=settings)
+
+        passed = create.call_args.kwargs["provider_config"]
+        assert create.call_args.kwargs["provider"] == "litellm"
+        assert passed["api_key"] is api_key
+        assert passed["api_base"] == "http://embeddings.internal:11434/v1"
+        assert passed["batch_size"] >= 1
+        assert "embedding-secret" not in repr(passed)
+
+
 class TestMetadata:
     def test_counters_and_timers_describe_committed_work(self, config, embedder, no_deletions):
         rows = [
@@ -272,6 +321,8 @@ class TestMetadata:
         _, metadata = GraphStoreOperator(config).transform(table)
 
         assert (metadata["failed_docs_count"], metadata["documents_written"]) == (2, 0)
+        assert metadata["node_status"] == ExecutionStatus.FAILED.value
+        assert metadata["skipped_docs_count"] == 0
 
     def test_a_provider_failure_fails_only_that_document(self, config, embedder, no_deletions):
         table = table_of(
