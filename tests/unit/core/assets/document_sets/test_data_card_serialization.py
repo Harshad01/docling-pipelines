@@ -8,7 +8,10 @@ from copy import deepcopy
 from typing import Any
 
 import pyarrow as pa
+import pytest
+from pydantic import ValidationError
 
+from docpipe.api.dto.data_card_dto import DataCardGraphResolutionResponse
 from docpipe.api.dto.mappers.data_card_mapper import DataCardMapper
 from docpipe.core.assets.document_sets.domain.models.data_card import (
     DataCard,
@@ -200,6 +203,62 @@ class TestRoundTrip:
         assert operator.derivative_store.producing_extraction_node_ids == ["kg"]
         assert operator.extraction is None
 
+    @pytest.mark.parametrize("value", [0, 0.0, 1, 1.0, 0.5])
+    def test_resolution_loads_a_threshold_from_zero_to_one_inclusive(self, value: float) -> None:
+        resolution = DataCardGraphResolution.from_dict(data={"merge_above": value})
+
+        assert resolution is not None
+        assert resolution.merge_above == value
+
+    @pytest.mark.parametrize(
+        "value",
+        [
+            None,
+            True,
+            False,
+            "0.9",
+            float("nan"),
+            float("inf"),
+            float("-inf"),
+            -0.1,
+            1.1,
+            pytest.param(10**400, id="huge-int"),
+            pytest.param(-(10**400), id="negative-huge-int"),
+        ],
+    )
+    def test_resolution_with_an_invalid_threshold_is_dropped_without_raising(self, value: Any) -> None:
+        assert DataCardGraphResolution.from_dict(data={"merge_above": value}) is None
+
+    def test_card_with_an_overflowing_threshold_still_loads_its_other_entries(self) -> None:
+        entry = deepcopy(GRAPH_STORE_ENTRY)
+        entry["derivative_store"]["resolution"]["merge_above"] = 10**400
+
+        card = DataCard.from_dict(data=_card_dict(KG_EXTRACT_ENTRY, entry))
+
+        kg_entry, graph_entry = _operators(card=card)
+        assert kg_entry.extraction is not None
+        assert graph_entry.derivative_store.resolution is None
+        assert graph_entry.derivative_store.name == "neo4j"
+
+    def test_resolution_with_an_unsupported_strategy_is_dropped_on_load(self) -> None:
+        entry = deepcopy(GRAPH_STORE_ENTRY)
+        entry["derivative_store"]["resolution"]["strategy"] = "exact"
+
+        operator = _operators(card=DataCard.from_dict(data=_card_dict(entry)))[0]
+
+        assert operator.derivative_store.resolution is None
+        assert "exact" not in json.dumps(DataCard.from_dict(data=_card_dict(entry)).to_dict())
+
+    def test_resolution_without_a_strategy_loads_as_contextual(self) -> None:
+        resolution = DataCardGraphResolution.from_dict(data={"merge_above": 0.9})
+
+        assert resolution is not None
+        assert resolution.strategy == "contextual"
+
+    def test_response_rejects_an_unsupported_strategy(self) -> None:
+        with pytest.raises(ValidationError):
+            DataCardGraphResolutionResponse(strategy="exact", merge_above=0.9)
+
     def test_resolution_keeps_an_integer_threshold_as_a_float(self) -> None:
         resolution = DataCardGraphResolution.from_dict(data={"merge_above": 1})
 
@@ -231,7 +290,7 @@ class TestResponse:
 class TestBuiltCard:
     @staticmethod
     def _built_card(*, store_config: dict[str, Any]) -> dict[str, Any]:
-        def node(node_id: str, operator: str, parents: tuple[str, ...], config: dict[str, Any]) -> dict[str, Any]:
+        def node(*, node_id: str, operator: str, parents: tuple[str, ...], config: dict[str, Any]) -> dict[str, Any]:
             return {
                 "id": node_id,
                 "name": node_id,
@@ -241,9 +300,14 @@ class TestBuiltCard:
             }
 
         dag = [
-            node("kg", "kg_extract", (), {"provider": "vault://secrets/provider", "model_name": "m"}),
-            node("graph", "graph_store", ("kg",), store_config),
-            node("docs", "document_set", ("graph",), {}),
+            node(
+                node_id="kg",
+                operator="kg_extract",
+                parents=(),
+                config={"provider": "vault://secrets/provider", "model_name": "m"},
+            ),
+            node(node_id="graph", operator="graph_store", parents=("kg",), config=store_config),
+            node(node_id="docs", operator="document_set", parents=("graph",), config={}),
         ]
         config = {"id": "docs", "job_id": "job-1", "job_run_id": "run-1", "flow_definition": {"name": "f", "dag": dag}}
         facts = pa.array([[{"sources": ["structure"]}]], type=pa.list_(pa.struct([("sources", pa.list_(pa.string()))])))
@@ -260,6 +324,13 @@ class TestBuiltCard:
         graph = next(op for op in built["run"]["operators"] if op["type"] == "graph_store")
         assert graph["derivative_store"]["resolution"]["embedding"] == {"provider": None, "model_id": "m"}
         assert "vault://" not in json.dumps(built)
+
+    def test_vault_reference_in_embedding_provider_without_a_model_never_reaches_the_card(self) -> None:
+        built = self._built_card(store_config={"embedding_provider": "vault://secrets/embedder", "namespace": "ns"})
+
+        graph = next(op for op in built["run"]["operators"] if op["type"] == "graph_store")
+        assert graph["derivative_store"]["resolution"]["embedding"] == {"provider": None, "model_id": None}
+        assert "secrets/embedder" not in json.dumps(built)
 
     def test_built_entries_survive_a_load_and_serialize_round_trip(self) -> None:
         built = self._built_card(store_config={"namespace": "ns", "connection": "graph-prod"})

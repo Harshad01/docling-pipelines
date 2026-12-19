@@ -10,6 +10,7 @@ from typing import Any
 import pyarrow as pa
 import pytest
 
+from docpipe.core.assets.document_sets.domain.models.data_card import DataCardGraphEmbedding
 from docpipe.core.operators.document_sets.data_card_run_builder import DataCardRunBuilder
 
 DOC_SET = "node-docset"
@@ -569,12 +570,14 @@ def _graph_dag(*, store: dict | None = None, extract: dict | None = None) -> lis
 
 
 class TestGraphStore:
-    def _entry(self, config: dict, *, dag: list[dict] | None = None):
+    @staticmethod
+    def _entry(*, config: dict, dag: list[dict] | None = None):
         record = _build(_config(dag or _graph_dag(store=config)))
         return next(op for op in record.run.operators if op.node_id == "graph")
 
-    def _store(self, config: dict):
-        return self._entry(config).derivative_store
+    @staticmethod
+    def _store(config: dict):
+        return TestGraphStore._entry(config=config).derivative_store
 
     def test_file_backend_without_connection(self):
         store = self._store(
@@ -628,8 +631,30 @@ class TestGraphStore:
         assert (store.resolution.embedding.provider, store.resolution.embedding.model_id) == (None, "m")
         assert "vault://" not in json.dumps(store.to_dict())
 
-    def test_vault_embedding_provider_and_model_leave_no_embedding(self):
+    def test_vault_provider_and_model_are_configured_but_recorded_as_null(self):
         store = self._store({"embedding_provider": "vault://a/p", "embedding_model": "vault://a/m"})
+        assert store.resolution.embedding == DataCardGraphEmbedding(provider=None, model_id=None)
+        assert "vault://" not in json.dumps(store.to_dict())
+
+    def test_vault_provider_without_a_model_is_not_lexical_only(self):
+        store = self._store({"embedding_provider": "vault://secrets/embedder"})
+        assert store.resolution.embedding == DataCardGraphEmbedding(provider=None, model_id=None)
+        assert "vault://" not in json.dumps(store.to_dict())
+        assert "secrets/embedder" not in json.dumps(store.to_dict())
+
+    def test_provider_without_a_model_is_recorded(self):
+        store = self._store({"embedding_provider": "WatsonX"})
+        assert store.resolution.embedding == DataCardGraphEmbedding(provider="watsonx", model_id=None)
+
+    def test_model_without_a_provider_is_recorded(self):
+        store = self._store({"embedding_model": "ibm/slate-125m-english-rtrvr"})
+        assert store.resolution.embedding == DataCardGraphEmbedding(
+            provider=None, model_id="ibm/slate-125m-english-rtrvr"
+        )
+
+    @pytest.mark.parametrize("value", [None, "", "   "])
+    def test_blank_embedding_settings_are_lexical_only(self, value):
+        store = self._store({"embedding_provider": value, "embedding_model": value})
         assert store.resolution.embedding is None
 
     def test_embedding_provider_config_is_not_recorded(self):
@@ -657,13 +682,51 @@ class TestGraphStore:
         "value", ["", 5, "vault://a/b", "https://u:p@h/x", "${CONN}", "-bad", "a" * 65, "with space"]
     )
     def test_invalid_explicit_connection_omits_the_store_but_keeps_the_entry(self, value):
-        entry = self._entry({"connection": value, "namespace": "ns"})
+        entry = self._entry(config={"connection": value, "namespace": "ns"})
         assert entry.type == "graph_store"
         assert entry.derivative_store is None
 
-    @pytest.mark.parametrize("value", [True, "0.9", float("nan"), float("inf"), [0.9]])
-    def test_threshold_that_is_not_a_finite_number_omits_the_store(self, value):
+    @pytest.mark.parametrize(
+        "value",
+        [
+            None,
+            True,
+            False,
+            "0.9",
+            [0.9],
+            float("nan"),
+            float("inf"),
+            float("-inf"),
+            -0.1,
+            1.1,
+            2,
+            pytest.param(10**400, id="huge-int"),
+            pytest.param(-(10**400), id="negative-huge-int"),
+        ],
+    )
+    def test_threshold_that_is_not_a_number_from_zero_to_one_omits_the_store(self, value):
         assert self._store({"merge_above": value}) is None
+
+    def test_invalid_threshold_keeps_the_rest_of_the_run(self):
+        record = _build(_config(_graph_dag(store={"merge_above": 10**400})))
+        graph = next(op for op in record.run.operators if op.node_id == "graph")
+        assert graph.derivative_store is None
+        assert _types(record) == [
+            "ingest_source",
+            "chunker",
+            "embeddings",
+            "vectordb",
+            "kg_extract",
+            "graph_store",
+            "merge",
+        ]
+
+    @pytest.mark.parametrize("value", [0, 0.0, 1, 1.0, 0.5])
+    def test_threshold_from_zero_to_one_inclusive_is_recorded(self, value):
+        assert self._store({"merge_above": value}).resolution.merge_above == value
+
+    def test_missing_threshold_defaults(self):
+        assert self._store({}).resolution.merge_above == 0.88
 
     def test_integer_threshold_is_recorded_as_a_float(self):
         threshold = self._store({"merge_above": 1}).resolution.merge_above
@@ -680,7 +743,7 @@ class TestGraphStore:
             _node("graph", "graph_store", parents=("chunk",)),
             _node(DOC_SET, "document_set", parents=("graph",)),
         ]
-        assert self._entry({}, dag=dag).derivative_store.producing_extraction_node_ids == []
+        assert self._entry(config={}, dag=dag).derivative_store.producing_extraction_node_ids == []
 
     def test_producer_is_found_through_intermediate_nodes(self):
         dag = [
@@ -689,7 +752,7 @@ class TestGraphStore:
             _node("graph", "graph_store", parents=("noop",)),
             _node(DOC_SET, "document_set", parents=("graph",)),
         ]
-        assert self._entry({}, dag=dag).derivative_store.producing_extraction_node_ids == ["kg"]
+        assert self._entry(config={}, dag=dag).derivative_store.producing_extraction_node_ids == ["kg"]
 
     def test_one_extractor_feeding_two_sinks_is_recorded_on_both(self):
         dag = [
@@ -710,16 +773,18 @@ class TestGraphStore:
             _node("join", "merge", parents=("kg", "graph")),
             _node(DOC_SET, "document_set", parents=("join",)),
         ]
-        assert self._entry({}, dag=dag).derivative_store.producing_extraction_node_ids == []
+        assert self._entry(config={}, dag=dag).derivative_store.producing_extraction_node_ids == []
 
-    def test_two_upstream_extractors_name_no_producer(self):
+    def test_two_upstream_extractors_omit_the_ambiguous_store(self):
         dag = [
             _node("kg-a", "kg_extract"),
             _node("kg-b", "kg_extract", parents=("kg-a",)),
             _node("graph", "graph_store", parents=("kg-b",)),
             _node(DOC_SET, "document_set", parents=("graph",)),
         ]
-        assert self._entry({}, dag=dag).derivative_store.producing_extraction_node_ids == []
+        entry = self._entry(config={}, dag=dag)
+        assert entry.type == "graph_store"
+        assert entry.derivative_store is None
 
     def test_dual_branch_flow_lists_the_ancestors_of_both_branches(self):
         record = _build(_config(_graph_dag()))
@@ -747,14 +812,15 @@ class TestGraphStore:
 
 
 class TestKgExtract:
-    def _extraction(self, config: dict | None = None, table: pa.Table | None = None):
+    @staticmethod
+    def _extraction(*, config: dict | None = None, table: pa.Table | None = None):
         record = _build(_config(_graph_dag(extract=config)), table)
         return next(op for op in record.run.operators if op.node_id == "kg").extraction
 
     def test_provider_model_and_observed_sources(self):
         extraction = self._extraction(
-            {"provider": "watsonx", "model_name": "ibm/granite-13b-chat-v2"},
-            _facts_table([["structure"], ["open_llm", "structure"]], [["open_llm"]]),
+            config={"provider": "watsonx", "model_name": "ibm/granite-13b-chat-v2"},
+            table=_facts_table([["structure"], ["open_llm", "structure"]], [["open_llm"]]),
         )
         assert (extraction.provider, extraction.model_id) == ("watsonx", "ibm/granite-13b-chat-v2")
         assert extraction.sources == ["open_llm", "structure"]
@@ -773,12 +839,12 @@ class TestKgExtract:
         assert self._extraction(table=_facts_table([["docling_graph", "structure"]])).sources == ["structure"]
 
     def test_provider_is_lower_cased_and_a_vault_reference_is_omitted(self):
-        assert self._extraction({"provider": "WatsonX"}).provider == "watsonx"
-        assert self._extraction({"provider": "vault://a/b"}).provider is None
+        assert self._extraction(config={"provider": "WatsonX"}).provider == "watsonx"
+        assert self._extraction(config={"provider": "vault://a/b"}).provider is None
 
     def test_credentials_and_endpoint_are_not_recorded(self):
         extraction = self._extraction(
-            {
+            config={
                 "provider": "watsonx",
                 "model_name": "m",
                 "api_key": "sentinel-key",  # pragma: allowlist secret

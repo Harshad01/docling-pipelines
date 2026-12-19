@@ -13,7 +13,7 @@ The response models carry no length limits, because they describe what is stored
 always be readable. The request model enforces the limits.
 """
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
@@ -88,8 +88,12 @@ class DataCardGraphEmbeddingResponse(BaseModel):
 class DataCardGraphResolutionResponse(BaseModel):
     """How a graph store merges same-name entities."""
 
-    strategy: str = Field(default="contextual", description="Resolution strategy", examples=["contextual"])
-    merge_above: float = Field(description="Similarity at or above which one candidate is merged", examples=[0.88])
+    strategy: Literal["contextual"] = Field(
+        default="contextual", description="Resolution strategy", examples=["contextual"]
+    )
+    merge_above: float = Field(
+        ge=0, le=1, description="Similarity from 0 to 1 at or above which one candidate is merged", examples=[0.88]
+    )
     embedding: DataCardGraphEmbeddingResponse | None = Field(
         default=None, description="Embedding model of the resolution, null for lexical-only resolution"
     )

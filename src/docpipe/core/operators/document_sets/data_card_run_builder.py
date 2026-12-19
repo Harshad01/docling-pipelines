@@ -15,7 +15,6 @@ resolved here.
 """
 
 import heapq
-import math
 import re
 from collections import deque
 from datetime import UTC, datetime
@@ -38,6 +37,7 @@ from docpipe.core.assets.document_sets.domain.models.data_card import (
     DataCardOperator,
     DataCardRun,
     DataCardSource,
+    merge_above_or_none,
 )
 from docpipe.core.constants.constants import DocpipeConstants
 from docpipe.core.constants.operator_constants import OperatorConstants
@@ -495,15 +495,20 @@ class DataCardRunBuilder:
     ) -> DataCardDerivativeStore | None:
         """Build the derivative store of a ``graph_store`` node. No URI, credential, database or path is read.
 
-        Returns None when the node sets an explicit ``connection`` that is not a usable label, or a
-        ``merge_above`` that is not a finite number. Retrieval reads a missing connection as ``default``,
-        so recording null for a typo would route it to the wrong graph.
+        Returns None, so the entry has no derivative, when the node:
+
+        - sets an explicit ``connection`` that is not a usable label: retrieval reads a missing connection
+          as ``default``, so recording null for a typo would route it to the wrong graph;
+        - sets ``merge_above`` to anything but a number from 0 to 1 (a missing key means the default);
+        - has more than one extractor upstream, which would leave the producer ambiguous.
         """
+        if len(extraction_node_ids) > 1:
+            return None
         connection = node_config.get(DataCardRunBuilder.GRAPH_CONNECTION_KEY)
         if connection is not None and not is_valid_connection_label(connection):
             return None
-        merge_above = DataCardRunBuilder._merge_threshold(
-            value=node_config.get(DataCardRunBuilder.GRAPH_MERGE_ABOVE_KEY)
+        merge_above = merge_above_or_none(
+            node_config.get(DataCardRunBuilder.GRAPH_MERGE_ABOVE_KEY, DataCardRunBuilder.GRAPH_DEFAULT_MERGE_ABOVE)
         )
         if merge_above is None:
             return None
@@ -525,30 +530,31 @@ class DataCardRunBuilder:
         )
 
     @staticmethod
-    def _merge_threshold(*, value: Any) -> float | None:
-        """Return the threshold as a float, the default when it is unset, or None when it is not a finite number."""
-        if value is None:
-            return DataCardRunBuilder.GRAPH_DEFAULT_MERGE_ABOVE
-        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+    def _graph_embedding(*, node_config: dict[str, Any]) -> DataCardGraphEmbedding | None:
+        """Return the resolution embedding model, or None when the node sets neither a provider nor a model.
+
+        A provider or model that is set but unusable, such as a ``vault://`` reference, still counts as set
+        and is recorded as null, so it stays distinguishable from lexical-only resolution.
+        """
+        provider_value = node_config.get(DataCardRunBuilder.GRAPH_EMBEDDING_PROVIDER_KEY)
+        model_value = node_config.get(DataCardRunBuilder.GRAPH_EMBEDDING_MODEL_KEY)
+        if not (DataCardRunBuilder._is_set(value=provider_value) or DataCardRunBuilder._is_set(value=model_value)):
             return None
-        return float(value)
+        return DataCardGraphEmbedding(
+            provider=DataCardRunBuilder._name(value=provider_value),
+            model_id=DataCardRunBuilder._text(value=model_value),
+        )
 
     @staticmethod
-    def _graph_embedding(*, node_config: dict[str, Any]) -> DataCardGraphEmbedding | None:
-        """Return the resolution embedding model, or None when no usable provider or model is set."""
-        provider = DataCardRunBuilder._name(value=node_config.get(DataCardRunBuilder.GRAPH_EMBEDDING_PROVIDER_KEY))
-        model_id = DataCardRunBuilder._text(value=node_config.get(DataCardRunBuilder.GRAPH_EMBEDDING_MODEL_KEY))
-        if provider is None and model_id is None:
-            return None
-        return DataCardGraphEmbedding(provider=provider, model_id=model_id)
+    def _is_set(*, value: Any) -> bool:
+        """Return True when the value is a non-blank string, whatever it holds."""
+        return isinstance(value, str) and bool(value.strip())
 
     @staticmethod
     def _extraction_ancestor_ids(*, nodes: list[dict[str, Any]], node_id: str | None) -> list[str]:
-        """Return the ID of the ``kg_extract`` node upstream of the node, found by walking its input edges.
+        """Return the sorted IDs of the ``kg_extract`` nodes upstream of the node, found by walking its input edges.
 
-        A flow that passes validation has at most one such node. A flow that bypassed validation with two
-        or more cannot say which one produced the facts, so it yields an empty list, as a store with no
-        extractor does.
+        A flow that passes validation has at most one.
         """
         by_id = {node[OperatorConstants.Columns.ID]: node for node in nodes}
         if node_id is None or node_id not in by_id:
@@ -562,7 +568,7 @@ class DataCardRunBuilder:
             for ident in DataCardRunBuilder._reach(start=node_id, edges=parents)
             if by_id[ident].get(OperatorConstants.Misc.OPERATOR) == OperatorConstants.Operators.KG_EXTRACT
         ]
-        return extractors if len(extractors) == 1 else []
+        return sorted(extractors)
 
     @staticmethod
     def _build_extraction(*, node_config: dict[str, Any], table: pa.Table) -> DataCardExtractionDetails:

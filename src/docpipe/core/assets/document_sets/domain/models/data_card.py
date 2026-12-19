@@ -16,11 +16,10 @@ emits null values so that the stored shape is stable.
 The module holds plain dataclasses and no framework imports.
 """
 
-import math
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Final, Literal
 
-GRAPH_RESOLUTION_STRATEGY = "contextual"
+GRAPH_RESOLUTION_STRATEGY: Final = "contextual"
 
 
 def _str_or_none(value: Any) -> str | None:
@@ -38,9 +37,12 @@ def _bool_or_none(value: Any) -> bool | None:
     return value if isinstance(value, bool) else None
 
 
-def _finite_float_or_none(value: Any) -> float | None:
-    """Return the value as a float when it is a finite number (not a bool), otherwise None."""
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+def merge_above_or_none(value: Any) -> float | None:
+    """Return the similarity threshold as a float when it is a number from 0 to 1 inclusive, otherwise None.
+
+    The range is checked before the float conversion so that an integer too large for a float cannot raise.
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 1:
         return None
     return float(value)
 
@@ -272,29 +274,29 @@ class DataCardGraphResolution:
 
     Attributes:
         strategy: Resolution strategy; always ``contextual``
-        merge_above: Similarity at or above which one same-name candidate is merged
+        merge_above: Similarity from 0 to 1 at or above which one same-name candidate is merged
         embedding: Embedding model of the resolution, or None for lexical-only resolution
     """
 
     merge_above: float
-    strategy: str = GRAPH_RESOLUTION_STRATEGY
+    strategy: Literal["contextual"] = GRAPH_RESOLUTION_STRATEGY
     embedding: DataCardGraphEmbedding | None = None
 
     @classmethod
     def from_dict(cls, *, data: Any) -> "DataCardGraphResolution | None":
         """Create a resolution from a dictionary.
 
-        Returns None when the value is not a dictionary or ``merge_above`` is not a finite number,
-        because a resolution without a threshold cannot be read back.
+        Returns None when the value is not a dictionary, ``merge_above`` is not a number from 0 to 1, or the
+        strategy is set to anything but ``contextual``. A missing strategy reads as ``contextual``. A
+        resolution that cannot be read back as written is dropped rather than rewritten.
         """
         if not isinstance(data, dict):
             return None
-        merge_above = _finite_float_or_none(data.get("merge_above"))
-        if merge_above is None:
+        merge_above = merge_above_or_none(data.get("merge_above"))
+        if merge_above is None or data.get("strategy") not in (None, GRAPH_RESOLUTION_STRATEGY):
             return None
         return cls(
             merge_above=merge_above,
-            strategy=_str_or_none(data.get("strategy")) or GRAPH_RESOLUTION_STRATEGY,
             embedding=DataCardGraphEmbedding.from_dict(data=data.get("embedding")),
         )
 
