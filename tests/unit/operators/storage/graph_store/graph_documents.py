@@ -5,6 +5,7 @@
 
 import json
 import math
+from collections.abc import Sequence
 from typing import Any
 
 import pyarrow as pa
@@ -64,7 +65,7 @@ def fact(
     fact_id: str,
     statement: str,
     *,
-    roles: list[tuple[str, str]] = (),
+    roles: Sequence[tuple[str, str]] = (),
     evidence_items: list[dict[str, Any]] | None = None,
     disposition: str = "accepted",
     anchor_kind: str = "document",
