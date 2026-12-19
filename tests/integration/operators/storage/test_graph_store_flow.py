@@ -23,7 +23,7 @@ from docpipe.core.operators.graph.domain.ports.graph_store import GraphStorePort
 REPO_ROOT = Path(__file__).resolve().parents[4]
 NEO4J_ENV = ("KG_TEST_NEO4J_URI", "KG_TEST_NEO4J_USER", "KG_TEST_NEO4J_PASSWORD")
 # The command-line entry point, with an optional failure injected into one stage, named by GRAPH_TEST_FAIL as
-# `<stage>:<document name>`. `graph` fails the graph write of the document, `document_set` fails its upsert.
+# `<stage>:<document name>`. `delete` fails every graph deletion, `graph` fails the graph write of the document, `document_set` fails its upsert.
 ENTRY_POINT = """
 import os
 import sys
@@ -31,7 +31,14 @@ import sys
 spec = os.environ.get("GRAPH_TEST_FAIL")
 if spec:
     stage, target = spec.split(":", 1)
-    if stage == "graph":
+    if stage == "delete":
+        from docpipe.core.operators.graph.application.publisher import DocumentPublisher
+
+        def delete(self, *, document_id):
+            raise RuntimeError("injected delete failure")
+
+        DocumentPublisher.delete = delete
+    elif stage == "graph":
         from docpipe.core.operators.graph.application.publisher import DocumentPublisher
 
         real_publish = DocumentPublisher.publish
@@ -307,3 +314,20 @@ class TestFailedUpsertsAreRetried:
         second = rig.stamps()
         assert second["a.txt"] != first["a.txt"]
         assert second["b.txt"] == first["b.txt"]
+
+
+def test_a_failed_cleanup_fails_the_run_and_the_next_run_still_deletes(rig):
+    rig.write("a.txt", "Alpha document about Acme Corp.\n")
+    rig.write("b.txt", "Beta document about Beta Holdings.\n")
+    succeeded(rig.run())
+    (rig.docs / "b.txt").unlink()
+
+    rig.inject = "delete:-"
+    failed = rig.run()
+
+    assert "status=Failed" in failed.stdout + failed.stderr
+    assert len(rig.stored()) == 2
+    # The soft-delete mark was reverted rather than purged, so the document is found missing again.
+    rig.inject = None
+    succeeded(rig.run())
+    assert sorted(rig.stored().values()) == ["Alpha document about Acme Corp."]

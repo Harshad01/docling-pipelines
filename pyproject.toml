@@ -140,6 +140,7 @@ dev = [
     "httpx==0.28.1",  # For testing FastAPI
     "interrogate==1.7.0",
     "mypy==2.4.1",
+    "neo4j==6.4.1",  # optional runtime dep; included here for unit tests
     "openlineage-python==1.55.0",  # optional runtime dep; included here for unit tests
     "pre-commit==4.7.0",
     "pytest==9.2.0",

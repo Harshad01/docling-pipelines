@@ -405,7 +405,8 @@ class TestDeletedDocuments:
             GraphStoreOperator(config).transform(table_of(document_row("d1", semantic=False)))
 
     def test_without_a_job_id_nothing_is_looked_up(self, config):
-        config.pop(DocpipeConstants.JOB_ID)
+        # An explicit None wins over any job id left in the thread-local session by another test.
+        config[DocpipeConstants.JOB_ID] = None
         service = MagicMock()
 
         with patch("docpipe.core.incremental_metadata.get_incremental_update_service", return_value=service):
