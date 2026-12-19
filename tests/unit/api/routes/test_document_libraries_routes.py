@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: The Docling-pipeline Contributors
+# SPDX-License-Identifier: MIT
+
 """Route tests for /document-libraries against a real DocumentLibraryService on DuckDB.
 
 The service and repository are the production classes, backed by a DuckDB file in tmp_path.

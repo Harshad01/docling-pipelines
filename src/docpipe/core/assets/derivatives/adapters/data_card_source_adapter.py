@@ -29,10 +29,13 @@ class DataCardSourceAdapter(DataCardSourcePort):
         self._document_library_service = document_library_service
 
     def get_card(self, *, document_set_id: str) -> DataCard | None:
+        """Return the document set's data card via DataCardService."""
         return self._data_card_service.get_card(document_set_id=document_set_id)
 
     def get_updated_at(self, *, document_set_id: str) -> datetime | None:
+        """Return the document set's updated_at timestamp via DocumentSetService."""
         return self._document_set_service.get_document_set(document_set_id=document_set_id).updated_at
 
     def list_document_set_ids(self, *, library_id: str) -> list[str]:
+        """Return document set IDs in library order via DocumentLibraryService."""
         return self._document_library_service.get_document_sets(library_id=library_id)
