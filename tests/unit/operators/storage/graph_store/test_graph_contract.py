@@ -391,3 +391,79 @@ class TestProjection:
 
         assert [sorted(group) for group in both.entity_groups] == [[("open", "e1"), ("private", "e1")]]
         assert one.entity_groups == [[("open", "e1")]]
+
+
+class TestMentionsAndIdentityAfterDeletion:
+    def test_a_mention_keeps_its_source_chunk_quote_and_offsets_until_the_document_goes(self, make_graph):
+        graph = make_graph()
+        row = document_row(
+            "d1",
+            ("first", "Acme Corp is here"),
+            entities=[entity("d1", "e1", "Acme Corp", "Acme Corp", sequence=1)],
+        )
+        graph.publish(row)
+
+        mention = graph.store.read_documents()["d1"].mentions[0]
+
+        assert (mention["chunk_sequence"], mention["quote"]) == (1, "Acme Corp")
+        in_chunk = graph.store.entities_in_chunk(document_id="d1", chunk_sequence=1)
+        assert [(item["document_id"], item["local_id"]) for item in in_chunk] == [("d1", "e1")]
+        assert (mention["quote_start"], mention["quote_end"]) == (0, len("Acme Corp"))
+        graph.publish(document_row("d1", ("first", "Acme Corp is here")))
+        assert graph.store.read_documents()["d1"].mentions == []
+        assert graph.store.entities_in_chunk(document_id="d1", chunk_sequence=1) == []
+
+    def test_projected_groups_without_the_bridge_match_a_build_that_never_had_it(self, make_store, tmp_path):
+        from tests.unit.operators.storage.graph_store.conftest import Graph
+        from tests.unit.operators.storage.graph_store.graph_documents import KeywordEmbedder
+
+        keywords = KEYWORDS
+        mentions = {"a": range(1, 11), "b": range(2, 12), "c": range(3, 13)}
+
+        def groups(graph, visible):
+            revisions = {doc: rows.document["source_revision"] for doc, rows in graph.store.read_documents().items()}
+            grant = SetGrant(
+                set_id="s",
+                acl_state="unprotected",
+                documents={doc: revisions[doc] for doc in visible if doc in revisions},
+            )
+            return sorted(
+                sorted(group) for group in graph.store.project_evidence(caller="x", grants=[grant]).entity_groups
+            )
+
+        full = Graph(store=make_store(None), embedder=KeywordEmbedder(keywords))
+        full.publish(*(acme_row(name, *mentions[name]) for name in "abc"))
+        without = Graph(store=make_store(None), embedder=KeywordEmbedder(keywords))
+        without.publish(acme_row("a", *mentions["a"]), acme_row("c", *mentions["c"]))
+
+        assert groups(full, "abc") == [[("a", "e1"), ("b", "e1"), ("c", "e1")]]
+        # Denied, revoked or unknown access to the bridge, and deleting it, all leave the endpoints apart.
+        assert groups(full, "ac") == groups(without, "ac") == [[("a", "e1")], [("c", "e1")]]
+        full.publisher.delete(document_id="b")
+        assert groups(full, "abc") == groups(without, "abc")
+
+    def test_a_conflicting_alias_is_not_projected(self, make_graph):
+        graph = make_graph()
+        graph.publish(
+            document_row(
+                "d1",
+                allowed_users=None,
+                entities=[
+                    entity("d1", "e1", "Acme Corporation", "Acme Corporation (Acme)"),
+                    entity("d1", "e2", "Acme Capital", "Acme Capital (Acme)"),
+                    entity("d1", "e3", "Beta Holdings", "Beta Holdings (Beta)"),
+                ],
+                aliases=[
+                    alias("d1", "e1", "Acme", "Acme Corporation", "Acme Corporation (Acme)"),
+                    alias("d1", "e2", "Acme", "Acme Capital", "Acme Capital (Acme)"),
+                    alias("d1", "e3", "Beta", "Beta Holdings", "Beta Holdings (Beta)"),
+                ],
+            )
+        )
+        revision = graph.store.read_documents()["d1"].document["source_revision"]
+
+        projection = graph.store.project_evidence(
+            caller="x", grants=[SetGrant(set_id="s", acl_state="unprotected", documents={"d1": revision})]
+        )
+
+        assert [item["short_name"] for item in projection.aliases] == ["Beta"]
