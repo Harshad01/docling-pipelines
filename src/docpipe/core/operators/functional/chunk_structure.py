@@ -3,11 +3,13 @@
 
 """Builds the per-chunk `structure` value from a Docling chunk and the DoclingDocument it was cut from."""
 
+from bisect import bisect_left, bisect_right
 from typing import Any
 
 import pyarrow as pa
 from docling_core.transforms.chunker.hierarchical_chunker import DocChunk
 from docling_core.types.doc import (
+    ContentLayer,
     DocItem,
     DocItemLabel,
     DoclingDocument,
@@ -229,11 +231,14 @@ class ChunkStructure:
 
     @staticmethod
     def _is_list_item(*, ref: str, document: DoclingDocument) -> bool:
-        return ref.startswith("#/texts/") and isinstance(document.texts[int(ref.rsplit("/", 1)[1])], ListItem)
+        return isinstance(RefItem(cref=ref).resolve(document), ListItem)
 
     @staticmethod
     def _lead_in(*, list_group: GroupItem, document: DoclingDocument) -> TextItem | None:
-        """The text item right before the list among its parent's children, or None."""
+        """The visible text item right before the list among its parent's children, or None.
+
+        Headings and titles are not lead-ins: they name a section, not the sentence that introduces the list.
+        """
         if not list_group.parent:
             return None
         parent = list_group.parent.resolve(document)
@@ -241,13 +246,10 @@ class ChunkStructure:
         position = refs.index(list_group.self_ref)
         if position == 0:
             return None
-        previous = refs[position - 1]
-        if not previous.startswith("#/texts/"):
+        candidate = RefItem(cref=refs[position - 1]).resolve(document)
+        if not isinstance(candidate, TextItem) or isinstance(candidate, SectionHeaderItem | TitleItem):
             return None
-        candidate = document.texts[int(previous.rsplit("/", 1)[1])]
-        if isinstance(candidate, SectionHeaderItem | TitleItem):
-            return None
-        return candidate
+        return candidate if candidate.content_layer != ContentLayer.INVISIBLE else None
 
     @staticmethod
     def _tables(
@@ -274,6 +276,10 @@ class ChunkStructure:
 
     @staticmethod
     def _cells(*, cells: list[TableCell]) -> list[dict[str, Any]]:
+        # Pick the header and section cells once, so each cell is matched against those only.
+        column_headers = [cell for cell in cells if cell.column_header]
+        row_headers = [cell for cell in cells if cell.row_header]
+        sections = sorted((cell for cell in cells if cell.row_section), key=lambda cell: cell.start_row_offset_idx)
         return [
             {
                 "text": cell.text,
@@ -284,48 +290,49 @@ class ChunkStructure:
                 "column_header": cell.column_header,
                 "row_header": cell.row_header,
                 "row_section": cell.row_section,
-                "column_header_path": ChunkStructure._column_header_path(cell=cell, cells=cells),
-                "row_header_path": ChunkStructure._row_header_path(cell=cell, cells=cells),
-                "section": ChunkStructure._section(cell=cell, cells=cells),
+                "column_header_path": ChunkStructure._column_header_path(cell=cell, column_headers=column_headers),
+                "row_header_path": ChunkStructure._row_header_path(cell=cell, row_headers=row_headers),
+                "section": ChunkStructure._section(cell=cell, sections=sections),
             }
             for cell in cells
         ]
 
     @staticmethod
-    def _column_header_path(*, cell: TableCell, cells: list[TableCell]) -> list[str]:
+    def _column_header_path(*, cell: TableCell, column_headers: list[TableCell]) -> list[str]:
         """Texts of the column-header cells above `cell` whose columns overlap its columns, top to bottom."""
         above = [
-            other
-            for other in cells
-            if other.column_header
-            and other.end_row_offset_idx <= cell.start_row_offset_idx
-            and other.start_col_offset_idx < cell.end_col_offset_idx
-            and cell.start_col_offset_idx < other.end_col_offset_idx
+            header
+            for header in column_headers
+            if header.end_row_offset_idx <= cell.start_row_offset_idx
+            and header.start_col_offset_idx < cell.end_col_offset_idx
+            and cell.start_col_offset_idx < header.end_col_offset_idx
         ]
-        return [other.text for other in sorted(above, key=lambda other: other.start_row_offset_idx)]
+        return [header.text for header in sorted(above, key=lambda header: header.start_row_offset_idx)]
 
     @staticmethod
-    def _row_header_path(*, cell: TableCell, cells: list[TableCell]) -> list[str]:
+    def _row_header_path(*, cell: TableCell, row_headers: list[TableCell]) -> list[str]:
         """Texts of the row-header cells left of `cell` whose rows overlap its rows, left to right."""
         left = [
-            other
-            for other in cells
-            if other.row_header
-            and other.end_col_offset_idx <= cell.start_col_offset_idx
-            and other.start_row_offset_idx < cell.end_row_offset_idx
-            and cell.start_row_offset_idx < other.end_row_offset_idx
+            header
+            for header in row_headers
+            if header.end_col_offset_idx <= cell.start_col_offset_idx
+            and header.start_row_offset_idx < cell.end_row_offset_idx
+            and cell.start_row_offset_idx < header.end_row_offset_idx
         ]
-        return [other.text for other in sorted(left, key=lambda other: other.start_col_offset_idx)]
+        return [header.text for header in sorted(left, key=lambda header: header.start_col_offset_idx)]
 
     @staticmethod
-    def _section(*, cell: TableCell, cells: list[TableCell]) -> str | None:
-        """Text of the nearest row-section cell starting at or above the cell's first row."""
-        sections = [
-            other for other in cells if other.row_section and other.start_row_offset_idx <= cell.start_row_offset_idx
-        ]
-        if not sections:
+    def _section(*, cell: TableCell, sections: list[TableCell]) -> str | None:
+        """Text of the nearest row-section cell starting at or above the cell's first row.
+
+        `sections` is sorted by start row; the first of several on the same row wins.
+        """
+        index = bisect_right(sections, cell.start_row_offset_idx, key=lambda section: section.start_row_offset_idx)
+        if index == 0:
             return None
-        return max(sections, key=lambda other: other.start_row_offset_idx).text
+        nearest_row = sections[index - 1].start_row_offset_idx
+        first = bisect_left(sections, nearest_row, key=lambda section: section.start_row_offset_idx)
+        return sections[first].text
 
     @staticmethod
     def _pages(

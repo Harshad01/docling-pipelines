@@ -3,10 +3,13 @@
 
 """`ChunkStructure`: what a chunk's `structure` holds, from hand-built and recorded Docling documents."""
 
+import time
+
 import pyarrow as pa
 import pytest
 from docling_core.types.doc import (
     BoundingBox,
+    ContentLayer,
     CoordOrigin,
     DocItemLabel,
     DoclingDocument,
@@ -289,6 +292,44 @@ class TestTables:
 
 
 @pytest.mark.unit
+class TestTableWorkGrowsLinearly:
+    @staticmethod
+    def _grid(*, cells: int) -> DoclingDocument:
+        document = _document()
+        rows = cells // 10
+        grid = [_cell(text=f"{r}-{c}", rows=(r, r + 1), cols=(c, c + 1)) for r in range(rows) for c in range(10)]
+        _table(document=document, cells=grid, rows=rows, cols=10)
+        return document
+
+    @staticmethod
+    def _seconds(*, document: DoclingDocument) -> float:
+        best = float("inf")
+        for _ in range(3):
+            started = time.perf_counter()
+            structures_of(document=document)
+            best = min(best, time.perf_counter() - started)
+        return best
+
+    def test_headerless_table_four_times_larger_takes_under_five_times_as_long(self):
+        small, large = self._grid(cells=1000), self._grid(cells=4000)
+
+        assert self._seconds(document=large) < 5 * self._seconds(document=small)
+
+    def test_headers_and_sections_still_resolve_in_a_large_table(self):
+        document = _document()
+        cells = [_cell(text="Region", rows=(0, 1), cols=(0, 1), column_header=True, row_header=False)]
+        for row in range(1, 301):
+            cells.append(_cell(text=f"section {row}", rows=(row, row + 1), cols=(0, 1), section=True))
+            cells.append(_cell(text=f"value {row}", rows=(row, row + 1), cols=(1, 2)))
+        _table(document=document, cells=cells, rows=301, cols=2)
+
+        structures = structures_of(document=document)
+
+        value = _cell_by_text(structure={"tables": [t for st in structures for t in st["tables"]]}, text="value 300")
+        assert value["section"] == "section 300"
+        assert value["column_header_path"] == []
+
+
 class TestRegionsListsAndCheckboxes:
     def test_elements_inside_a_key_value_region_carry_its_ref_and_the_region_is_listed_once(self):
         document = _document()
@@ -353,6 +394,30 @@ class TestRegionsListsAndCheckboxes:
         info = structure["elements"][0]["list_info"]
         assert info["lead_in_ref"] is None
         assert info["lead_in_text"] is None
+
+    def test_hidden_text_before_a_list_is_not_its_lead_in(self):
+        document = _document()
+        document.add_text(
+            label=DocItemLabel.TEXT, text="Draft only", prov=_prov(page=1), content_layer=ContentLayer.INVISIBLE
+        )
+        group = document.add_group(label=GroupLabel.LIST)
+        document.add_list_item("pay", parent=group, prov=_prov(page=1))
+
+        (structure,) = structures_of(document=document)
+
+        info = structure["elements"][0]["list_info"]
+        assert info["lead_in_ref"] is None
+        assert info["lead_in_text"] is None
+
+    def test_title_before_a_list_is_not_its_lead_in(self):
+        document = _document()
+        document.add_title("Lease", prov=_prov(page=1))
+        group = document.add_group(label=GroupLabel.LIST)
+        document.add_list_item("pay", parent=group, prov=_prov(page=1))
+
+        (structure,) = structures_of(document=document)
+
+        assert structure["elements"][0]["list_info"]["lead_in_text"] is None
 
     def test_heading_before_a_list_is_not_its_lead_in(self):
         document = _document()
