@@ -2,4 +2,3 @@
 # SPDX-License-Identifier: MIT
 
 """Domain models and ports for derivative resolution."""
-

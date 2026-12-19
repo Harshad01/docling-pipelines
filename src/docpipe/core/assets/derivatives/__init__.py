@@ -2,4 +2,3 @@
 # SPDX-License-Identifier: MIT
 
 """Document set derivative resolution bounded context."""
-

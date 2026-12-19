@@ -2,4 +2,3 @@
 # SPDX-License-Identifier: MIT
 
 """Port interfaces for derivative resolution."""
-
