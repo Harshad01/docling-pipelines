@@ -5,6 +5,7 @@
 
 import json
 from unittest.mock import MagicMock, patch
+from uuid import uuid4
 
 import pyarrow as pa
 import pytest
@@ -102,12 +103,13 @@ class TestValidation:
     def test_default_neo4j_backend_accepts_vault_password_in_validation_and_resolution(self, monkeypatch):
         from docpipe.utils.infrastructure.config_utils import DocpipeConfigLoader
 
+        reference = "vault://fake/graph#value"
         config = {
             "namespace": "library",
             "provider_config": {
                 "uri": "bolt://graph.example.test:7687",
                 "username": "u",
-                "password": "vault://fake/graph#value",
+                "password": reference,
             },
         }
         provider = MagicMock()
@@ -433,17 +435,16 @@ class TestMetadata:
 
 class TestDeletedDocuments:
     def test_driver_details_do_not_reach_executor_traceback(self, config, caplog):
-        from neo4j.exceptions import ServiceUnavailable
-
+        driver_errors = pytest.importorskip("neo4j.exceptions")
         uri = "bolt://graph-private.example:7687"
-        password = "synthetic-driver-canary"
+        password = uuid4().hex
         config.update(provider="neo4j", provider_config={"uri": uri, "username": "u", "password": password})
         config["id"] = "store"
         service = MagicMock()
         service.get_soft_deleted_doc_ids.return_value = {"d1"}
         executor = PythonOperatorExecutor(name="store", operator="graph_store", params=config)
         store = MagicMock()
-        store.document_transaction.side_effect = ServiceUnavailable(f"{uri} {password}")
+        store.document_transaction.side_effect = driver_errors.ServiceUnavailable(f"{uri} {password}")
 
         with (
             patch("docpipe.core.incremental_metadata.get_incremental_update_service", return_value=service),

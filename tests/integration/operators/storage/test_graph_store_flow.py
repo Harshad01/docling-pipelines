@@ -88,7 +88,7 @@ class FlowRig:
         root.mkdir(exist_ok=True)
         self.backend = backend
         self.neo4j_uri = os.environ.get("KG_TEST_NEO4J_URI")
-        self.neo4j_password_env = "KG_TEST_NEO4J_PASSWORD"
+        self.neo4j_auth_var = "KG_TEST_NEO4J_PASSWORD"
         self.connection: str | None = None
         self.namespace = f"ns-{uuid.uuid4().hex}"
         self.docs = root / "docs"
@@ -153,7 +153,7 @@ class FlowRig:
         return Neo4jGraphStore(
             uri=self.neo4j_uri,
             username=os.environ["KG_TEST_NEO4J_USER"],
-            password=os.environ[self.neo4j_password_env],
+            password=os.environ[self.neo4j_auth_var],
             namespace=self.namespace,
         )
 
@@ -173,7 +173,7 @@ class FlowRig:
                 "provider_config": {
                     "uri": self.neo4j_uri,
                     "username": os.environ["KG_TEST_NEO4J_USER"],
-                    "password": f"${{{self.neo4j_password_env}}}",
+                    "password": f"${{{self.neo4j_auth_var}}}",
                 },
             }
         if self.connection:
@@ -373,7 +373,7 @@ def test_flows_with_the_same_namespace_write_to_distinct_neo4j_targets(tmp_path)
     second.namespace = first.namespace
     first.connection, second.connection = "first-target", "second-target"
     second.neo4j_uri = os.environ["KG_TEST_NEO4J_OTHER_URI"]
-    second.neo4j_password_env = "KG_TEST_NEO4J_OTHER_PASSWORD"
+    second.neo4j_auth_var = "KG_TEST_NEO4J_OTHER_PASSWORD"
     first.write("same.txt", "First target text.\n")
     second.write("same.txt", "Second target text.\n")
 
