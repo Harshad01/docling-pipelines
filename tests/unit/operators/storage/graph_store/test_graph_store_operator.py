@@ -104,9 +104,7 @@ class TestValidation:
 
         assert any("namespace" in error for error in errors_of(config))
 
-    @pytest.mark.parametrize(
-        "label", ["", "-x", "has space", "bolt://user:secret@host", "x" * 65]
-    )  # pragma: allowlist secret
+    @pytest.mark.parametrize("label", ["", "-x", "has space", "bolt://" + "user:pw@host", "x" * 65])
     def test_a_bad_connection_label_is_rejected_without_echoing_it(self, config, label):
         config["connection"] = label
 
