@@ -18,7 +18,11 @@ from docpipe.core.assets.document_sets.application.services.data_card_service im
     DataCardService,
 )
 from docpipe.core.assets.document_sets.application.services.document_set_service import DocumentSetService
-from docpipe.core.assets.document_sets.domain.models.data_card import DataCardRun
+from docpipe.core.assets.document_sets.domain.models.data_card import (
+    DataCardExtractionDetails,
+    DataCardOperator,
+    DataCardRun,
+)
 from docpipe.core.assets.document_sets.domain.models.document_set import DocumentSet
 
 SET_ID = "set-1"
@@ -136,6 +140,32 @@ def test_micro_batches_of_one_run_leave_one_entry_with_summed_counts(card_servic
     assert len(job.runs) == 1
     assert job.documents is not None
     assert (job.documents.input_count, job.documents.processed_count) == (10, 10)
+
+
+def test_concurrent_micro_batches_of_one_run_keep_the_union_of_extraction_sources(
+    card_service: DataCardService,
+) -> None:
+    batch_sources = [["structure"], ["open_llm"], ["schema_llm"], ["structure", "open_llm"]] * 3
+
+    def record(sources: list[str]) -> None:
+        run = DataCardRun(
+            id="run-1",
+            executed_at="2026-01-01T00:00:00Z",
+            duration=1,
+            operators=[
+                DataCardOperator(type="kg_extract", node_id="kg", extraction=DataCardExtractionDetails(sources=sources))
+            ],
+        )
+        card_service.record_run(
+            document_set_id=SET_ID,
+            run=DataCardRunRecord(flow_id="flow-1", flow_name="flow-1", job_id="job-1", run=run),
+        )
+
+    failures = _run_together(targets=[partial(record, sources) for sources in batch_sources])
+
+    (run,) = card_service.get_card(document_set_id=SET_ID).flows[0].details.jobs[0].runs
+    assert failures == []
+    assert run.operators[0].extraction.sources == ["open_llm", "schema_llm", "structure"]
 
 
 def test_metrics_refresh_racing_a_recording_keeps_the_run(
