@@ -104,7 +104,7 @@ def _usable_facts(*, document_id: str, rows: DocumentRows) -> list[dict[str, Any
 
 def _visible_links(*, visible: dict[str, DocumentRows]) -> list[tuple[LocalKey, LocalKey]]:
     """Return the stored pairs whose two documents are visible and still at the revision the pair was scored at."""
-    links = {}
+    links: dict[tuple[LocalKey, LocalKey], None] = {}
     for rows in visible.values():
         for pair in rows.support:
             first, second = visible.get(pair["document_a"]), visible.get(pair["document_b"])

@@ -16,6 +16,7 @@ from docpipe.core.operators.graph.adapters.locks import get_namespace_lock, held
 from docpipe.core.operators.graph.domain.models import DocumentRows
 from docpipe.core.operators.graph.domain.ports.graph_store import GraphStorePort, GraphTransaction, Row
 from docpipe.core.operators.graph.domain.provider_config import Neo4jGraphConfig
+from docpipe.core.operators.operator_utils import resolve_env_var
 from docpipe.integrations.secrets.secret_value import reveal_value
 
 _NODE_LABELS = ("KGDocument", "KGSection", "KGChunk", "KGLocalEntity", "KGFact", "KGAlias")
@@ -51,7 +52,8 @@ class Neo4jGraphStore(GraphStorePort):
     @classmethod
     def from_config(cls, *, provider_config: Mapping[str, Any], namespace: str) -> "Neo4jGraphStore":
         """Build the store from a node's `provider_config`, which may hold resolved secrets."""
-        settings = Neo4jGraphConfig.model_validate(reveal_value(dict(provider_config)))
+        resolved = {name: resolve_env_var(value) for name, value in provider_config.items()}
+        settings = Neo4jGraphConfig.model_validate(reveal_value(resolved))
         return cls(
             uri=settings.uri,
             username=settings.username,

@@ -65,11 +65,12 @@ def read_document(*, row: dict[str, Any], semantic: bool) -> SourceDocument:
     if not semantic:
         return document
 
-    lists = {name: row.get(name) for name in (ENTITIES_COLUMN, FACTS_COLUMN, ALIASES_COLUMN, CHUNK_STATUS_COLUMN)}
-    missing = [name for name, value in lists.items() if value is None]
+    names = (ENTITIES_COLUMN, FACTS_COLUMN, ALIASES_COLUMN, CHUNK_STATUS_COLUMN)
+    missing = [name for name in names if row.get(name) is None]
     if missing:
         msg = f"Semantic columns have no value: {', '.join(missing)}"
         raise InvalidDocumentError(msg)
+    lists: dict[str, list[dict[str, Any]]] = {name: row[name] for name in names}
 
     sequences = {chunk.sequence for chunk in chunks}
     _check_chunk_status(statuses=lists[CHUNK_STATUS_COLUMN], sequences=sequences)
