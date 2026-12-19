@@ -330,6 +330,32 @@ class TestUnusableOptionalAndSensitiveData:
         assert logger.warning.call_count >= 2
         assert all(call.kwargs.get("extra") == {"job_id": "job-1"} for call in logger.warning.call_args_list)
 
+    @patch(CLIENT)
+    @pytest.mark.parametrize("name", ["doc.pdf", "notes.txt"], ids=["document", "text_file"])
+    def test_confidence_and_text_json_logs_carry_common_log_arguments(self, client_class, name):
+        extra = {"job_id": "job-1", "job_run_id": "run-1"}
+        adapter = DoclingServeAdapter(
+            config={
+                "additional_formats": ["json"],
+                "docling_serve_config": {"base_url": "http://serve"},
+                "common_log_arguments": extra,
+            }
+        )
+        if name.endswith(".txt"):
+            with patch(f"{ADAPTER_MODULE}.OperatorUtils.extract_text_file", return_value={SUCCESS: True}) as extract:
+                adapter.extract_single_document(file_path=name, binary_content=b"hello")
+            assert extract.call_args.kwargs.get("log_extra") == extra
+            return
+
+        response = load_result("invoice.pdf")
+        response["confidence"]["pages"]["bad"] = {"low_grade": "poor"}
+        client_class.return_value.process_document.return_value = response
+        with patch("docpipe.core.operators.docling_confidence.logger") as conf_logger:
+            adapter.extract_single_document(file_path=name, binary_content=b"%PDF")
+
+        assert conf_logger.warning.call_count == 1
+        assert conf_logger.warning.call_args.kwargs.get("extra") == extra
+
     @pytest.mark.parametrize("ref", ["#/texts/9999", "#/bogus/0", "#", "#/pages/0"])
     @patch(CLIENT)
     def test_malformed_document_ref_is_flagged_as_a_retryable_artifact_failure(self, client_class, ref):

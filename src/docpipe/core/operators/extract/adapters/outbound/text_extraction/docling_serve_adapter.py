@@ -232,6 +232,7 @@ class DoclingServeAdapter(TextExtractionPort):
                     doc_format=self.global_config.get(
                         OperatorConstants.DOC_FORMAT_KEY, OperatorConstants.DOC_FORMAT_DEFAULT
                     ),
+                    log_extra=self.common_log_arguments,
                 )
 
             # Extract filename from path to preserve extension for remote processing
@@ -364,7 +365,8 @@ class DoclingServeAdapter(TextExtractionPort):
             logger.info("Generated %s format for %s", json_format, file_path)
 
         result_dict[OperatorConstants.Columns.DOCLING_CONFIDENCE] = from_serve_response(
-            confidence=result.get(OperatorConstants.Extraction.DOCLING_SERVE_CONFIDENCE)
+            confidence=result.get(OperatorConstants.Extraction.DOCLING_SERVE_CONFIDENCE),
+            log_extra=self.common_log_arguments,
         )
 
         # Page count from json_content if present
@@ -504,7 +506,8 @@ class DoclingServeAdapter(TextExtractionPort):
             )
 
         result_dict[OperatorConstants.Columns.DOCLING_CONFIDENCE] = from_serve_response(
-            confidence=doc.get(OperatorConstants.Extraction.DOCLING_SERVE_CONFIDENCE)
+            confidence=doc.get(OperatorConstants.Extraction.DOCLING_SERVE_CONFIDENCE),
+            log_extra=self.common_log_arguments,
         )
         return result_dict, formats_generated
 

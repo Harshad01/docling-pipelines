@@ -96,6 +96,7 @@ class TestDoclingServeAdapter:
             binary_content=binary_content,
             additional_formats=[],
             doc_format=OperatorConstants.DOC_FORMAT_DEFAULT,
+            log_extra={},
         )
         assert result[OperatorConstants.Extraction.SUCCESS] is True
         assert result[OperatorConstants.Columns.DOC_COLUMN_DEFAULT] == "This is plain text content"
@@ -135,6 +136,7 @@ class TestDoclingServeAdapter:
             binary_content=binary_content,
             additional_formats=["html"],
             doc_format=OperatorConstants.DOC_FORMAT_DEFAULT,
+            log_extra={},
         )
         assert result[OperatorConstants.Extraction.SUCCESS] is True
 
@@ -163,6 +165,7 @@ class TestDoclingServeAdapter:
             binary_content=binary_content,
             additional_formats=[],
             doc_format=OperatorConstants.DocFormat.DOCLANG,
+            log_extra={},
         )
         assert result[OperatorConstants.Columns.DOC_COLUMN_DEFAULT] == doclang_xml
 

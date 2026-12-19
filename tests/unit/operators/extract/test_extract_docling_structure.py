@@ -144,6 +144,28 @@ class TestConfidenceColumn:
         assert (a_conf["low_grade"], len(a_conf["pages"])) == ("good", 1)
         assert (b_conf["low_grade"], len(b_conf["pages"])) == ("fair", 2)
 
+    @pytest.mark.parametrize("with_entities", [False, True], ids=["text_only", "streaming_text_and_entities"])
+    def test_duplicate_legacy_confidence_columns_are_replaced_not_aborted(self, with_entities):
+        results = {
+            "a.pdf": _extracted(text="A", confidence=_confidence(low_grade="good")),
+            "b.pdf": _extracted(text="B", confidence=_confidence(low_grade="fair", pages=2)),
+        }
+        input_table = (
+            _table(names=["a.pdf", "b.pdf"])
+            .append_column(CONFIDENCE, pa.nulls(2, type=pa.null()))
+            .append_column(CONFIDENCE, pa.array([None, None], type=DOCLING_CONFIDENCE_TYPE))
+        )
+        assert input_table.column_names.count(CONFIDENCE) == 2
+        operator = _operator(with_entities=with_entities, results=results)
+
+        table = operator.transform(input_table)[0][0]
+
+        assert table.column_names.count(CONFIDENCE) == 1
+        assert table.schema.field(CONFIDENCE).type == DOCLING_CONFIDENCE_TYPE
+        a_conf, b_conf = table[CONFIDENCE].to_pylist()
+        assert (a_conf["low_grade"], len(a_conf["pages"])) == ("good", 1)
+        assert (b_conf["low_grade"], len(b_conf["pages"])) == ("fair", 2)
+
     @pytest.mark.parametrize(
         ("layout_score", "page_key"),
         [

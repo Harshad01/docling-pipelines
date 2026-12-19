@@ -202,3 +202,30 @@ class TestRequestedJsonMustBeAValidDocument:
 
         assert result[SUCCESS] is False
         assert result[OperatorConstants.Extraction.RETRYABLE_ARTIFACT_FAILURE] is True
+
+    @pytest.mark.parametrize("name", ["doc.pdf", "notes.txt"], ids=["document", "text_file"])
+    def test_requested_json_error_log_carries_log_extra(self, name):
+        extra = {"job_id": "job-1", "job_run_id": "run-1"}
+        with (
+            patch.object(DoclingDocument, "export_to_dict", return_value={}),
+            patch("docpipe.core.operators.operator_utils.logger") as mock_logger,
+        ):
+            result = OperatorUtils.extract_content(
+                file_path=name,
+                binary_content=b"%PDF" if name.endswith(".pdf") else b"hello",
+                additional_formats=["json"],
+                converter=_converter(document=load_document("invoice.pdf")),
+                log_extra=extra,
+            )
+
+        assert result[SUCCESS] is False
+        assert mock_logger.error.call_count == 1
+        assert mock_logger.error.call_args.kwargs.get("extra") == extra
+
+    def test_adapter_passes_common_log_arguments_to_extract_content(self):
+        extra = {"job_id": "job-1", "job_run_id": "run-1"}
+        adapter = DoclingAdapter(config={"max_workers": 1, "use_processes": False, "common_log_arguments": extra})
+        with patch.object(OperatorUtils, "extract_content", return_value={SUCCESS: True, "metadata": {}}) as extract:
+            adapter.extract_single_document(file_path="doc.pdf", binary_content=b"%PDF")
+
+        assert extract.call_args.kwargs.get("log_extra") == extra

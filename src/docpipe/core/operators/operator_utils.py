@@ -1784,6 +1784,7 @@ class OperatorUtils:
         binary_content: bytes,
         additional_formats: list[str] | None = None,
         doc_format: str = OperatorConstants.DocFormat.MARKDOWN,
+        log_extra: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """
         Extract content from plain text files (.txt, .md).
@@ -1855,7 +1856,12 @@ class OperatorUtils:
                     try:
                         result[OperatorConstants.Columns.CONTENT_JSON] = OperatorUtils.export_requested_json(doc=doc)
                     except ValueError as json_error:
-                        logger.error("Failed to export the requested JSON format for %s: %s", file_path, json_error)
+                        logger.error(
+                            "Failed to export the requested JSON format for %s: %s",
+                            file_path,
+                            json_error,
+                            extra=log_extra,
+                        )
                         return OperatorUtils.retryable_artifact_failure(
                             error=f"Failed to export the requested JSON format: {json_error}"
                         )
@@ -1886,6 +1892,7 @@ class OperatorUtils:
         converter: Any = None,
         doc_format: str = OperatorConstants.DocFormat.MARKDOWN,
         file_extension: str | None = None,
+        log_extra: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """
         Common method for document extraction using Docling's DocumentConverter.
@@ -1962,6 +1969,7 @@ class OperatorUtils:
                     binary_content=binary_content,
                     additional_formats=additional_formats,
                     doc_format=doc_format,
+                    log_extra=log_extra,
                 )
 
             # Create DocumentStream from binary content (no temporary file needed)
@@ -2017,7 +2025,12 @@ class OperatorUtils:
                         doc=result.document
                     )
                 except ValueError as json_error:
-                    logger.error("Failed to export the requested JSON format for %s: %s", file_path, json_error)
+                    logger.error(
+                        "Failed to export the requested JSON format for %s: %s",
+                        file_path,
+                        json_error,
+                        extra=log_extra,
+                    )
                     return OperatorUtils.retryable_artifact_failure(
                         error=f"Failed to export the requested JSON format: {json_error}"
                     )
@@ -2051,7 +2064,8 @@ class OperatorUtils:
                 OperatorConstants.Extraction.SUCCESS: True,
                 **content_dict,  # Spread all format columns
                 OperatorConstants.Columns.DOCLING_CONFIDENCE: from_library_report(
-                    report=getattr(result, "confidence", None)
+                    report=getattr(result, "confidence", None),
+                    log_extra=log_extra,
                 ),
                 OperatorConstants.Metadata.METADATA: {
                     "char_count": char_count,

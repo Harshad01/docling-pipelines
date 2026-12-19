@@ -533,6 +533,7 @@ class DoclingAdapter(TextExtractionPort):
                     doc_format=self.global_config.get(
                         OperatorConstants.DOC_FORMAT_KEY, OperatorConstants.DOC_FORMAT_DEFAULT
                     ),
+                    log_extra=self.common_log_arguments,
                 )
             else:
                 # Use common extraction method with output_formats
@@ -545,6 +546,7 @@ class DoclingAdapter(TextExtractionPort):
                     doc_format=self.global_config.get(
                         OperatorConstants.DOC_FORMAT_KEY, OperatorConstants.DOC_FORMAT_DEFAULT
                     ),
+                    log_extra=self.common_log_arguments,
                 )
 
             # Add GPU-specific metadata if extraction succeeded and GPU was used

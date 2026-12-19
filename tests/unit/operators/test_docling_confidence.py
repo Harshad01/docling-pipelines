@@ -5,6 +5,7 @@
 
 import math
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pyarrow as pa
 import pytest
@@ -173,3 +174,14 @@ class TestUnusableValuesNeverRaise:
 
         assert [(p["page_no"], p["parse_score"], p["ocr_score"]) for p in confidence["pages"]] == [(1, None, 0.5)]
         assert confidence["mean_score"] is None
+
+    def test_page_key_warnings_carry_log_extra(self):
+        extra = {"job_id": "job-1", "job_run_id": "run-1"}
+        report = SimpleNamespace(pages={"bad": SimpleNamespace(low_grade="good")}, mean_score=0.5)
+
+        with patch("docpipe.core.operators.docling_confidence.logger") as mock_logger:
+            from_library_report(report=report, log_extra=extra)
+            from_serve_response(confidence={"pages": {"bad": {"low_grade": "good"}}}, log_extra=extra)
+
+        assert mock_logger.warning.call_count == 2
+        assert all(call.kwargs.get("extra") == extra for call in mock_logger.warning.call_args_list)

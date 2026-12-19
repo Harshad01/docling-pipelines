@@ -79,7 +79,7 @@ def _map_scores(*, scores: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def from_library_report(*, report: Any) -> dict[str, Any] | None:
+def from_library_report(*, report: Any, log_extra: dict[str, Any] | None = None) -> dict[str, Any] | None:
     """Map a Docling `ConfidenceReport` to the `docling_confidence` value, or None without a report."""
     if report is None:
         return None
@@ -92,14 +92,20 @@ def from_library_report(*, report: Any) -> dict[str, Any] | None:
     for key, page in page_map.items() if isinstance(page_map, dict) else ():
         page_no = _parse_page_no(key=key)
         if page_no is None:
-            logger.warning("Skipping Docling confidence for page key %r: not an int32 page number", key)
+            logger.warning(
+                "Skipping Docling confidence for page key %r: not an int32 page number",
+                key,
+                extra=log_extra,
+            )
             continue
         pages.append({"page_no": page_no, **_map_scores(scores=as_dict(page))})
     pages.sort(key=lambda page: page["page_no"])
     return {**_map_scores(scores=as_dict(report)), "pages": pages}
 
 
-def from_serve_response(*, confidence: dict[str, Any] | None) -> dict[str, Any] | None:
+def from_serve_response(
+    *, confidence: dict[str, Any] | None, log_extra: dict[str, Any] | None = None
+) -> dict[str, Any] | None:
     """Map the `confidence` object of a docling-serve response to the `docling_confidence` value.
 
     Page keys arrive as JSON strings ("1", "2"). An older server sends no `pages` map, which gives
@@ -112,7 +118,11 @@ def from_serve_response(*, confidence: dict[str, Any] | None) -> dict[str, Any] 
     for key, page in page_map.items() if isinstance(page_map, dict) else ():
         page_no = _parse_page_no(key=key)
         if page_no is None:
-            logger.warning("Skipping docling-serve confidence for page key %r: not an int32 page number", key)
+            logger.warning(
+                "Skipping docling-serve confidence for page key %r: not an int32 page number",
+                key,
+                extra=log_extra,
+            )
             continue
         pages.append({"page_no": page_no, **_map_scores(scores=page)})
     pages.sort(key=lambda page: page["page_no"])
@@ -120,13 +130,12 @@ def from_serve_response(*, confidence: dict[str, Any] | None) -> dict[str, Any] 
 
 
 def set_confidence_column(*, table: pa.Table, values: list[dict[str, Any] | None]) -> pa.Table:
-    """Attach `docling_confidence` with its explicit Arrow type, replacing any existing column of that name."""
+    """Attach `docling_confidence` with its explicit Arrow type, replacing all existing columns of that name."""
     name = OperatorConstants.Columns.DOCLING_CONFIDENCE
-    field = pa.field(name, DOCLING_CONFIDENCE_TYPE)
-    column = pa.array(values, type=DOCLING_CONFIDENCE_TYPE)
     if name in table.column_names:
-        return table.set_column(table.schema.get_field_index(name), field, column)
-    return table.append_column(field, column)
+        # Remove by position because duplicate legacy names make get_field_index return -1.
+        table = table.select([idx for idx, col in enumerate(table.column_names) if col != name])
+    return table.append_column(pa.field(name, DOCLING_CONFIDENCE_TYPE), pa.array(values, type=DOCLING_CONFIDENCE_TYPE))
 
 
 def record_low_quality_document(
