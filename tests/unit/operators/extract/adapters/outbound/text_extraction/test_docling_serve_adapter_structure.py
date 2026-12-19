@@ -330,6 +330,19 @@ class TestUnusableOptionalAndSensitiveData:
         assert logger.warning.call_count >= 2
         assert all(call.kwargs.get("extra") == {"job_id": "job-1"} for call in logger.warning.call_args_list)
 
+    @pytest.mark.parametrize("ref", ["#/texts/9999", "#/bogus/0", "#", "#/pages/0"])
+    @patch(CLIENT)
+    def test_malformed_document_ref_is_flagged_as_a_retryable_artifact_failure(self, client_class, ref):
+        response = load_result("invoice.pdf")
+        response["document"]["json_content"]["body"]["children"][0]["$ref"] = ref
+        client_class.return_value.process_document.return_value = response
+
+        result = _adapter(formats=["json"]).extract_single_document(file_path="invoice.pdf", binary_content=b"pdf")
+
+        assert result[SUCCESS] is False
+        assert "not a valid DoclingDocument" in result[ERROR]
+        assert result[OperatorConstants.Extraction.RETRYABLE_ARTIFACT_FAILURE] is True
+
     @pytest.mark.parametrize("response_json", [None, "{not json", {"name": "x", "version": "9.0.0"}])
     @patch(CLIENT)
     def test_unusable_json_is_flagged_as_a_retryable_artifact_failure(self, client_class, response_json):

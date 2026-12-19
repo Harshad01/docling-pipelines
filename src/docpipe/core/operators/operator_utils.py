@@ -1704,6 +1704,9 @@ class OperatorUtils:
                 for problem in error.errors(include_url=False, include_input=False, include_context=False)[:3]
             )
             raise ValueError(f"the JSON is not a valid DoclingDocument ({problems})") from error
+        except (IndexError, AttributeError, KeyError, RuntimeError, TypeError) as error:
+            # docling-core's tree validator resolves refs after schema checks and raises these on broken refs.
+            raise ValueError(f"the JSON is not a valid DoclingDocument ({error})") from error
         return document
 
     @staticmethod

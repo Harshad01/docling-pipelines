@@ -6,6 +6,8 @@
 Each case feeds the operator's real failure metadata to `IncrementalUpdateService`, the way the orchestrator does.
 """
 
+import copy
+import json
 from collections.abc import Iterator
 from contextlib import contextmanager
 from types import SimpleNamespace
@@ -147,6 +149,12 @@ def _with_json(*, value: object) -> dict:
     return response
 
 
+def _with_dangling_ref() -> dict:
+    doc = copy.deepcopy(load_result("invoice.pdf")["document"]["json_content"])
+    doc["body"]["children"][0]["$ref"] = "#/texts/9999"
+    return doc
+
+
 def _v2_response(*, json_uri: str = "http://s3/doc.json") -> dict:
     artifacts = [{"artifact_type": "markdown", "uri": "http://s3/doc.md"}, {"artifact_type": "json", "uri": json_uri}]
     return {"documents": [{"artifacts": artifacts}]}
@@ -194,6 +202,17 @@ class TestUnusableRequestedJsonIsRetried:
 
         _assert_retried_on_next_run(service=service, metadata=metadata)
 
+    def test_serve_v1_dangling_ref_uses_artifact_failure_path(self, tmp_path, with_entities):
+        service = _service(tmp_path=tmp_path)
+        broken = _with_json(value=_with_dangling_ref())
+        with _serve_operator(responses=_responses(broken=broken), with_entities=with_entities) as operator:
+            tables, metadata = operator.transform(_input_table())
+
+        _save_like_the_orchestrator(service=service, result=tables[0], metadata=metadata)
+
+        _assert_retried_on_next_run(service=service, metadata=metadata)
+        assert "not a valid DoclingDocument" in metadata[Metrics.External.FAILED_DOCS][0]["reason"]
+
     @pytest.mark.parametrize(
         "bodies",
         [
@@ -210,6 +229,18 @@ class TestUnusableRequestedJsonIsRetried:
         _save_like_the_orchestrator(service=service, result=tables[0], metadata=metadata)
 
         _assert_retried_on_next_run(service=service, metadata=metadata)
+
+    def test_serve_v2_dangling_ref_uses_artifact_failure_path(self, tmp_path, with_entities):
+        service = _service(tmp_path=tmp_path)
+        responses = {"invoice.pdf": _v2_response(), "contract.pdf": load_result("contract.pdf")}
+        bodies = {"http://s3/doc.md": "# md", "http://s3/doc.json": json.dumps(_with_dangling_ref())}
+        with _serve_operator(responses=responses, with_entities=with_entities, bodies=bodies) as operator:
+            tables, metadata = operator.transform(_input_table())
+
+        _save_like_the_orchestrator(service=service, result=tables[0], metadata=metadata)
+
+        _assert_retried_on_next_run(service=service, metadata=metadata)
+        assert "not a valid DoclingDocument" in metadata[Metrics.External.FAILED_DOCS][0]["reason"]
 
     @pytest.mark.parametrize(
         "broken",
@@ -228,6 +259,17 @@ class TestUnusableRequestedJsonIsRetried:
         _save_like_the_orchestrator(service=service, result=tables[0], metadata=metadata)
 
         _assert_retried_on_next_run(service=service, metadata=metadata)
+
+    def test_library_dangling_ref_uses_artifact_failure_path(self, tmp_path, with_entities):
+        service = _service(tmp_path=tmp_path)
+        converters = {"invoice.pdf": _converter(exported=_with_dangling_ref()), "contract.pdf": _converter()}
+        with _library_operator(converters=converters, with_entities=with_entities) as operator:
+            tables, metadata = operator.transform(_input_table())
+
+        _save_like_the_orchestrator(service=service, result=tables[0], metadata=metadata)
+
+        _assert_retried_on_next_run(service=service, metadata=metadata)
+        assert "not a valid DoclingDocument" in metadata[Metrics.External.FAILED_DOCS][0]["reason"]
 
     def test_a_permanent_failure_is_still_not_retried(self, tmp_path, with_entities):
         service = _service(tmp_path=tmp_path)
