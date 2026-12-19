@@ -119,9 +119,13 @@ The chunk source depends on the row:
 
 - **Row has a loadable `content_json`** (the Docling JSON that `extract_operator` writes with `additional_formats: ["json"]`): the local `HybridChunker` cuts that document with the same settings as before. `chunk` is the plain text Docling produces for the chunk, not DocLang markup. Each chunk gets a `structure`. The chunker adds no setting for this.
 - **Row has no `content_json` value**: the chunker cuts the document column exactly as before, and `structure` is `null`.
-- **Row has a `content_json` that cannot be loaded as a `DoclingDocument`** (a legacy table or a producer other than `extract_operator`): the row is chunked from the document column as before, `structure` is `null`, and the row is counted in `structure_unparsed_docs`. It is not recorded as failed.
+- **Row has a `content_json` that cannot be loaded as a `DoclingDocument`** (a legacy table, an empty string or a producer other than `extract_operator`): the row is chunked from the document column as before, `structure` is `null`, and the row is counted in `structure_unparsed_docs`. It is not recorded as failed.
 
-The `simple` and `semantic` strategies and the `docling_serve` provider never read `content_json` and add no `structure` key. When the input has no `content_json` column, `chunked_content` has exactly the type it had before. When it has the column, `chunked_content` has one fixed type in every batch, even when no row of a batch has loadable JSON, so batches combine.
+The `simple` and `semantic` strategies and the `docling_serve` provider never read `content_json` and add no `structure` key. When the input has no `content_json` column, `chunked_content` has exactly the type it had before. When it has the column, `chunked_content` has one fixed type in every batch, even when no row of a batch has loadable JSON, so batches combine. A batch that has no chunked row at all (no input rows, or every row failed) has no `chunked_content` column, as before; it still combines with batches that have it. A row whose document column is blank is chunked when its JSON loads, and fails when it does not.
+
+`content_json` makes the input table larger. The chunker measures the input table against the memmap threshold (100 MB by default), so batches near the threshold can store `chunked_content` inline in one batch and as memmap file references in the next.
+
+On the `docling_library` provider, `heading_hierarchy` on the extract operator also applies to image inputs, so their JSON carries heading levels as well.
 
 Items on Docling's `invisible` content layer (for example a hidden spreadsheet table) appear in neither the chunk text nor `structure`.
 
@@ -138,7 +142,7 @@ Items on Docling's `invisible` content layer (for example a hidden spreadsheet t
 
 An **origin cell** is one cell as Docling detected it, so a merged cell is one entry that covers several grid positions. `cells` lists origin cells only, with `text`, `start_row`, `end_row`, `start_col`, `end_col` (end exclusive), `column_header`, `row_header`, `row_section`, `column_header_path` (texts of the column-header cells above the cell whose columns overlap it, top to bottom), `row_header_path` (texts of the row-header cells to its left whose rows overlap it, left to right) and `section` (text of the nearest row-section cell starting at or above the cell's first row). Headers Docling did not flag are not inferred. Do not expand a merged cell over its grid positions: a value would count several times.
 
-In `list_info`, `depth` is 1 for a top-level list, `ordinal` is the 1-based position in the list, and `lead_in_ref` / `lead_in_text` come from the text item directly before the list among its parent's children (a heading is not a lead-in). `checked` is `true` for `checkbox_selected`, `false` for `checkbox_unselected` and `null` for every other element.
+In `list_info`, `depth` is 1 for a top-level list, `ordinal` is the 1-based position in the list, and `lead_in_ref` / `lead_in_text` come from the text item directly before the list among its parent's children (a heading, a title or an item on the hidden layer is not a lead-in). `checked` is `true` for `checkbox_selected`, `false` for `checkbox_unselected` and `null` for every other element.
 
 Docling's JSON items carry no thread id on the docling-serve version this change was recorded against (1.38.2), so `elements` has no `thread_id`.
 

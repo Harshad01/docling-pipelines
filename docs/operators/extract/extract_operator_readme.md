@@ -1313,15 +1313,19 @@ A requested JSON is checked before the document leaves extraction. When it is mi
 docling-serve v2 artifact URL, does not parse, or is not a valid `DoclingDocument` for the installed `docling-core`,
 the document fails with a reason that names the problem. This keeps incremental runs retrying it: a document that
 succeeded without its JSON would be recorded as processed and skipped while unchanged. Other additional formats keep
-their behaviour: a failed export gives a `null` column value. Plain-text files always succeed, because the operator
-builds their JSON itself.
+their behaviour: a failed export gives a `null` column value. The same check applies to the JSON the library
+exports and to the JSON built for plain-text files; an empty export fails the document. The failure is flagged as
+retryable, so the reason text never makes it a permanent failure. The reason names the problem but never a presigned
+URL.
 
 ### Heading hierarchy
 
 `heading_hierarchy: true` asks Docling for heading levels in PDFs, so a heading such as `2.1 Fees` is nested under
 `2 Terms`. With `docling_serve` it is sent as `do_pdf_heading_hierarchy: true`; with `docling_library` it turns on the
 standard pipeline's heading hierarchy option. A non-boolean value is rejected by flow validation. When the server does
-not know the option, the document fails and is not retried within the run.
+not know the option, the document fails and is not retried within the run. With `docling_library` the option is
+part of the options Docling also uses for image inputs, so it applies to images as well as PDFs; docling-serve
+behaves the same.
 
 ### Docling confidence
 
