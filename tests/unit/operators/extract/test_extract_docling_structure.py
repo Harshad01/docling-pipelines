@@ -380,3 +380,97 @@ class TestOperatorContract:
         assert tables[0].num_rows == 0
         assert CONFIDENCE not in tables[0].column_names
         assert Metrics.External.LOW_QUALITY_DOCS not in metadata
+
+
+@pytest.mark.unit
+class TestStructurePreservationSampleFlow:
+    def test_sample_flow_runs_end_to_end_against_recorded_v1_doclang_responses(self):
+        from pathlib import Path
+
+        from docpipe.core.assets.flows.application.services.authoring_compiler import AuthoringCompiler
+        from docpipe.core.assets.flows.domain.models.authoring_flow import AuthoringFlow, FlowSource
+        from docpipe.core.constants.constants import DocpipeConstants
+        from docpipe.core.operators.functional.chunker import ChunkerOperator
+        from docpipe.core.orchestration.flow_executor import FlowExecutor
+        from docpipe.core.orchestration.python.python_orchestrator import PythonOrchestrator
+        from tests.fixtures.docling_structure.chunking import hybrid_chunker
+
+        sample_path = Path("sample_flows/advanced/structure_preservation.json")
+        raw_flow = json.loads(sample_path.read_text())
+        raw_flow[DocpipeConstants.FLOW_SOURCE] = FlowSource.PROGRAMMATIC
+        compiled = AuthoringCompiler().compile(authoring_flow=AuthoringFlow.from_dict(data=raw_flow))
+
+        captured_docs: dict[str, dict] = {}
+        extract_outputs: list[tuple[list[pa.Table], dict]] = []
+        chunk_outputs: list[tuple[list[pa.Table], dict]] = []
+        serve_client = MagicMock()
+
+        def fake_process_document(*, binary_content: bytes, filename: str, options: dict) -> dict:
+            recorded = load_result(filename)
+            captured_docs[filename] = recorded
+            return recorded
+
+        serve_client.process_document.side_effect = fake_process_document
+
+        orig_extract_transform = ExtractOperator.transform
+        orig_chunk_transform = ChunkerOperator.transform
+
+        def record_extract(self_op: ExtractOperator, table: pa.Table) -> tuple[list[pa.Table], dict]:
+            result = orig_extract_transform(self_op, table)
+            extract_outputs.append(result)
+            return result
+
+        def record_chunk(self_op: ChunkerOperator, table: pa.Table) -> tuple[list[pa.Table], dict]:
+            result = orig_chunk_transform(self_op, table)
+            chunk_outputs.append(result)
+            return result
+
+        orchestrator = PythonOrchestrator(job_stats_service=None)
+        executor = FlowExecutor(flow_def=compiled, orchestrator=orchestrator)
+
+        with (
+            patch(
+                "docpipe.core.operators.extract.adapters.outbound.text_extraction.docling_serve_adapter.DoclingServeClient",
+                return_value=serve_client,
+            ),
+            patch.object(ChunkerOperator, "_get_docling_chunker", return_value=hybrid_chunker(max_tokens=512)),
+            patch.object(ExtractOperator, "transform", autospec=True, side_effect=record_extract),
+            patch.object(ChunkerOperator, "transform", autospec=True, side_effect=record_chunk),
+        ):
+            executor.execute(
+                orchestrator=orchestrator,
+                params={DocpipeConstants.JOB_ID: "sample-job", DocpipeConstants.JOB_RUN_ID: "sample-run"},
+            )
+
+        expected_names = {
+            "bill.pdf",
+            "checklist.docx",
+            "contract.pdf",
+            "invoice.pdf",
+            "page.html",
+            "sales.pptx",
+            "stock.xlsx",
+            "table.pdf",
+        }
+        assert set(captured_docs) == expected_names
+        assert len(extract_outputs) == 1
+        assert len(chunk_outputs) == 1
+
+        extract_table = pa.concat_tables(extract_outputs[0][0])
+        extract_meta = extract_outputs[0][1]
+        assert extract_table.num_rows == 8
+        assert extract_meta[Metrics.External.PROCESSED_DOCS] == 8
+        assert extract_meta[Metrics.External.FAILED_DOCS_COUNT] == 0
+        for row in extract_table.to_pylist():
+            assert row["content"] == captured_docs[row["name"]]["document"]["doclang_content"]
+
+        chunk_table = pa.concat_tables(chunk_outputs[0][0])
+        chunk_meta = chunk_outputs[0][1]
+        assert chunk_table.num_rows == 8
+        assert chunk_meta[Metrics.External.FAILED_DOCS_COUNT] == 0
+        assert chunk_meta[Metrics.External.STRUCTURE_DOCS] == 8
+        assert chunk_meta[Metrics.External.STRUCTURE_UNPARSED_DOCS] == 0
+        assert JSON_COLUMN in chunk_table.column_names
+        for row_chunks in chunk_table[OperatorConstants.Columns.CHUNKED_CONTENT].to_pylist():
+            assert row_chunks
+            assert all(chunk[OperatorConstants.Columns.STRUCTURE] is not None for chunk in row_chunks)
