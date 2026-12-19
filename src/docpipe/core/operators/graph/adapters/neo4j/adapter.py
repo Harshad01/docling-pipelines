@@ -112,7 +112,8 @@ class Neo4jGraphStore(GraphStorePort):
                 for document_id in {row["document_a"], row["document_b"]} & result.keys():
                     result[document_id].support.append(row)
             if generation != transaction.run(_READ_GENERATION, ns=self._namespace).data():
-                raise GraphReadConflict("Graph changed during the read")
+                msg = "Graph changed during the read"
+                raise GraphReadConflict(msg)
         for rows in result.values():
             sort_rows(rows=rows)
         return result

@@ -294,8 +294,8 @@ class GraphStoreOperator(AbstractOperator):
             errors.append(f"{NAMESPACE_KEY} must be a non-empty string without ':'")
 
     def _validate_connection_label(self, *, errors: list[str]) -> None:
-        # The rejected value is never echoed: a mistyped label can be a URI or a secret reference.
         """Require the optional connection label to match its pattern."""
+        # The rejected value is never echoed: a mistyped label can be a URI or a secret reference.
         if self.connection is not None and not (
             isinstance(self.connection, str) and CONNECTION_PATTERN.fullmatch(self.connection)
         ):

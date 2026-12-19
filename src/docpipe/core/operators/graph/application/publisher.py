@@ -6,6 +6,9 @@
 import json
 import time
 from collections import defaultdict
+from collections.abc import Iterator
+from contextlib import contextmanager
+from types import TracebackType
 from typing import Any
 
 from docpipe.core.operators.graph.application.context_scoring import ContextScorer
@@ -30,6 +33,36 @@ from docpipe.core.operators.graph.domain.models import (
 from docpipe.core.operators.graph.domain.ports.graph_store import GraphStorePort, GraphTransaction
 
 
+class _StageTimer:
+    """Tracks disjoint lexical, resolution and persistence durations on `StageTimers`."""
+
+    def __init__(self, *, timers: StageTimers) -> None:
+        self._timers = timers
+        self._started = 0.0
+        self._stages = 0.0
+
+    def __enter__(self) -> "_StageTimer":
+        self._started = time.perf_counter()
+        self._stages = 0.0
+        return self
+
+    def __exit__(
+        self, exc_type: type[BaseException] | None, exc: BaseException | None, tb: TracebackType | None
+    ) -> None:
+        self._timers.persistence_seconds += time.perf_counter() - self._started - self._stages
+
+    @contextmanager
+    def stage(self, *, name: str) -> Iterator[None]:
+        """Add this block's duration to `name` and exclude it from persistence time."""
+        started = time.perf_counter()
+        try:
+            yield
+        finally:
+            elapsed = time.perf_counter() - started
+            self._stages += elapsed
+            setattr(self._timers, name, getattr(self._timers, name) + elapsed)
+
+
 class DocumentPublisher:
     """Replaces or deletes whole documents.
 
@@ -46,39 +79,23 @@ class DocumentPublisher:
 
         The counts describe what was committed. The timers also include the time of a failed attempt.
         """
-        started = time.perf_counter()
-        lexical_seconds = 0.0
-        resolution_seconds = 0.0
-        try:
-            with self._store.document_transaction() as transaction:
-                names = sorted({normalize_name(entity.name) for entity in document.entities})
-                existing_ids = (
-                    {row["canonical_id"] for row in transaction.entities_named(name_keys=names)} if names else set()
+        with _StageTimer(timers=timers) as timer, self._store.document_transaction() as transaction:
+            names = sorted({normalize_name(entity.name) for entity in document.entities})
+            existing_ids = (
+                {row["canonical_id"] for row in transaction.entities_named(name_keys=names)} if names else set()
+            )
+            old_name_keys = transaction.delete_document(document_id=document.document_id)
+
+            with timer.stage(name="lexical_seconds"):
+                rows = build_lexical_rows(document=document)
+            with timer.stage(name="resolution_seconds"):
+                assignments, new_pairs, updates = self._resolve(
+                    transaction=transaction, document=document, old_name_keys=old_name_keys or []
                 )
-                old_name_keys = transaction.delete_document(document_id=document.document_id)
 
-                lexical_started = time.perf_counter()
-                try:
-                    rows = build_lexical_rows(document=document)
-                finally:
-                    lexical_seconds = time.perf_counter() - lexical_started
-                    timers.lexical_seconds += lexical_seconds
-
-                resolution_started = time.perf_counter()
-                try:
-                    assignments, new_pairs, updates = self._resolve(
-                        transaction=transaction, document=document, old_name_keys=old_name_keys or []
-                    )
-                finally:
-                    resolution_seconds = time.perf_counter() - resolution_started
-                    timers.resolution_seconds += resolution_seconds
-
-                rows.support = new_pairs
-                add_semantic_rows(rows=rows, document=document, assignments=assignments)
-                transaction.write_document(rows=rows, updates=updates)
-        finally:
-            elapsed = time.perf_counter() - started
-            timers.persistence_seconds += elapsed - resolution_seconds - lexical_seconds
+            rows.support = new_pairs
+            add_semantic_rows(rows=rows, document=document, assignments=assignments)
+            transaction.write_document(rows=rows, updates=updates)
         return self._count_committed(rows=rows, replaced=old_name_keys is not None, existing_ids=existing_ids)
 
     def delete(self, *, document_id: str) -> bool:
