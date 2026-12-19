@@ -1,0 +1,353 @@
+{
+ "document": {
+  "filename": "contract.pdf",
+  "md_content": "## Service Agreement\n\n## 1 Definitions\n\nIn this agreement the supplier provides the services described below.\n\n## 2 Obligations\n\n### 2.1 Tenant duties\n\nThe tenant shall: 1. pay the rent on the first day of each month; 2. keep the premises clean and tidy, including: - common areas - balcony and storage 3. report any damage within seven days.\n\n## 3 Termination\n\nEither party may terminate this agreement with thirty days written notice.",
+  "json_content": {
+   "schema_name": "DoclingDocument",
+   "version": "1.11.0",
+   "name": "contract",
+   "origin": {
+    "mimetype": "application/pdf",
+    "binary_hash": 1357769034003530858,
+    "filename": "contract.pdf",
+    "uri": null
+   },
+   "furniture": {
+    "self_ref": "#/furniture",
+    "parent": null,
+    "children": [],
+    "content_layer": "furniture",
+    "meta": null,
+    "name": "_root_",
+    "label": "unspecified"
+   },
+   "body": {
+    "self_ref": "#/body",
+    "parent": null,
+    "children": [
+     {
+      "$ref": "#/texts/0"
+     },
+     {
+      "$ref": "#/texts/1"
+     },
+     {
+      "$ref": "#/texts/2"
+     },
+     {
+      "$ref": "#/texts/3"
+     },
+     {
+      "$ref": "#/texts/4"
+     },
+     {
+      "$ref": "#/texts/5"
+     },
+     {
+      "$ref": "#/texts/6"
+     },
+     {
+      "$ref": "#/texts/7"
+     }
+    ],
+    "content_layer": "body",
+    "meta": null,
+    "name": "_root_",
+    "label": "unspecified"
+   },
+   "groups": [],
+   "texts": [
+    {
+     "self_ref": "#/texts/0",
+     "parent": {
+      "$ref": "#/body"
+     },
+     "children": [],
+     "content_layer": "body",
+     "meta": null,
+     "label": "section_header",
+     "prov": [
+      {
+       "page_no": 1,
+       "bbox": {
+        "l": 60.0,
+        "t": 804.36,
+        "r": 241.18000000000004,
+        "b": 785.86,
+        "coord_origin": "BOTTOMLEFT"
+       },
+       "charspan": [
+        0,
+        17
+       ]
+      }
+     ],
+     "orig": "Service Agreement",
+     "text": "Service Agreement",
+     "formatting": null,
+     "hyperlink": null,
+     "level": 1
+    },
+    {
+     "self_ref": "#/texts/1",
+     "parent": {
+      "$ref": "#/body"
+     },
+     "children": [],
+     "content_layer": "body",
+     "meta": null,
+     "label": "section_header",
+     "prov": [
+      {
+       "page_no": 1,
+       "bbox": {
+        "l": 60.0,
+        "t": 760.052,
+        "r": 144.014,
+        "b": 747.102,
+        "coord_origin": "BOTTOMLEFT"
+       },
+       "charspan": [
+        0,
+        13
+       ]
+      }
+     ],
+     "orig": "1 Definitions",
+     "text": "1 Definitions",
+     "formatting": null,
+     "hyperlink": null,
+     "level": 1
+    },
+    {
+     "self_ref": "#/texts/2",
+     "parent": {
+      "$ref": "#/body"
+     },
+     "children": [],
+     "content_layer": "body",
+     "meta": null,
+     "label": "text",
+     "prov": [
+      {
+       "page_no": 1,
+       "bbox": {
+        "l": 60.0,
+        "t": 732.898,
+        "r": 396.86400000000003,
+        "b": 722.723,
+        "coord_origin": "BOTTOMLEFT"
+       },
+       "charspan": [
+        0,
+        69
+       ]
+      }
+     ],
+     "orig": "In this agreement the supplier provides the services described below.",
+     "text": "In this agreement the supplier provides the services described below.",
+     "formatting": null,
+     "hyperlink": null
+    },
+    {
+     "self_ref": "#/texts/3",
+     "parent": {
+      "$ref": "#/body"
+     },
+     "children": [],
+     "content_layer": "body",
+     "meta": null,
+     "label": "section_header",
+     "prov": [
+      {
+       "page_no": 1,
+       "bbox": {
+        "l": 60.0,
+        "t": 700.052,
+        "r": 148.69,
+        "b": 687.102,
+        "coord_origin": "BOTTOMLEFT"
+       },
+       "charspan": [
+        0,
+        13
+       ]
+      }
+     ],
+     "orig": "2 Obligations",
+     "text": "2 Obligations",
+     "formatting": null,
+     "hyperlink": null,
+     "level": 1
+    },
+    {
+     "self_ref": "#/texts/4",
+     "parent": {
+      "$ref": "#/body"
+     },
+     "children": [],
+     "content_layer": "body",
+     "meta": null,
+     "label": "section_header",
+     "prov": [
+      {
+       "page_no": 1,
+       "bbox": {
+        "l": 60.0,
+        "t": 673.616,
+        "r": 158.02799999999996,
+        "b": 662.516,
+        "coord_origin": "BOTTOMLEFT"
+       },
+       "charspan": [
+        0,
+        17
+       ]
+      }
+     ],
+     "orig": "2.1 Tenant duties",
+     "text": "2.1 Tenant duties",
+     "formatting": null,
+     "hyperlink": null,
+     "level": 2
+    },
+    {
+     "self_ref": "#/texts/5",
+     "parent": {
+      "$ref": "#/body"
+     },
+     "children": [],
+     "content_layer": "body",
+     "meta": null,
+     "label": "text",
+     "prov": [
+      {
+       "page_no": 1,
+       "bbox": {
+        "l": 60.0,
+        "t": 647.898,
+        "r": 305.6100000000001,
+        "b": 535.723,
+        "coord_origin": "BOTTOMLEFT"
+       },
+       "charspan": [
+        0,
+        190
+       ]
+      }
+     ],
+     "orig": "The tenant shall: 1. pay the rent on the first day of each month; 2. keep the premises clean and tidy, including: - common areas - balcony and storage 3. report any damage within seven days.",
+     "text": "The tenant shall: 1. pay the rent on the first day of each month; 2. keep the premises clean and tidy, including: - common areas - balcony and storage 3. report any damage within seven days.",
+     "formatting": null,
+     "hyperlink": null
+    },
+    {
+     "self_ref": "#/texts/6",
+     "parent": {
+      "$ref": "#/body"
+     },
+     "children": [],
+     "content_layer": "body",
+     "meta": null,
+     "label": "section_header",
+     "prov": [
+      {
+       "page_no": 1,
+       "bbox": {
+        "l": 60.0,
+        "t": 530.052,
+        "r": 151.798,
+        "b": 517.102,
+        "coord_origin": "BOTTOMLEFT"
+       },
+       "charspan": [
+        0,
+        13
+       ]
+      }
+     ],
+     "orig": "3 Termination",
+     "text": "3 Termination",
+     "formatting": null,
+     "hyperlink": null,
+     "level": 1
+    },
+    {
+     "self_ref": "#/texts/7",
+     "parent": {
+      "$ref": "#/body"
+     },
+     "children": [],
+     "content_layer": "body",
+     "meta": null,
+     "label": "text",
+     "prov": [
+      {
+       "page_no": 1,
+       "bbox": {
+        "l": 60.0,
+        "t": 502.898,
+        "r": 411.516,
+        "b": 492.723,
+        "coord_origin": "BOTTOMLEFT"
+       },
+       "charspan": [
+        0,
+        74
+       ]
+      }
+     ],
+     "orig": "Either party may terminate this agreement with thirty days written notice.",
+     "text": "Either party may terminate this agreement with thirty days written notice.",
+     "formatting": null,
+     "hyperlink": null
+    }
+   ],
+   "pictures": [],
+   "tables": [],
+   "key_value_items": [],
+   "form_items": [],
+   "pages": {
+    "1": {
+     "size": {
+      "width": 595.0,
+      "height": 842.0
+     },
+     "image": null,
+     "page_no": 1
+    }
+   }
+  },
+  "html_content": null,
+  "text_content": null,
+  "doctags_content": null,
+  "doclang_content": "<doclang version=\"0.9\">\n  <heading level=\"2\">\n    <location value=\"52\"/>\n    <location value=\"23\"/>\n    <location value=\"208\"/>\n    <location value=\"34\"/>\n    Service Agreement\n  </heading>\n  <heading level=\"2\">\n    <location value=\"52\"/>\n    <location value=\"50\"/>\n    <location value=\"124\"/>\n    <location value=\"58\"/>\n    1 Definitions\n  </heading>\n  <text>\n    <location value=\"52\"/>\n    <location value=\"66\"/>\n    <location value=\"342\"/>\n    <location value=\"73\"/>\n    In this agreement the supplier provides the services described below.\n  </text>\n  <heading level=\"2\">\n    <location value=\"52\"/>\n    <location value=\"86\"/>\n    <location value=\"128\"/>\n    <location value=\"94\"/>\n    2 Obligations\n  </heading>\n  <heading level=\"3\">\n    <location value=\"52\"/>\n    <location value=\"102\"/>\n    <location value=\"136\"/>\n    <location value=\"109\"/>\n    2.1 Tenant duties\n  </heading>\n  <text>\n    <location value=\"52\"/>\n    <location value=\"118\"/>\n    <location value=\"263\"/>\n    <location value=\"186\"/>\n    The tenant shall: 1. pay the rent on the first day of each month; 2. keep the premises clean and tidy, including: - common areas - balcony and storage 3. report any damage within seven days.\n  </text>\n  <heading level=\"2\">\n    <location value=\"52\"/>\n    <location value=\"190\"/>\n    <location value=\"131\"/>\n    <location value=\"198\"/>\n    3 Termination\n  </heading>\n  <text>\n    <location value=\"52\"/>\n    <location value=\"206\"/>\n    <location value=\"354\"/>\n    <location value=\"212\"/>\n    Either party may terminate this agreement with thirty days written notice.\n  </text>\n</doclang>"
+ },
+ "status": "success",
+ "errors": [],
+ "processing_time": 1.6271763110999018,
+ "timings": {},
+ "confidence": {
+  "parse_score": 1.0,
+  "layout_score": 0.7891117185354233,
+  "table_score": null,
+  "ocr_score": null,
+  "mean_score": 0.8945558592677116,
+  "low_score": 0.7996561326086521,
+  "mean_grade": "good",
+  "low_grade": "fair",
+  "pages": {
+   "1": {
+    "parse_score": 1.0,
+    "layout_score": 0.7891117185354233,
+    "table_score": null,
+    "ocr_score": null,
+    "mean_score": 0.8945558592677116,
+    "low_score": 0.7996561326086521,
+    "mean_grade": "good",
+    "low_grade": "fair",
+    "pages": {}
+   }
+  }
+ }
+}
