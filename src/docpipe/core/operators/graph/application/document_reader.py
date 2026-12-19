@@ -1,0 +1,272 @@
+# SPDX-FileCopyrightText: The Docling-pipeline Contributors
+# SPDX-License-Identifier: MIT
+
+"""Turns one input row into a validated `SourceDocument`, or explains why the document cannot be published."""
+
+import json
+from collections.abc import Iterator
+from dataclasses import replace
+from typing import Any
+
+from docpipe.core.constants.constants import DocpipeConstants
+from docpipe.core.constants.operator_constants import OperatorConstants
+from docpipe.core.operators.graph.domain.arrow_schema import (
+    ALIASES_COLUMN,
+    CHUNK_STATUS_COLUMN,
+    ENTITIES_COLUMN,
+    FACTS_COLUMN,
+)
+from docpipe.core.operators.graph.domain.identity import normalize_name
+from docpipe.core.operators.graph.domain.models import (
+    DISPOSITION_ACCEPTED,
+    DISPOSITION_FLAGGED,
+    Evidence,
+    SourceAlias,
+    SourceChunk,
+    SourceDocument,
+    SourceEntity,
+    SourceFact,
+)
+from docpipe.utils.core.memmap_file_utils import yield_chunks_from_file
+
+STATUS_EXTRACTED = "extracted"
+STATUS_EMPTY = "empty"
+ENVELOPE_KEYS = frozenset({"literals", "time", "diagnostics"})
+_DISPOSITIONS = (DISPOSITION_ACCEPTED, DISPOSITION_FLAGGED)
+
+
+class InvalidDocumentError(ValueError):
+    """The document breaks the input contract; its previous graph revision stays untouched."""
+
+
+def read_document(*, row: dict[str, Any], semantic: bool) -> SourceDocument:
+    """Validate one row.
+
+    Args:
+        row: The row as a dict, with `id` and `chunked_content` and, when `semantic`, the four KG columns.
+        semantic: Whether the table carries the KG columns.
+
+    Raises:
+        InvalidDocumentError: When the identity, chunks or semantic content break the contract.
+    """
+    document_id = row.get(OperatorConstants.Columns.ID)
+    if not isinstance(document_id, str) or not document_id.strip():
+        msg = "Document id is empty"
+        raise InvalidDocumentError(msg)
+
+    chunks = _read_chunks(chunked_content=row.get(OperatorConstants.Columns.CHUNKED_CONTENT))
+    document = SourceDocument(
+        document_id=document_id,
+        name=str(row.get(OperatorConstants.Columns.NAME) or document_id),
+        allowed_users=_allowed_users(row.get(OperatorConstants.Columns.ALLOWED_USERS)),
+        source_revision=_source_revision(row.get(OperatorConstants.Metadata.MODIFIED_TIME)),
+        chunks=chunks,
+    )
+    if not semantic:
+        return document
+
+    lists = {name: row.get(name) for name in (ENTITIES_COLUMN, FACTS_COLUMN, ALIASES_COLUMN, CHUNK_STATUS_COLUMN)}
+    missing = [name for name, value in lists.items() if value is None]
+    if missing:
+        msg = f"Semantic columns have no value: {', '.join(missing)}"
+        raise InvalidDocumentError(msg)
+
+    sequences = {chunk.sequence for chunk in chunks}
+    _check_chunk_status(statuses=lists[CHUNK_STATUS_COLUMN], sequences=sequences)
+    entities = tuple(
+        _read_entity(raw=raw, document_id=document_id, sequences=sequences) for raw in lists[ENTITIES_COLUMN]
+    )
+    entity_ids = {entity.entity_id for entity in entities}
+    if len(entity_ids) != len(entities):
+        msg = "Entity ids are not unique"
+        raise InvalidDocumentError(msg)
+    facts = tuple(
+        _read_fact(raw=raw, document_id=document_id, sequences=sequences, entity_ids=entity_ids)
+        for raw in lists[FACTS_COLUMN]
+    )
+    _check_facts(facts=facts, entity_ids=entity_ids)
+    aliases = tuple(
+        _read_alias(raw=raw, document_id=document_id, sequences=sequences, entity_ids=entity_ids)
+        for raw in lists[ALIASES_COLUMN]
+    )
+    return replace(document, semantic=True, entities=entities, facts=facts, aliases=aliases)
+
+
+def _allowed_users(value: Any) -> tuple[str, ...] | None:
+    return None if value is None else tuple(str(user) for user in value)
+
+
+def _source_revision(modified_time: Any) -> str | None:
+    return None if modified_time is None else str(modified_time)
+
+
+def _read_chunks(*, chunked_content: Any) -> tuple[SourceChunk, ...]:
+    if chunked_content is None:
+        msg = "Document has no chunks"
+        raise InvalidDocumentError(msg)
+    raw_chunks = _file_chunks(chunked_content) if isinstance(chunked_content, dict) else chunked_content
+    chunks = tuple(_read_chunk(raw=raw) for raw in raw_chunks)
+    sequences = [chunk.sequence for chunk in chunks]
+    if len(set(sequences)) != len(sequences):
+        msg = "Duplicate chunk sequence number"
+        raise InvalidDocumentError(msg)
+    return tuple(sorted(chunks, key=lambda chunk: chunk.sequence))
+
+
+def _file_chunks(reference: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    path = reference.get(DocpipeConstants.CHUNKS_MEMMAP_FILE)
+    if not path:
+        msg = "Chunk reference has no file path"
+        raise InvalidDocumentError(msg)
+    try:
+        for serialized in yield_chunks_from_file(path):
+            yield json.loads(serialized) if isinstance(serialized, str) else serialized
+    except (OSError, ValueError) as error:
+        msg = "Chunk file cannot be read"
+        raise InvalidDocumentError(msg) from error
+
+
+def _read_chunk(*, raw: Any) -> SourceChunk:
+    if not isinstance(raw, dict) or not isinstance(raw.get(OperatorConstants.Columns.CHUNK), str):
+        msg = "Chunk has no text"
+        raise InvalidDocumentError(msg)
+    sequence = raw.get(OperatorConstants.Columns.CHUNK_SEQUENCE_NUMBER)
+    if isinstance(sequence, bool) or not isinstance(sequence, int):
+        msg = "Chunk has no integer sequence number"
+        raise InvalidDocumentError(msg)
+    structure = raw.get("structure") or {}
+    return SourceChunk(
+        sequence=sequence,
+        text=raw[OperatorConstants.Columns.CHUNK],
+        start_index=raw.get("start_index"),
+        headings=tuple(structure.get("headings") or ()),
+    )
+
+
+def _check_chunk_status(*, statuses: list[dict[str, Any]], sequences: set[int]) -> None:
+    successful: list[int] = []
+    for outcome in statuses:
+        if outcome["status"] not in (STATUS_EXTRACTED, STATUS_EMPTY):
+            msg = "Extraction failed for at least one chunk"
+            raise InvalidDocumentError(msg)
+        successful.append(outcome["chunk_sequence_number"])
+    if set(successful) != sequences or len(successful) != len(sequences):
+        msg = "Extraction status does not cover every chunk exactly once"
+        raise InvalidDocumentError(msg)
+
+
+def _read_evidence(*, raw: dict[str, Any], document_id: str, sequences: set[int]) -> Evidence:
+    if raw["document_id"] != document_id:
+        msg = "Evidence names another document"
+        raise InvalidDocumentError(msg)
+    if raw["chunk_sequence_number"] not in sequences:
+        msg = "Evidence names a chunk that does not exist"
+        raise InvalidDocumentError(msg)
+    return Evidence(
+        document_id=document_id,
+        chunk_sequence_number=raw["chunk_sequence_number"],
+        quote=raw["quote"],
+        quote_start=raw["quote_start"],
+        quote_end=raw["quote_end"],
+        source_refs=tuple(raw["source_refs"] or ()),
+    )
+
+
+def _read_entity(*, raw: dict[str, Any], document_id: str, sequences: set[int]) -> SourceEntity:
+    return SourceEntity(
+        entity_id=raw["entity_id"],
+        name=raw["name"],
+        entity_type=raw["entity_type"],
+        evidence=tuple(
+            _read_evidence(raw=item, document_id=document_id, sequences=sequences) for item in raw["evidence"] or ()
+        ),
+        party_roles=tuple(raw["party_roles"] or ()),
+    )
+
+
+def _read_fact(*, raw: dict[str, Any], document_id: str, sequences: set[int], entity_ids: set[str]) -> SourceFact:
+    if raw["document_id"] != document_id:
+        msg = "Fact names another document"
+        raise InvalidDocumentError(msg)
+    disposition = _check_disposition(raw["disposition"])
+    _check_envelope(raw["attributes_json"])
+    fact = SourceFact(
+        fact_id=raw["fact_id"],
+        statement=raw["statement"],
+        predicate=raw["predicate"],
+        roles=tuple((role["role"], role["entity_id"]) for role in raw["roles"] or ()),
+        attributes_json=raw["attributes_json"],
+        anchor_kind=raw["anchor_kind"],
+        anchor_id=raw["anchor_id"],
+        sources=tuple(raw["sources"] or ()),
+        evidence=tuple(
+            _read_evidence(raw=item, document_id=document_id, sequences=sequences) for item in raw["evidence"] or ()
+        ),
+        disposition=disposition,
+        flag_reasons=tuple(raw["flag_reasons"] or ()),
+    )
+    if fact.accepted:
+        _check_accepted_fact(fact=fact, entity_ids=entity_ids)
+    return fact
+
+
+def _check_accepted_fact(*, fact: SourceFact, entity_ids: set[str]) -> None:
+    if not fact.evidence or not all(item.located for item in fact.evidence):
+        msg = "Accepted fact has no located evidence"
+        raise InvalidDocumentError(msg)
+    if any(entity_id not in entity_ids for _, entity_id in fact.roles):
+        msg = "Fact role names an entity that does not exist"
+        raise InvalidDocumentError(msg)
+    if fact.anchor_kind == "entity" and fact.anchor_id not in entity_ids:
+        msg = "Fact anchor names an entity that does not exist"
+        raise InvalidDocumentError(msg)
+
+
+def _check_facts(*, facts: tuple[SourceFact, ...], entity_ids: set[str]) -> None:
+    if len({fact.fact_id for fact in facts}) != len(facts):
+        msg = "Fact ids are not unique"
+        raise InvalidDocumentError(msg)
+    statements = [normalize_name(fact.statement) for fact in facts if fact.accepted]
+    if len(set(statements)) != len(statements):
+        msg = "Two accepted facts have the same statement"
+        raise InvalidDocumentError(msg)
+
+
+def _read_alias(*, raw: dict[str, Any], document_id: str, sequences: set[int], entity_ids: set[str]) -> SourceAlias:
+    if raw["document_id"] != document_id:
+        msg = "Alias names another document"
+        raise InvalidDocumentError(msg)
+    alias = SourceAlias(
+        entity_id=raw["entity_id"],
+        short_name=raw["short_name"],
+        full_name=raw["full_name"],
+        evidence=_read_evidence(raw=raw["evidence"], document_id=document_id, sequences=sequences),
+        disposition=_check_disposition(raw["disposition"]),
+        flag_reasons=tuple(raw["flag_reasons"] or ()),
+    )
+    if alias.accepted:
+        if alias.entity_id not in entity_ids:
+            msg = "Alias names an entity that does not exist"
+            raise InvalidDocumentError(msg)
+        if alias.short_name not in alias.evidence.quote or alias.full_name not in alias.evidence.quote:
+            msg = "Alias quote does not contain both names"
+            raise InvalidDocumentError(msg)
+    return alias
+
+
+def _check_disposition(value: str) -> str:
+    if value not in _DISPOSITIONS:
+        msg = "Disposition is neither accepted nor flagged"
+        raise InvalidDocumentError(msg)
+    return value
+
+
+def _check_envelope(attributes_json: str) -> None:
+    try:
+        envelope = json.loads(attributes_json)
+    except (TypeError, ValueError) as error:
+        msg = "Fact attributes are not JSON"
+        raise InvalidDocumentError(msg) from error
+    if not isinstance(envelope, dict) or set(envelope) != ENVELOPE_KEYS:
+        msg = "Fact attributes must have exactly the keys literals, time and diagnostics"
+        raise InvalidDocumentError(msg)
