@@ -9,9 +9,10 @@
 5. [How runs accumulate](#how-runs-accumulate)
 6. [Curating the descriptive fields](#curating-the-descriptive-fields)
 7. [The connection label](#the-connection-label)
-8. [Concurrency](#concurrency)
-9. [Relation to the enterprise data card](#relation-to-the-enterprise-data-card)
-10. [Troubleshooting](#troubleshooting)
+8. [Resolving derivatives](#resolving-derivatives)
+9. [Concurrency](#concurrency)
+10. [Relation to the enterprise data card](#relation-to-the-enterprise-data-card)
+11. [Troubleshooting](#troubleshooting)
 
 ## Overview
 
@@ -241,6 +242,18 @@ as `derivative_store.connection`, and a card without it means the default connec
 
 The label must match `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`. A URL, a `${VAR}` placeholder or a `vault://` reference is
 refused at flow validation. A stored flow with a value that does not match is recorded as null.
+
+## Resolving derivatives
+
+In-process consumers read a document set's resolved vector stores through `DerivativeResolverPort`, computed directly from the data card at read time with nothing persisted. A document set with no card, or a card with no flows, resolves to empty `vector_stores` and `conflicts`.
+
+- **Latest run per flow.** For each flow, only the run with the latest `executed_at` across all of its jobs is considered. An unparsable or missing timestamp sorts as the oldest.
+- **Union and de-duplication.** `vectordb` entries with a provider and path are merged across those runs and keyed by `(provider, connection, path)`, newest run winning. The `connection` label is carried unchanged (`null` stays `null`), so two clusters with the same provider and index remain separate entries.
+- **Embedding pairing.** A `vectordb` entry is paired with an `embeddings` entry from the same run by matching explicit `feature_mappings` first, or otherwise by picking the nearest preceding `embeddings` entry. If none exists, `embedding` is `null`.
+- **Column mapping and correlation.** `column_mapping` reports only explicit `feature_mappings` (`id`, `content`, paired embedding feature, `sparse_embeddings`, `allowed_users`) with no defaults. `correlatable` is `false` only when explicit mappings exist and none maps `id`.
+- **Conflicts.** When two flows write the same `(provider, connection, path)` with different embedding `model_id` or `dimension_size`, the newest entry is kept and `conflicts` records the provider and kind (`embedding_model` or `embedding_dimension`) without model names, index, or path.
+- **ACL state.** `acl_state` maps `propagate_source_acls` to `protected` (`true`), `unprotected` (`false`), or `unknown` (`null` or no card). `acl_protected` fails closed: it is `true` for both `protected` and `unknown`, and `false` only for `unprotected`.
+- **Descriptive hints.** `purpose`, `summary`, and `language` are passed through unchanged.
 
 ## Concurrency
 

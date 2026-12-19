@@ -286,8 +286,8 @@ curl -X GET "http://localhost:8000/api/v1/document-libraries?offset=0&limit=10"
       "description": "Collection of research papers and reports.",
       "documents": null,
       "tags": [],
-      "propagate_source_acls": null,
-      "is_derivative_available": null
+      "propagate_source_acls": true,
+      "is_derivative_available": true
     },
     {
       "id": "85d7a47f-9d81-4ffe-a112-a93b88cd9c70",
@@ -298,11 +298,13 @@ curl -X GET "http://localhost:8000/api/v1/document-libraries?offset=0&limit=10"
       "documents": null,
       "tags": [],
       "propagate_source_acls": null,
-      "is_derivative_available": null
+      "is_derivative_available": false
     }
   ]
 }
 ```
+
+**Note on `is_derivative_available` and `propagate_source_acls`:** Both fields are computed from the document set's data card instead of its user-owned `metadata`. `is_derivative_available` is `true` when the resolved derivatives include at least one vector store and `false` otherwise. `propagate_source_acls` mirrors the card's three-state value (`true`, `false`, or `null` when no run has been recorded). Clients that previously set either field in `metadata` now see the card-derived value. See [Document Set Data Card](./DOCUMENT_SET_DATA_CARD.md#resolving-derivatives).
 
 **Example using curl**:
 ```bash
