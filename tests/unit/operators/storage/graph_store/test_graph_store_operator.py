@@ -248,6 +248,15 @@ class TestPassThrough:
         assert metadata["skipped_docs_count"] == 0
         assert metadata["flagged_facts"] == 0
         assert "low_quality_docs" not in metadata
+        from docpipe.core.operators.graph.adapters.file.adapter import FileGraphStore
+
+        store = FileGraphStore(storage_path=config["provider_config"]["storage_path"], namespace="library")
+        try:
+            stored = store.read_documents()["d1"]
+        finally:
+            store.close()
+        assert json.loads(stored.chunks[0]["structure_json"]) == {"pages": [{"page_no": 1, **grades}]}
+        assert json.loads(stored.chunks[1]["structure_json"]) == {"pages": [{"page_no": 2, **dict.fromkeys(grades)}]}
 
     def test_the_input_table_is_returned_unchanged_with_its_schema_metadata(self, config, embedder, no_deletions):
         table = table_of(

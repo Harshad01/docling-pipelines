@@ -102,6 +102,22 @@ class TestLexicalPublish:
         assert stored.chunks == inline.chunks
         assert json.loads(stored.chunks[0]["structure_json"]) == structure
 
+    def test_malformed_card_does_not_fail_a_lexical_document(self, make_graph):
+        graph = make_graph()
+        row = document_row("d1", semantic=False)
+        row["kg_document_card"] = {
+            "kind": None,
+            "title": None,
+            "summary": None,
+            "party_entity_ids": None,
+            "date_fact_ids": None,
+            "generated_text": None,
+        }
+
+        graph.publisher.publish(document=read_document(row=row, semantic=False), timers=graph.timers)
+
+        assert list(graph.store.read_documents()) == ["d1"]
+
     def test_publishes_structure_and_reports_counts(self, make_graph):
         graph = make_graph()
         row = document_row(
@@ -447,7 +463,8 @@ class TestAtomicity:
         from docpipe.core.operators.graph.adapters import locks
 
         first = make_graph(namespace="contended")
-        second = make_graph(namespace="contended")
+        other_namespace = "contended-other" if type(first.store).__name__ == "FileGraphStore" else "contended"
+        second = make_graph(namespace=other_namespace)
         row = document_row("d1", semantic=False)
         monkeypatch.setattr(locks, "LOCK_TIMEOUT_SECONDS", 0.05)
         with ThreadPoolExecutor(max_workers=1) as pool:
@@ -457,7 +474,9 @@ class TestAtomicity:
                     blocked.result(timeout=5)
             pool.submit(second.publish, row).result(timeout=5)
 
-        assert set(first.store.read_documents()) == {"d1"}
+        assert set(second.store.read_documents()) == {"d1"}
+        if other_namespace != "contended":
+            assert first.store.read_documents() == {}
 
     @pytest.mark.parametrize("independent_writer", [False, True])
     def test_neo4j_reader_never_combines_old_acl_and_new_facts(self, make_graph, monkeypatch, independent_writer):
