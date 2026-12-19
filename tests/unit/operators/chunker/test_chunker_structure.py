@@ -3,6 +3,7 @@
 
 """The chunker with `content_json`: chunk source, counters, fixed type, storage and downstream use."""
 
+import json
 from unittest.mock import MagicMock, patch
 
 import pyarrow as pa
@@ -249,6 +250,23 @@ class TestUnloadableJson:
         assert "2 document(s)" in _warnings(logger)[0]
         assert all(chunk[STRUCTURE] is None for chunks in _chunks(tables[0]) for chunk in chunks)
 
+    @pytest.mark.parametrize("ref", ["#/texts/9999", "#/bogus/0", "#", "#/pages/0"])
+    def test_dangling_ref_in_json_counts_as_unloadable_and_keeps_markdown_chunks(self, ref):
+        broken = load_result("invoice.pdf")["document"]["json_content"]
+        broken["body"]["children"][0]["$ref"] = ref
+        table = _rows(names=["invoice.pdf"], json_values=[json.dumps(broken)])
+
+        with patch(f"{CHUNKER_MODULE}.logger") as logger:
+            tables, metadata = _operator().transform(table)
+
+        assert metadata[Metrics.External.FAILED_DOCS_COUNT] == 0
+        assert metadata[Metrics.External.STRUCTURE_UNPARSED_DOCS] == 1
+        assert metadata[Metrics.External.STRUCTURE_DOCS] == 0
+        assert "1 document(s)" in _warnings(logger)[0]
+        assert tables[0].num_rows == 1
+        assert _chunks(tables[0])[0]
+        assert all(chunk[STRUCTURE] is None for chunk in _chunks(tables[0])[0])
+
     def test_blank_primary_text_does_not_drop_a_row_with_loadable_json(self):
         table = _rows(names=["invoice.pdf"]).set_column(2, "content", pa.array(["  "]))
 
@@ -348,21 +366,24 @@ class TestFixedChunkedContentType:
         assert tables[0].num_rows == 0
         assert Metrics.External.STRUCTURE_DOCS not in metadata
 
-    def test_output_without_a_chunked_row_has_no_chunked_content_column_and_combines_with_one_that_has(self):
+    def test_output_without_a_chunked_row_keeps_typed_chunked_content_and_combines(self):
         empty_input, failed_input = (
             _rows(names=[]).slice(0, 0),
             _rows(names=["page.html"], json_values=[None]).set_column(2, "content", pa.array([""])),
         )
         structured, _ = _operator().transform(_rows(names=["invoice.pdf"]))
+        expected_type = structured[0].schema.field(CHUNKED).type
 
         for no_chunks in (empty_input, failed_input):
             tables, _ = _operator().transform(no_chunks)
 
             assert tables[0].num_rows == 0
-            assert CHUNKED not in tables[0].column_names
-            combined = _combine_tables([structured[0], tables[0]], "chunker")
-            assert combined.num_rows == 1
-            assert combined.schema.field(CHUNKED).type == structured[0].schema.field(CHUNKED).type
+            assert CHUNKED in tables[0].column_names
+            assert tables[0].schema.field(CHUNKED).type == expected_type
+            for batch_order in ([structured[0], tables[0]], [tables[0], structured[0]]):
+                combined = _combine_tables(batch_order, "chunker")
+                assert combined.num_rows == 1
+                assert combined.schema.field(CHUNKED).type == expected_type
 
     def test_missing_confidence_column_gives_null_page_values(self):
         tables, _ = _operator().transform(_rows(names=["invoice.pdf"]))

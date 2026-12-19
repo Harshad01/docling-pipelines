@@ -1321,7 +1321,8 @@ class ChunkerOperator(AbstractOperator):
     def _load_docling_json(*, raw_json: str) -> DoclingDocument | None:
         try:
             return DoclingDocument.model_validate_json(raw_json)
-        except ValueError:
+        except (ValueError, IndexError, AttributeError, KeyError, RuntimeError, TypeError):
+            # docling-core resolves internal refs during validation and raises these on broken refs.
             return None
 
     def _warn_about_unparsed_json(self, *, metadata: dict[str, Any]) -> None:
@@ -1346,6 +1347,16 @@ class ChunkerOperator(AbstractOperator):
             fields.append(pa.field(OperatorConstants.Columns.SUMMARY, pa.string()))
         fields.append(pa.field(OperatorConstants.Columns.STRUCTURE, CHUNK_STRUCTURE_TYPE))
         return pa.list_(pa.struct(fields))
+
+    def _set_typed_chunked_content(self, *, table: pa.Table, values: list[list[dict[str, Any]]]) -> pa.Table:
+        """Attach `chunked_content` with the fixed type, even when a batch has no chunks or no loadable JSON."""
+        chunked_type = self._chunked_content_type()
+        if OperatorConstants.Columns.CHUNKED_CONTENT in table.column_names:
+            table = table.drop_columns([OperatorConstants.Columns.CHUNKED_CONTENT])
+        return table.append_column(
+            pa.field(OperatorConstants.Columns.CHUNKED_CONTENT, chunked_type),
+            pa.chunked_array([pa.array(values, type=chunked_type)]),
+        )
 
     def _initialize_summarization(self, metadata: dict[str, Any]) -> bool:
         """
@@ -1539,6 +1550,9 @@ class ChunkerOperator(AbstractOperator):
         Note:
             Removes original content column if retain_original_content is False
         """
+        has_inline_structure = (
+            self._is_local_docling_chunking() and OperatorConstants.Columns.CONTENT_JSON in table.column_names
+        )
         if chunked_content_column:
             # Check if memmap storage is enabled
             memmap_threshold = self.config.get(
@@ -1591,14 +1605,8 @@ class ChunkerOperator(AbstractOperator):
                     name=OperatorConstants.Columns.CHUNKED_CONTENT,
                     content=chunks_column_data,
                 )
-            elif self._is_local_docling_chunking() and OperatorConstants.Columns.CONTENT_JSON in table.column_names:
-                # The type follows the input columns, so every batch gets the same one, even with no loadable JSON.
-                if OperatorConstants.Columns.CHUNKED_CONTENT in table.column_names:
-                    table = table.drop_columns([OperatorConstants.Columns.CHUNKED_CONTENT])
-                table = table.append_column(
-                    pa.field(OperatorConstants.Columns.CHUNKED_CONTENT, self._chunked_content_type()),
-                    pa.chunked_array([pa.array(chunked_content_column, type=self._chunked_content_type())]),
-                )
+            elif has_inline_structure:
+                table = self._set_typed_chunked_content(table=table, values=chunked_content_column)
             else:
                 # Store chunks directly in table (original behavior)
                 table = TransformUtils.add_column(
@@ -1609,6 +1617,8 @@ class ChunkerOperator(AbstractOperator):
             logger.info(
                 "Added chunked_content column with %s total chunks", total_chunks, extra=self.common_log_arguments
             )
+        elif has_inline_structure:
+            table = self._set_typed_chunked_content(table=table, values=[])
 
         # If original content is not to be retained then drop the content column.
         if self.doc_column in table.column_names and not self.retain_original_content:
