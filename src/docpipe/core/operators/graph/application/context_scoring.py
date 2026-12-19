@@ -24,7 +24,7 @@ class _Mention:
     key: LocalKey
     name_key: str
     revision: str | None
-    texts: dict[int, str]  # chunk sequence -> embedding input of one located quote
+    texts: list[tuple[int, str]]
 
 
 class ContextScorer:
@@ -68,38 +68,38 @@ class ContextScorer:
         ]
         if not candidates:
             return []
-        vectors = self._embed(
-            texts={text for pair in candidates for mention in pair for text in mention.texts.values()}
-        )
+        vectors = self._embed(texts={text for pair in candidates for mention in pair for _, text in mention.texts})
         return [row for new, old in candidates if (row := self._support_row(new=new, old=old, vectors=vectors))]
 
     @staticmethod
-    def _arriving_texts(*, entity: SourceEntity) -> dict[int, str]:
+    def _arriving_texts(*, entity: SourceEntity) -> list[tuple[int, str]]:
         """Build the embedding inputs of the arriving document's mentions."""
-        return {
-            item.chunk_sequence_number: ContextScorer.context_text(
-                name=entity.name, entity_type=entity.entity_type, quote=item.quote
+        return [
+            (
+                item.chunk_sequence_number,
+                ContextScorer.context_text(name=entity.name, entity_type=entity.entity_type, quote=item.quote),
             )
             for item in entity.evidence
             if item.located
-        }
+        ]
 
     @staticmethod
-    def _stored_texts(*, row: dict[str, Any]) -> dict[int, str]:
+    def _stored_texts(*, row: dict[str, Any]) -> list[tuple[int, str]]:
         """Build the embedding inputs of stored mentions that share a name with the arriving ones."""
-        return {
-            mention["chunk_sequence"]: ContextScorer.context_text(
-                name=row["name"], entity_type=row["entity_type"], quote=mention["quote"]
+        return [
+            (
+                mention["chunk_sequence"],
+                ContextScorer.context_text(name=row["name"], entity_type=row["entity_type"], quote=mention["quote"]),
             )
             for mention in row["quotes"]
-        }
+        ]
 
     def _support_row(self, *, new: _Mention, old: _Mention, vectors: dict[str, list[float]]) -> dict[str, Any] | None:
         """Build the stored row of one qualifying pair."""
         score, new_chunk, old_chunk = max(
             (cosine(left=vectors[new_text], right=vectors[old_text]), new_sequence, old_sequence)
-            for new_sequence, new_text in new.texts.items()
-            for old_sequence, old_text in old.texts.items()
+            for new_sequence, new_text in new.texts
+            for old_sequence, old_text in old.texts
         )
         if score < self._merge_above:
             return None

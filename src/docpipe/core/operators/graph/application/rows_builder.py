@@ -25,19 +25,8 @@ def to_json(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
-def build_rows(
-    *,
-    document: SourceDocument,
-    assignments: dict[str, Assignment],
-    support: list[dict[str, Any]],
-) -> DocumentRows:
-    """Return every row of the document.
-
-    Args:
-        document: The validated document.
-        assignments: Entity assignment per producer-local entity id.
-        support: Qualifying identity pairs between this document's entities and those of other documents.
-    """
+def build_lexical_rows(*, document: SourceDocument) -> DocumentRows:
+    """Prepare the document and its lexical rows."""
     rows = DocumentRows(
         document={
             "document_id": document.document_id,
@@ -45,9 +34,13 @@ def build_rows(
             "allowed_users": None if document.allowed_users is None else to_json(list(document.allowed_users)),
             "source_revision": document.source_revision,
         },
-        support=support,
     )
     _add_lexical_rows(rows=rows, document=document)
+    return rows
+
+
+def add_semantic_rows(*, rows: DocumentRows, document: SourceDocument, assignments: dict[str, Assignment]) -> None:
+    """Add the source evidence with its resolved entity assignments."""
     entity_ids = {entity.entity_id for entity in document.entities}
     for entity in document.entities:
         assignment = assignments[entity.entity_id]
@@ -73,7 +66,7 @@ def build_rows(
         rows.aliases.append(
             {
                 "alias_index": index,
-                "local_id": alias.entity_id if status == ALIAS_LINKED else None,
+                "local_id": alias.entity_id,
                 "short_name": alias.short_name,
                 "full_name": alias.full_name,
                 **_evidence_row(evidence=alias.evidence),
@@ -82,7 +75,6 @@ def build_rows(
                 "status": status,
             }
         )
-    return rows
 
 
 def alias_statuses(*, aliases: tuple[SourceAlias, ...]) -> list[str]:
@@ -114,6 +106,7 @@ def _add_lexical_rows(*, rows: DocumentRows, document: SourceDocument) -> None:
                 "text": chunk.text,
                 "start_index": chunk.start_index,
                 "section_path_json": to_json(list(chunk.headings)) if chunk.headings else None,
+                "structure_json": to_json(chunk.structure) if chunk.structure is not None else None,
             }
         )
     rows.sections.extend(

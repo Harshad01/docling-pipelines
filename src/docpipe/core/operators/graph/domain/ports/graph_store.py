@@ -13,6 +13,14 @@ from docpipe.core.operators.graph.domain.projection import EvidenceProjection, S
 Row = dict[str, Any]
 
 
+class GraphLockTimeout(RuntimeError):
+    """A graph operation could not acquire its store lock in time."""
+
+
+class GraphReadConflict(RuntimeError):
+    """A publication committed during a graph read."""
+
+
 class GraphTransaction(ABC):
     """Everything one document publication or removal does, inside one backend transaction."""
 
@@ -37,7 +45,7 @@ class GraphTransaction(ABC):
         """Return the qualifying identity pairs stored for these name keys."""
 
     @abstractmethod
-    def write_document(self, *, rows: DocumentRows) -> None:
+    def write_document(self, *, rows: DocumentRows, updates: list[Row]) -> None:
         """Store a document, its children and its support pairs. Completion is stamped last."""
 
     @abstractmethod
@@ -71,7 +79,11 @@ class GraphStorePort(ABC):
     def project_evidence(self, *, caller: str, grants: list[SetGrant]) -> EvidenceProjection:
         """Return the evidence `caller` may see through the trusted `grants`. Both backends apply the same rule."""
         document_ids = sorted({document_id for grant in grants for document_id in grant.documents})
-        return project_evidence(stored=self.read_documents(document_ids=document_ids), caller=caller, grants=grants)
+        try:
+            stored = self.read_documents(document_ids=document_ids)
+        except GraphReadConflict:
+            stored = {}
+        return project_evidence(stored=stored, caller=caller, grants=grants)
 
     @abstractmethod
     def close(self) -> None:

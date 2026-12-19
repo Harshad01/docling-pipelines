@@ -7,14 +7,20 @@ The `make_store` fixture runs each test on the file backend and, when a test ser
 """
 
 import json
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from itertools import permutations
+from threading import Event, RLock
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
-from docpipe.core.operators.graph.application.document_reader import InvalidDocumentError
+from docpipe.core.constants.constants import DocpipeConstants
+from docpipe.core.operators.graph.application.document_reader import InvalidDocumentError, read_document
 from docpipe.core.operators.graph.domain.models import DECISION_AMBIGUOUS, DECISION_MERGED, DECISION_NEW
 from docpipe.core.operators.graph.domain.projection import SetGrant
+from docpipe.utils.core.memmap_file_utils import write_chunks_to_file
 from tests.unit.operators.storage.graph_store.graph_documents import (
     alias,
     document_row,
@@ -63,6 +69,39 @@ KEYWORDS = [f"[{number}]" for number in range(1, 20)]
 
 
 class TestLexicalPublish:
+    def test_lexical_provenance_matches_for_inline_and_memmap(self, make_graph, tmp_path):
+        graph = make_graph()
+        row = document_row("d1", semantic=False)
+        structure = {
+            "headings": [],
+            "elements": [
+                {
+                    "ref": "#/texts/0",
+                    "label": "paragraph",
+                    "region_ref": "#/groups/3",
+                    "provenance": [
+                        {"page_no": 2, "bbox": {"l": 10, "t": 20, "r": 60, "b": 40, "coord_origin": "TOPLEFT"}}
+                    ],
+                }
+            ],
+            "regions": [{"ref": "#/groups/3", "label": "form_area", "name": "Form"}],
+            "tables": [{"ref": "#/tables/0", "label": "table", "cells": []}],
+            "pages": [{"page_no": 2, "width": 100, "height": 200, "low_grade": "poor"}],
+        }
+        row["chunked_content"][0]["structure"] = structure
+        path = tmp_path / "chunks.bin"
+        write_chunks_to_file(row["chunked_content"], str(path))
+        memmap = {**row, "chunked_content": {DocpipeConstants.CHUNKS_MEMMAP_FILE: str(path)}}
+
+        graph.publisher.publish(document=read_document(row=row, semantic=False), timers=graph.timers)
+        inline = graph.store.read_documents()["d1"]
+        graph.publisher.publish(document=read_document(row=memmap, semantic=False), timers=graph.timers)
+        stored = graph.store.read_documents()["d1"]
+
+        assert stored.sections == []
+        assert stored.chunks == inline.chunks
+        assert json.loads(stored.chunks[0]["structure_json"]) == structure
+
     def test_publishes_structure_and_reports_counts(self, make_graph):
         graph = make_graph()
         row = document_row(
@@ -113,6 +152,31 @@ class TestLexicalPublish:
 
 
 class TestResolution:
+    def test_replaying_a_document_does_not_count_its_existing_entity_as_created(self, make_graph):
+        graph = make_graph(*KEYWORDS)
+        row = acme_row("a", 1)
+        assert graph.publish(row)[0].entities_created == 1
+
+        assert graph.publish(row)[0].entities_created == 0
+
+    @pytest.mark.parametrize("reverse", [False, True])
+    @pytest.mark.parametrize("multi_on_stored", [False, True])
+    def test_distinct_quotes_in_one_chunk_use_the_maximum_cosine(self, make_graph, reverse, multi_on_stored):
+        graph = make_graph(*KEYWORDS)
+        multi_doc, single_doc = ("a", "b") if multi_on_stored else ("b", "a")
+        quotes = [f"{NAME} {token(1)}", f"{NAME} {token(2)}"]
+        if reverse:
+            quotes.reverse()
+        mention = entity(multi_doc, "e1", NAME, quotes[0])
+        mention["evidence"] = [evidence(multi_doc, 0, quote) for quote in quotes]
+        rows = {multi_doc: document_row(multi_doc, entities=[mention]), single_doc: acme_row(single_doc, 1)}
+
+        graph.publish(rows["a"], rows["b"])
+
+        stored = graph.store.read_documents()
+        assert stored["a"].support[0]["score"] == 1.0
+        assert len(set(canonical_ids(graph, "a", "b").values())) == 1
+
     def test_same_name_with_matching_context_merges(self, make_graph):
         graph = make_graph(*KEYWORDS)
 
@@ -295,12 +359,180 @@ class TestFactsAndAliases:
 
 
 class TestAtomicity:
+    def test_publication_orders_stages_and_does_not_count_lexical_time_twice(self, make_graph, monkeypatch):
+        from docpipe.core.operators.graph.application import publisher, rows_builder
+
+        graph = make_graph()
+        with graph.store.document_transaction() as transaction:
+            transaction_type = type(transaction)
+        stages = []
+        clock = 0.0
+        lexical = rows_builder._add_lexical_rows
+        resolve = publisher.DocumentPublisher._resolve
+        update = transaction_type.update_resolution
+        write = transaction_type.write_document
+
+        def prepare_lexical(**kwargs):
+            nonlocal clock
+            stages.append("lexical")
+            clock += 2.0
+            lexical(**kwargs)
+
+        def resolve_entities(self, **kwargs):
+            stages.append("resolve")
+            return resolve(self, **kwargs)
+
+        def update_resolution(self, **kwargs):
+            stages.append("update")
+            update(self, **kwargs)
+
+        def write_document(self, **kwargs):
+            write(self, **kwargs)
+            stages.append("complete")
+
+        monkeypatch.setattr(publisher, "time", SimpleNamespace(perf_counter=lambda: clock))
+        monkeypatch.setattr(rows_builder, "_add_lexical_rows", prepare_lexical)
+        monkeypatch.setattr(publisher.DocumentPublisher, "_resolve", resolve_entities)
+        monkeypatch.setattr(transaction_type, "update_resolution", update_resolution)
+        monkeypatch.setattr(transaction_type, "write_document", write_document)
+
+        graph.publish(document_row("d1"))
+
+        assert stages == ["lexical", "resolve", "update", "complete"]
+        assert graph.timers.lexical_seconds == 2.0
+        assert graph.timers.persistence_seconds == 0.0
+
+    def test_first_write_rolls_back_after_persistence(self, make_graph, monkeypatch):
+        graph = make_graph()
+        row = document_row("d1", facts=[fact("d1", "f1", "x")])
+        with graph.store.document_transaction() as transaction:
+            transaction_type = type(transaction)
+        write = transaction_type.write_document
+
+        def fail_after_write(self, **kwargs):
+            write(self, **kwargs)
+            raise RuntimeError("injected write failure")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(transaction_type, "write_document", fail_after_write)
+            with pytest.raises(RuntimeError, match="injected"):
+                graph.publish(row)
+        assert graph.store.read_documents() == {}
+
+        graph.publish(row)
+        assert graph.store.read_documents()["d1"].document["completed_at"]
+
+    def test_later_deletion_rolls_back_after_an_earlier_delete_commits(self, make_graph, monkeypatch):
+        graph = make_graph(*KEYWORDS)
+        graph.publish(acme_row("a", 1), acme_row("b", 1), acme_row("c", 1))
+        assert graph.publisher.delete(document_id="a")
+        before = graph.store.read_documents()
+        with graph.store.document_transaction() as transaction:
+            transaction_type = type(transaction)
+        update = transaction_type.update_resolution
+
+        def fail_after_update(self, *, updates):
+            update(self, updates=updates)
+            raise RuntimeError("injected cleanup failure")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(transaction_type, "update_resolution", fail_after_update)
+            with pytest.raises(RuntimeError, match="injected"):
+                graph.publisher.delete(document_id="b")
+        assert graph.store.read_documents() == before
+        assert graph.publisher.delete(document_id="b")
+        assert set(graph.store.read_documents()) == {"c"}
+
+    def test_same_store_writer_contention_is_bounded(self, make_graph, monkeypatch):
+        from docpipe.core.operators.graph.adapters import locks
+
+        first = make_graph(namespace="contended")
+        second = make_graph(namespace="contended")
+        row = document_row("d1", semantic=False)
+        monkeypatch.setattr(locks, "LOCK_TIMEOUT_SECONDS", 0.05)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            with first.store.document_transaction():
+                blocked = pool.submit(second.publish, row)
+                with pytest.raises(locks.GraphLockTimeout):
+                    blocked.result(timeout=5)
+            pool.submit(second.publish, row).result(timeout=5)
+
+        assert set(first.store.read_documents()) == {"d1"}
+
+    @pytest.mark.parametrize("independent_writer", [False, True])
+    def test_neo4j_reader_never_combines_old_acl_and_new_facts(self, make_graph, monkeypatch, independent_writer):
+        graph = make_graph()
+        if type(graph.store).__name__ != "Neo4jGraphStore":
+            pytest.skip("Neo4j read transaction")
+        from neo4j import Session, Transaction
+
+        writer_graph = make_graph(namespace=graph.store.namespace)
+        if independent_writer:
+            monkeypatch.setattr(writer_graph.store, "_namespace_lock", RLock())
+        graph.publish(document_row("d1", allowed_users=["ann"], facts=[fact("d1", "f1", "old fact")]))
+        old = graph.store.read_documents()["d1"]
+        grant = SetGrant(set_id="s", acl_state="protected", documents={"d1": old.document["source_revision"]})
+        header_read, writer_started, writer_done = Event(), Event(), Event()
+
+        def synchronize_header(run):
+            def read(self, query, *args, **kwargs):
+                result = run(self, query, *args, **kwargs)
+                if "RETURN d.document_id AS document_id" in query and not header_read.is_set():
+                    data = result.data()
+                    header_read.set()
+                    assert writer_started.wait(5)
+                    writer_committed = writer_done.wait(5 if independent_writer else 1)
+                    assert writer_committed == independent_writer
+                    return Mock(data=Mock(return_value=data))
+                return result
+
+            return read
+
+        monkeypatch.setattr(Session, "run", synchronize_header(Session.run))
+        monkeypatch.setattr(Transaction, "run", synchronize_header(Transaction.run))
+
+        def replace_document():
+            assert header_read.wait(5)
+            writer_started.set()
+            writer_graph.publish(document_row("d1", allowed_users=["bob"], facts=[fact("d1", "f2", "new fact")]))
+            writer_done.set()
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            writer = pool.submit(replace_document)
+            observed = graph.store.project_evidence(caller="ann", grants=[grant])
+            writer.result(timeout=10)
+
+        if independent_writer:
+            assert observed.incomplete_coverage
+            assert observed.documents == observed.facts == []
+        else:
+            assert observed.documents == ["d1"]
+            assert [row["statement"] for row in observed.facts] == ["old fact"]
+        assert graph.store.read_documents()["d1"].facts[0]["statement"] == "new fact"
+
+    def test_flagged_proposal_with_missing_chunk_remains_diagnostic(self, make_graph):
+        """Flagged proposals with invalid evidence SHALL remain diagnostic records without usable grounding or invalid role edges."""
+        graph = make_graph()
+        proposal = fact("d1", "f1", "x", disposition="flagged", evidence_items=[evidence("d1", 9, "x")])
+        proposed_alias = alias("d1", "missing", "A", "Acme", "Acme (A)", disposition="flagged")
+        proposed_alias["evidence"]["chunk_sequence_number"] = 9
+
+        graph.publish(document_row("d1", facts=[proposal], aliases=[proposed_alias]))
+
+        stored = graph.store.read_documents()["d1"]
+        assert stored.groundings == []
+        assert stored.facts[0]["disposition"] == "flagged"
+        assert json.loads(stored.facts[0]["evidence_json"])[0]["chunk_sequence"] == 9
+        assert stored.aliases[0]["status"] == "diagnostic"
+        assert stored.aliases[0]["chunk_sequence"] == 9
+
     @pytest.mark.parametrize("stage", ["write_document", "update_resolution"])
     def test_a_failure_in_any_stage_keeps_the_previous_revision(self, make_graph, monkeypatch, stage):
         graph = make_graph(*KEYWORDS)
         graph.publish(acme_row("d1", 1, 2), acme_row("d2", 1, 2))
         before = snapshot(graph)
-        transaction_type = type(graph.store.document_transaction().__enter__())
+        with graph.store.document_transaction() as transaction:
+            transaction_type = type(transaction)
         real = getattr(transaction_type, stage)
 
         def broken(self, **kwargs):
@@ -329,6 +561,19 @@ class TestRetraction:
 
 
 class TestProjection:
+    @pytest.mark.parametrize("modified_time", [0, 1_700_000_000])
+    def test_timestamp_only_document_yields_incomplete_coverage(self, make_graph, modified_time):
+        graph = make_graph()
+        row = document_row("d1", allowed_users=["ann"], modified_time=modified_time, semantic=False)
+        del row["doc_id_hash"]
+        graph.publish(row)
+        grant = SetGrant(set_id="s", acl_state="protected", documents={"d1": str(modified_time)})
+
+        projection = graph.store.project_evidence(caller="ann", grants=[grant])
+
+        assert projection.documents == []
+        assert projection.incomplete_coverage is True
+
     @staticmethod
     def stored(graph):
         graph.publish(
@@ -434,34 +679,44 @@ class TestMentionsAndIdentityAfterDeletion:
         assert graph.store.read_documents()["d1"].mentions == []
         assert graph.store.entities_in_chunk(document_id="d1", chunk_sequence=1) == []
 
-    def test_projected_groups_without_the_bridge_match_a_build_that_never_had_it(self, make_store, tmp_path):
-        from tests.unit.operators.storage.graph_store.conftest import Graph
-        from tests.unit.operators.storage.graph_store.graph_documents import KeywordEmbedder
-
-        keywords = KEYWORDS
+    @pytest.mark.parametrize("acl", ["denied", "revoked", "unknown"])
+    def test_hidden_bridge_cannot_change_visible_evidence_or_connectivity(self, make_graph, acl):
         mentions = {"a": range(1, 11), "b": range(2, 12), "c": range(3, 13)}
+        full = make_graph(*KEYWORDS, namespace=f"full-{acl}")
+        without = make_graph(*KEYWORDS, namespace=f"without-{acl}")
+        endpoints = [
+            acme_row(doc, *mentions[doc], facts=[fact(doc, "f", f"Endpoint {doc}", roles=[("party", "e1")])])
+            for doc in ("a", "c")
+        ]
+        bridge = acme_row(
+            "b",
+            *mentions["b"],
+            allowed_users=["ann"],
+            facts=[fact("b", "f", "Private intermediate fact", roles=[("party", "e1")])],
+            aliases=[alias("b", "e1", "Acme", NAME, f"{NAME} (Acme)")],
+        )
+        full.publish(*endpoints, bridge)
+        without.publish(*endpoints)
 
-        def groups(graph, visible):
-            revisions = {doc: rows.document["source_revision"] for doc, rows in graph.store.read_documents().items()}
-            grant = SetGrant(
-                set_id="s",
-                acl_state="unprotected",
-                documents={doc: revisions[doc] for doc in visible if doc in revisions},
-            )
-            return sorted(
-                sorted(group) for group in graph.store.project_evidence(caller="x", grants=[grant]).entity_groups
-            )
+        revisions = {doc: rows.document["source_revision"] for doc, rows in full.store.read_documents().items()}
+        public = SetGrant(set_id="public", acl_state="unprotected", documents={doc: revisions[doc] for doc in "ac"})
+        protected = SetGrant(set_id="bridge", acl_state="protected", documents={"b": revisions["b"]})
+        allowed = full.store.project_evidence(caller="ann", grants=[public, protected])
+        assert allowed.entity_groups == [[("a", "e1"), ("b", "e1"), ("c", "e1")]]
+        assert len(allowed.aliases) == 1
+        assert {fact["document_id"] for fact in allowed.facts} == {"a", "b", "c"}
 
-        full = Graph(store=make_store(None), embedder=KeywordEmbedder(keywords))
-        full.publish(*(acme_row(name, *mentions[name]) for name in "abc"))
-        without = Graph(store=make_store(None), embedder=KeywordEmbedder(keywords))
-        without.publish(acme_row("a", *mentions["a"]), acme_row("c", *mentions["c"]))
-
-        assert groups(full, "abc") == [[("a", "e1"), ("b", "e1"), ("c", "e1")]]
-        # Denied, revoked or unknown access to the bridge, and deleting it, all leave the endpoints apart.
-        assert groups(full, "ac") == groups(without, "ac") == [[("a", "e1")], [("c", "e1")]]
+        caller, grant = "bob", protected
+        if acl == "revoked":
+            full.publish({**bridge, "allowed_users": []})
+            caller = "ann"
+        elif acl == "unknown":
+            caller, grant = "ann", replace(protected, acl_state="unknown")
+        expected = without.store.project_evidence(caller=caller, grants=[public])
+        assert expected.entity_groups == [[("a", "e1")], [("c", "e1")]]
+        assert full.store.project_evidence(caller=caller, grants=[public, grant]) == expected
         full.publisher.delete(document_id="b")
-        assert groups(full, "abc") == groups(without, "abc")
+        assert full.store.project_evidence(caller=caller, grants=[public]) == expected
 
     def test_a_conflicting_alias_is_not_projected(self, make_graph):
         graph = make_graph()

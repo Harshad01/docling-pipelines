@@ -70,7 +70,7 @@ class FileGraphStore(GraphStorePort):
     @contextmanager
     def document_transaction(self) -> Iterator[GraphTransaction]:
         """Hold the namespace lock and run one transaction, committing on exit and rolling back on error."""
-        with held(lock=self._namespace_lock), self._shared.lock:
+        with held(lock=self._namespace_lock), held(lock=self._shared.lock):
             connection = self._shared.connection
             connection.begin()
             try:
@@ -140,6 +140,7 @@ def _create_schema(*, connection: duckdb.DuckDBPyConnection) -> None:
     for table, columns in tables.items():
         definition = ", ".join(f"{name} {kind}" for name, kind in {"namespace": "VARCHAR", **columns}.items())
         connection.execute(f"CREATE TABLE IF NOT EXISTS kg_{table} ({definition})")
+    connection.execute("ALTER TABLE kg_chunks ADD COLUMN IF NOT EXISTS structure_json VARCHAR")
 
 
 class _Query:
@@ -217,7 +218,7 @@ class _FileTransaction(GraphTransaction):
         marks = ", ".join("?" for _ in name_keys)
         return self._query.select(table="kg_support", where=f"name_key IN ({marks})", params=list(name_keys))
 
-    def write_document(self, *, rows: DocumentRows) -> None:
+    def write_document(self, *, rows: DocumentRows, updates: list[Row]) -> None:
         """Write all rows of a document, with the completion stamp last."""
         document_id = rows.document["document_id"]
         for field_name, columns in CHILD_COLUMNS.items():
@@ -227,6 +228,7 @@ class _FileTransaction(GraphTransaction):
                 rows=_with(rows=getattr(rows, field_name), document_id=document_id),
             )
         self._insert(table="kg_support", columns=list(SUPPORT_COLUMNS), rows=rows.support)
+        self.update_resolution(updates=updates)
         # The completion stamp goes in last, with the document row.
         stamped = {**rows.document, "completed_at": datetime.now(UTC).isoformat()}
         self._insert(table="kg_documents", columns=list(DOCUMENT_COLUMNS), rows=[stamped])

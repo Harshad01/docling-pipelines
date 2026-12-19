@@ -28,12 +28,23 @@ def invalid(row, *, message: str, semantic: bool = True) -> None:
 
 
 class TestIdentityAndChunks:
+    @pytest.mark.parametrize("modified_time", [0, 1_700_000_000])
+    def test_ingest_timestamp_is_not_an_exact_revision(self, modified_time):
+        row = document_row("d1", modified_time=modified_time, semantic=False)
+        del row["doc_id_hash"]
+
+        assert read_document(row=row, semantic=False).source_revision is None
+
     def test_a_lexical_row_reads_with_its_revision_and_users(self):
         row = document_row("d1", ("a", "b"), allowed_users=["ann"], modified_time=7, semantic=False)
 
         document = read_document(row=row, semantic=False)
 
-        assert (document.document_id, document.source_revision, document.allowed_users) == ("d1", "7", ("ann",))
+        assert (document.document_id, document.source_revision, document.allowed_users) == (
+            "d1",
+            f"content:{row['doc_id_hash']}",
+            ("ann",),
+        )
         assert [chunk.sequence for chunk in document.chunks] == [0, 1]
         assert document.semantic is False
 
@@ -87,6 +98,20 @@ class TestChunkStatus:
 
 
 class TestFacts:
+    @pytest.mark.parametrize("kind", ["unknown", "document"])
+    def test_accepted_fact_rejects_an_invalid_anchor(self, kind):
+        """Every accepted fact SHALL be grounded to a current chunk and anchored to an entity or its document."""
+        row = document_row("d1", facts=[fact("d1", "f1", "x", anchor_kind=kind, anchor_id="absent")])
+
+        invalid(row, message="anchor")
+
+    def test_semantic_fields_cannot_be_null(self):
+        """The sink SHALL consume the producer's fixed Arrow records below, in the stated field order."""
+        proposal = fact("d1", "f1", "x")
+        proposal["predicate"] = None
+
+        invalid(document_row("d1", facts=[proposal]), message="predicate")
+
     def entities(self):
         return [entity("d1", "e1", "Acme Corp", "Acme Corp")]
 

@@ -6,6 +6,8 @@
 from dataclasses import dataclass, field
 from typing import Any
 
+CONTENT_REVISION_PREFIX = "content:"
+
 DISPOSITION_ACCEPTED = "accepted"
 DISPOSITION_FLAGGED = "flagged"
 
@@ -43,6 +45,7 @@ class SourceChunk:
     text: str
     start_index: int | None
     headings: tuple[str, ...]
+    structure: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)

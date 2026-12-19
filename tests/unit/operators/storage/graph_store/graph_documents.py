@@ -6,6 +6,7 @@
 import json
 import math
 from collections.abc import Sequence
+from hashlib import sha256
 from typing import Any
 
 import pyarrow as pa
@@ -120,6 +121,7 @@ def document_row(
         "name": f"{doc}.pdf",
         "allowed_users": allowed_users,
         "modified_time": modified_time,
+        "doc_id_hash": sha256(json.dumps(texts).encode()).hexdigest(),
         "chunked_content": chunks(*texts, headings=headings),
     }
     if semantic:
@@ -150,6 +152,7 @@ def table_of(*rows: dict[str, Any]) -> pa.Table:
         "name": pa.array([row["name"] for row in rows], pa.string()),
         "allowed_users": pa.array([row["allowed_users"] for row in rows], pa.list_(pa.string())),
         "modified_time": pa.array([row["modified_time"] for row in rows], pa.int64()),
+        "doc_id_hash": pa.array([row.get("doc_id_hash") for row in rows], pa.string()),
         "chunked_content": pa.array([row["chunked_content"] for row in rows], pa.list_(CHUNK_TYPE)),
     }
     for name in SEMANTIC_COLUMNS:

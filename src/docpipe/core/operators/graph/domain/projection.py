@@ -4,12 +4,18 @@
 """Source-scoped view of the stored evidence: which documents a caller may see, and what they support."""
 
 import json
+from collections import defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
 from docpipe.core.operators.graph.domain.identity import LocalKey
-from docpipe.core.operators.graph.domain.models import ALIAS_LINKED, DISPOSITION_ACCEPTED, DocumentRows
+from docpipe.core.operators.graph.domain.models import (
+    ALIAS_LINKED,
+    CONTENT_REVISION_PREFIX,
+    DISPOSITION_ACCEPTED,
+    DocumentRows,
+)
 
 ACL_PROTECTED = "protected"
 ACL_UNPROTECTED = "unprotected"
@@ -56,7 +62,12 @@ def project_evidence(*, stored: dict[str, DocumentRows], caller: str, grants: li
             rows = stored.get(document_id)
             if rows is not None and not _authorized(rows=rows, caller=caller, acl_state=grant.acl_state):
                 continue
-            if rows is None or revision is None or rows.document["source_revision"] != revision:
+            if (
+                rows is None
+                or revision is None
+                or not revision.startswith(CONTENT_REVISION_PREFIX)
+                or rows.document["source_revision"] != revision
+            ):
                 projection.incomplete_coverage = True
                 continue
             visible[document_id] = rows
@@ -84,23 +95,38 @@ def _authorized(*, rows: DocumentRows, caller: str, acl_state: str) -> bool:
 
 
 def _entities_with_mentions(*, rows: DocumentRows) -> list[dict[str, Any]]:
-    """Return the entities that have at least one located mention."""
-    located = {
-        row["local_id"] for row in rows.mentions if row["quote_start"] is not None and row["quote_end"] is not None
-    }
-    return [row for row in rows.local_entities if row["local_id"] in located]
+    """Return source-local data and located mentions for each visible entity."""
+    located: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for mention in rows.mentions:
+        if mention["quote_start"] is not None and mention["quote_end"] is not None:
+            located[mention["local_id"]].append(mention)
+    return [
+        {
+            "local_id": row["local_id"],
+            "name": row["name"],
+            "entity_type": row["entity_type"],
+            "party_roles_json": row["party_roles_json"],
+            "mentions": located[row["local_id"]],
+        }
+        for row in rows.local_entities
+        if row["local_id"] in located
+    ]
 
 
 def _usable_facts(*, document_id: str, rows: DocumentRows) -> list[dict[str, Any]]:
     """Return the accepted, grounded facts of a document with roles and evidence."""
+    groundings_by_fact: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    roles_by_fact: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for row in rows.groundings:
+        groundings_by_fact[row["fact_id"]].append(row)
+    for row in rows.roles:
+        roles_by_fact[row["fact_id"]].append(row)
     facts = []
     for fact in rows.facts:
-        groundings = [row for row in rows.groundings if row["fact_id"] == fact["fact_id"]]
+        groundings = groundings_by_fact.get(fact["fact_id"])
         if fact["disposition"] != DISPOSITION_ACCEPTED or not groundings:
             continue
-        roles = sorted(
-            (row for row in rows.roles if row["fact_id"] == fact["fact_id"]), key=lambda row: row["position"]
-        )
+        roles = sorted(roles_by_fact.get(fact["fact_id"], []), key=lambda row: row["position"])
         facts.append({"document_id": document_id, **fact, "roles": roles, "groundings": groundings})
     return facts
 

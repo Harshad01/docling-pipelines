@@ -6,12 +6,10 @@
 import json
 import time
 from collections import defaultdict
-from collections.abc import Iterator
-from contextlib import contextmanager
 from typing import Any
 
 from docpipe.core.operators.graph.application.context_scoring import ContextScorer
-from docpipe.core.operators.graph.application.rows_builder import build_rows, to_json
+from docpipe.core.operators.graph.application.rows_builder import add_semantic_rows, build_lexical_rows, to_json
 from docpipe.core.operators.graph.domain.identity import (
     Assignment,
     LocalKey,
@@ -49,10 +47,22 @@ class DocumentPublisher:
         The counts describe what was committed. The timers also include the time of a failed attempt.
         """
         started = time.perf_counter()
+        lexical_seconds = 0.0
         resolution_seconds = 0.0
         try:
             with self._store.document_transaction() as transaction:
+                names = sorted({normalize_name(entity.name) for entity in document.entities})
+                existing_ids = (
+                    {row["canonical_id"] for row in transaction.entities_named(name_keys=names)} if names else set()
+                )
                 old_name_keys = transaction.delete_document(document_id=document.document_id)
+
+                lexical_started = time.perf_counter()
+                try:
+                    rows = build_lexical_rows(document=document)
+                finally:
+                    lexical_seconds = time.perf_counter() - lexical_started
+                    timers.lexical_seconds += lexical_seconds
 
                 resolution_started = time.perf_counter()
                 try:
@@ -63,14 +73,13 @@ class DocumentPublisher:
                     resolution_seconds = time.perf_counter() - resolution_started
                     timers.resolution_seconds += resolution_seconds
 
-                with self._timed(timers=timers, stage="lexical_seconds"):
-                    rows = build_rows(document=document, assignments=assignments, support=new_pairs)
-                transaction.write_document(rows=rows)
-                transaction.update_resolution(updates=updates)
+                rows.support = new_pairs
+                add_semantic_rows(rows=rows, document=document, assignments=assignments)
+                transaction.write_document(rows=rows, updates=updates)
         finally:
             elapsed = time.perf_counter() - started
-            timers.persistence_seconds += elapsed - resolution_seconds
-        return self._count_committed(rows=rows, replaced=old_name_keys is not None)
+            timers.persistence_seconds += elapsed - resolution_seconds - lexical_seconds
+        return self._count_committed(rows=rows, replaced=old_name_keys is not None, existing_ids=existing_ids)
 
     def delete(self, *, document_id: str) -> bool:
         """Remove a document. Returns False when it was not stored."""
@@ -123,6 +132,9 @@ class DocumentPublisher:
     ) -> tuple[dict[LocalKey, Assignment], list[dict[str, Any]]]:
         """Derive the assignments of every affected name group again and list the stored ones that changed."""
         stored_by_key = {(row["document_id"], row["local_id"]): row for row in stored}
+        stored_members: dict[str, list[LocalKey]] = defaultdict(list)
+        for key, row in stored_by_key.items():
+            stored_members[row["name_key"]].append(key)
         scores = {
             pair_key(first=(row["document_a"], row["local_a"]), second=(row["document_b"], row["local_b"])): row[
                 "score"
@@ -131,11 +143,10 @@ class DocumentPublisher:
         }
         assignments: dict[LocalKey, Assignment] = {}
         for name_key in name_keys:
-            members = [key for key, row in stored_by_key.items() if row["name_key"] == name_key]
             assignments |= assign_name_group(
                 namespace=self._store.namespace,
                 name_key=name_key,
-                members=[*members, *arriving.get(name_key, [])],
+                members=[*stored_members[name_key], *arriving.get(name_key, [])],
                 qualifying_pairs=scores,
             )
         updates = [
@@ -162,7 +173,7 @@ class DocumentPublisher:
         )
 
     @staticmethod
-    def _count_committed(*, rows: DocumentRows, replaced: bool) -> PublishCounts:
+    def _count_committed(*, rows: DocumentRows, replaced: bool, existing_ids: set[str]) -> PublishCounts:
         """Count what a committed document wrote."""
         decisions = [row["decision"] for row in rows.local_entities]
         merged = decisions.count(DECISION_MERGED)
@@ -170,7 +181,7 @@ class DocumentPublisher:
             replaced=replaced,
             chunks=len(rows.chunks),
             sections=len(rows.sections),
-            entities_created=len(decisions) - merged,
+            entities_created=len({row["canonical_id"] for row in rows.local_entities} - existing_ids),
             entities_merged=merged,
             facts=len(rows.facts),
             flagged_facts=sum(row["disposition"] != DISPOSITION_ACCEPTED for row in rows.facts),
@@ -179,13 +190,3 @@ class DocumentPublisher:
             ),
             resolution_ambiguities=decisions.count(DECISION_AMBIGUOUS),
         )
-
-    @staticmethod
-    @contextmanager
-    def _timed(*, timers: StageTimers, stage: str) -> Iterator[None]:
-        """Add the elapsed time of the block to a stage timer."""
-        started = time.perf_counter()
-        try:
-            yield
-        finally:
-            setattr(timers, stage, getattr(timers, stage) + time.perf_counter() - started)

@@ -11,15 +11,13 @@ import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 
+from docpipe.core.operators.graph.domain.ports.graph_store import GraphLockTimeout
+
 # Internal bound, deliberately not a node setting.
 LOCK_TIMEOUT_SECONDS = 300.0
 
 _registry_guard = threading.Lock()
 _locks: dict[tuple[str, ...], threading.RLock] = {}
-
-
-class GraphLockTimeout(RuntimeError):
-    """The namespace lock stayed with another writer for the whole wait."""
 
 
 def get_namespace_lock(*, store_identity: tuple[str, ...], namespace: str) -> threading.RLock:
@@ -33,7 +31,7 @@ def get_namespace_lock(*, store_identity: tuple[str, ...], namespace: str) -> th
 def held(*, lock: threading.RLock) -> Iterator[None]:
     """Hold `lock` for the block, or raise `GraphLockTimeout` after `LOCK_TIMEOUT_SECONDS`."""
     if not lock.acquire(timeout=LOCK_TIMEOUT_SECONDS):
-        msg = "Timed out waiting for the graph namespace lock"
+        msg = "Timed out waiting for a graph store lock"
         raise GraphLockTimeout(msg)
     try:
         yield

@@ -14,6 +14,7 @@ CHILD_COLUMNS: dict[str, dict[str, str]] = {
         "text": "VARCHAR",
         "start_index": "BIGINT",
         "section_path_json": "VARCHAR",
+        "structure_json": "VARCHAR",
     },
     "local_entities": {
         "local_id": "VARCHAR",
