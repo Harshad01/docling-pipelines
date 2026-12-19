@@ -30,6 +30,7 @@ sample_flows/
 ├── advanced/            # Complex workflows and patterns
 ├── vectordb/            # Vector database integrations
 ├── storage_output/      # Original and processed content exports
+├── graph/               # Knowledge graph storage (local file and Neo4j)
 └── custom_operators/    # Custom operator examples
 ```
 
