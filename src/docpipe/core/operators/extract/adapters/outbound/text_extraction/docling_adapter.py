@@ -100,12 +100,14 @@ class DoclingAdapter(TextExtractionPort):
                 - asr_model_name: ASR model name (optional)
                 - device: GPU device for standard pipeline acceleration ("mps", "cuda", "xpu") (optional)
                 - num_threads: Thread count for GPU pipeline operations (optional)
+                - heading_hierarchy: Infer PDF heading levels with the standard pipeline (default: False)
         """
         self.use_vlm_pipeline = config.get(OperatorConstants.Config.USE_VLM_PIPELINE, False)
         self.vlm_preset = config.get(OperatorConstants.Config.VLM_PRESET, OperatorConstants.Config.VLM_PRESET_DEFAULT)
         self.vlm_engine_type = config.get(OperatorConstants.Config.VLM_ENGINE_TYPE)
         self.vlm_provider_config = config.get(OperatorConstants.Config.VLM_PROVIDER_CONFIG)
         self.additional_formats = config.get(OperatorConstants.Extraction.ADDITIONAL_FORMATS, [])
+        self.heading_hierarchy: bool = config.get(OperatorConstants.Config.HEADING_HIERARCHY, False)
         self.use_asr_pipeline = config.get(OperatorConstants.Config.USE_ASR_PIPELINE, False) and _asr_available()
         # Always use string default for ASR model name
         self.asr_model_name = config.get(
@@ -227,6 +229,7 @@ class DoclingAdapter(TextExtractionPort):
             # Docling 2105 mapping: ThreadedPdfPipelineOptions carries AcceleratorOptions;
             # both PDF and IMAGE format options share the same pipeline options instance.
             threaded_options = ThreadedPdfPipelineOptions(accelerator_options=accelerator_options)
+            threaded_options.heading_hierarchy_options.enabled = self.heading_hierarchy
 
             format_options: dict[Any, Any] = {
                 InputFormat.PDF: PdfFormatOption(pipeline_options=threaded_options),
@@ -487,20 +490,21 @@ class DoclingAdapter(TextExtractionPort):
                 )
                 self._add_video_format_option(format_options=format_options)
 
-            # Apply OCR configuration for standard (non-VLM) pipeline
-            if not self.use_vlm_pipeline and (
-                not self._ocr_enabled or self._ocr_engine != "rapidocr" or self._ocr_mode != "default"
-            ):
+            # Apply OCR and heading hierarchy configuration for standard (non-VLM) pipeline
+            custom_ocr = not self._ocr_enabled or self._ocr_engine != "rapidocr" or self._ocr_mode != "default"
+            if not self.use_vlm_pipeline and (custom_ocr or self.heading_hierarchy):
                 from docling.datamodel.pipeline_options import OcrMode, PdfPipelineOptions
 
                 pdf_pipeline_opts = PdfPipelineOptions()
-                pdf_pipeline_opts.do_ocr = self._ocr_enabled
-                if self._ocr_enabled:
-                    ocr_options = self._build_ocr_options()
-                    if ocr_options is not None:
-                        pdf_pipeline_opts.ocr_options = ocr_options
-                    if self._ocr_mode != "default" and pdf_pipeline_opts.ocr_options is not None:
-                        pdf_pipeline_opts.ocr_options.mode = OcrMode(self._ocr_mode)
+                if custom_ocr:
+                    pdf_pipeline_opts.do_ocr = self._ocr_enabled
+                    if self._ocr_enabled:
+                        ocr_options = self._build_ocr_options()
+                        if ocr_options is not None:
+                            pdf_pipeline_opts.ocr_options = ocr_options
+                        if self._ocr_mode != "default" and pdf_pipeline_opts.ocr_options is not None:
+                            pdf_pipeline_opts.ocr_options.mode = OcrMode(self._ocr_mode)
+                pdf_pipeline_opts.heading_hierarchy_options.enabled = self.heading_hierarchy
 
                 format_options[InputFormat.PDF] = PdfFormatOption(pipeline_options=pdf_pipeline_opts)
                 format_options[InputFormat.IMAGE] = ImageFormatOption(pipeline_options=pdf_pipeline_opts)

@@ -118,6 +118,10 @@ class OperatorConstants:
         CONTENT_DOCTAGS: Final[str] = "content_doctags"
         CONTENT_DOCLANG: Final[str] = "content_doclang"
 
+        # Docling structure columns
+        DOCLING_CONFIDENCE: Final[str] = "docling_confidence"
+        STRUCTURE: Final[str] = "structure"
+
         # Embeddings and Vector Columns
         DENSE_EMBEDDINGS_COLUMN_DEFAULT: Final[str] = "vector_embeddings"
         EMBEDDINGS: Final[str] = "embeddings"
@@ -300,6 +304,8 @@ class OperatorConstants:
         DOCLING_SERVE_CONFIG: Final[str] = "docling_serve_config"
         BASE_URL: Final[str] = "base_url"
         DO_OCR: Final[str] = "do_ocr"
+        HEADING_HIERARCHY: Final[str] = "heading_hierarchy"
+        DOCLING_SERVE_HEADING_HIERARCHY: Final[str] = "do_pdf_heading_hierarchy"
         OCR_ENGINE: Final[str] = "ocr_engine"
         OCR_LANGUAGES: Final[str] = "ocr_languages"
         OCR_BLOCK: Final[str] = "ocr"  # New canonical OCR config block key
@@ -839,6 +845,7 @@ class OperatorConstants:
         DOCLING_SERVE_TEXT_CONTENT: Final[str] = "text_content"
         DOCLING_SERVE_DOCTAGS_CONTENT: Final[str] = "doctags_content"
         DOCLING_SERVE_DOCLANG_CONTENT: Final[str] = "doclang_content"
+        DOCLING_SERVE_CONFIDENCE: Final[str] = "confidence"
 
         # Valid output formats list
         VALID_OUTPUT_FORMATS: Final[list[str]] = [

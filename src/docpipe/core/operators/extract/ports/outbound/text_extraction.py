@@ -21,6 +21,7 @@ from docpipe.core.constants.constants import DocpipeConstants, ExecutionStatus, 
 from docpipe.core.constants.operator_constants import OperatorConstants
 from docpipe.core.job_management.domain.models.node_stats import NodeMetadataItem
 from docpipe.core.operators.abstract_operator import AbstractOperator
+from docpipe.core.operators.docling_confidence import DOCLING_CONFIDENCE_TYPE, record_low_quality_document
 from docpipe.core.operators.functional.doc_id_hash import DocIdHashOperator
 from docpipe.core.operators.operator_utils import OperatorUtils, format_failed_docs_summary
 from docpipe.utils.data.transform import TransformUtils
@@ -239,6 +240,7 @@ class TextExtractionPort(ABC):
                 format_lists[fmt] = [None] * table.num_rows
 
         doc_pages_processed: list[int] = [0] * table.num_rows
+        docling_confidences: list[dict[str, Any] | None] = [None] * table.num_rows
         remove_row_idx: list[int] = []
         non_recoverable_doc_ids: list[int] = []  # Track non-recoverable failed document indices
 
@@ -248,6 +250,7 @@ class TextExtractionPort(ABC):
             doc_metadata_list=doc_metadata_list,
             format_lists=format_lists,
             doc_pages_processed=doc_pages_processed,
+            docling_confidences=docling_confidences,
             remove_row_idx=remove_row_idx,
             non_recoverable_doc_ids=non_recoverable_doc_ids,
             metadata=metadata,
@@ -259,6 +262,7 @@ class TextExtractionPort(ABC):
             table=table,
             doc_contents=doc_contents,
             doc_pages_processed=doc_pages_processed,
+            docling_confidences=docling_confidences,
             format_lists=format_lists,
             remove_row_idx=remove_row_idx,
             completed_count=completed_count,
@@ -293,6 +297,7 @@ class TextExtractionPort(ABC):
         doc_metadata_list: list[dict[str, Any]],
         format_lists: dict[str, list[str | None]],
         doc_pages_processed: list[int],
+        docling_confidences: list[dict[str, Any] | None],
         remove_row_idx: list[int],
         non_recoverable_doc_ids: list[int],
         metadata: dict[str, Any],
@@ -347,6 +352,7 @@ class TextExtractionPort(ABC):
                         doc_metadata_list=doc_metadata_list,
                         format_lists=format_lists,
                         doc_pages_processed=doc_pages_processed,
+                        docling_confidences=docling_confidences,
                         remove_row_idx=remove_row_idx,
                         non_recoverable_doc_ids=non_recoverable_doc_ids,
                         metadata=metadata,
@@ -410,6 +416,7 @@ class TextExtractionPort(ABC):
         table: pa.Table,
         doc_contents: list[str],
         doc_pages_processed: list[int],
+        docling_confidences: list[dict[str, Any] | None],
         format_lists: dict[str, list[str | None]],
         remove_row_idx: list[int],
         completed_count: int,
@@ -427,6 +434,7 @@ class TextExtractionPort(ABC):
             for fmt in format_lists:
                 format_lists[fmt] = [c for i, c in enumerate(format_lists[fmt]) if i not in remove_row_idx]
             doc_pages_processed[:] = [p for i, p in enumerate(doc_pages_processed) if i not in remove_row_idx]
+            docling_confidences[:] = [c for i, c in enumerate(docling_confidences) if i not in remove_row_idx]
 
         if completed_count == 0:
             # All extractions failed - stop pipeline.
@@ -455,6 +463,11 @@ class TextExtractionPort(ABC):
             table = TransformUtils.add_column(
                 table=table, name=OperatorConstants.Columns.PAGES_PROCESSED, content=doc_pages_processed
             )
+
+        # The column is always added with its explicit type, so a batch without reports still concatenates
+        table = table.append_column(
+            OperatorConstants.Columns.DOCLING_CONFIDENCE, pa.array(docling_confidences, type=DOCLING_CONFIDENCE_TYPE)
+        )
 
         # Generate document hash IDs
         logger.info("Generating hash id and adding it to table")
@@ -532,6 +545,7 @@ class TextExtractionPort(ABC):
         doc_metadata_list: list[dict[str, Any]],
         format_lists: dict[str, list[str | None]],
         doc_pages_processed: list[int],
+        docling_confidences: list[dict[str, Any] | None],
         remove_row_idx: list[int],
         non_recoverable_doc_ids: list[int],
         metadata: dict[str, Any],
@@ -549,6 +563,7 @@ class TextExtractionPort(ABC):
             doc_metadata_list: List to store document metadata
             format_lists: Dictionary mapping format names to their content lists
             doc_pages_processed: List to store page counts
+            docling_confidences: List to store the Docling confidence of each document
             remove_row_idx: List of row indices to remove
             non_recoverable_doc_ids: List to track indices of documents with non-recoverable errors
             metadata: Metadata dictionary to update with processing stats
@@ -578,6 +593,13 @@ class TextExtractionPort(ABC):
                 page_count = max(1, (char_count + chars_per_page - 1) // chars_per_page)
 
             doc_pages_processed[idx] = page_count
+            docling_confidences[idx] = result.get(OperatorConstants.Columns.DOCLING_CONFIDENCE)
+            record_low_quality_document(
+                metadata=metadata,
+                doc_id=str(task["doc_id"]),
+                doc_name=task["doc_name"],
+                confidence=docling_confidences[idx],
+            )
 
             # Increment processed count
             metadata[Metrics.External.PROCESSED_DOCS] += 1

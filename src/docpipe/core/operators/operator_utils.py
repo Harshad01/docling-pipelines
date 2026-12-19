@@ -32,6 +32,7 @@ from docpipe.core.constants.constants import (
     internal_metrics,
 )
 from docpipe.core.constants.operator_constants import OperatorConstants
+from docpipe.core.operators.docling_confidence import from_library_report
 from docpipe.exceptions.docpipe_exceptions import (
     FlowExecutionFailedException,
     FlowValidationException,
@@ -1855,6 +1856,7 @@ class OperatorUtils:
                 - content_doctags: DocTags format (if 'doctags' in additional_formats)
                 - content_doclang: DocLang format (if 'doclang' in additional_formats and doc_format != 'doclang')
                 - content_markdown: Markdown format (if 'markdown' in additional_formats and doc_format == 'doclang')
+                - docling_confidence: Docling conversion confidence (None when the library reports none)
                 - metadata: Extraction metadata (char_count, page_count, formats)
                 - error: Error message if extraction failed
         """
@@ -1938,14 +1940,29 @@ class OperatorUtils:
                     OperatorConstants.Columns.DOC_COLUMN_DEFAULT: None,
                 }
 
-            if additional_formats:
+            json_format = OperatorConstants.Extraction.OUTPUT_FORMAT_JSON
+            if json_format in additional_formats:
+                # The Docling JSON is the structure source for the chunker, so a failed export fails the document.
+                try:
+                    content_dict[OperatorConstants.Columns.CONTENT_JSON] = json.dumps(result.document.export_to_dict())
+                except Exception as e:
+                    logger.error("Failed to export the requested JSON format for %s: %s", file_path, e)
+                    return {
+                        OperatorConstants.Extraction.SUCCESS: False,
+                        OperatorConstants.Extraction.ERROR: f"Failed to export the requested JSON format: {e}",
+                        OperatorConstants.Columns.DOC_COLUMN_DEFAULT: None,
+                    }
+                formats_generated.append(json_format)
+
+            other_formats = [fmt for fmt in additional_formats if fmt != json_format]
+            if other_formats:
                 exported = OperatorUtils._export_docling_formats(
                     doc=result.document,
-                    additional_formats=additional_formats,
+                    additional_formats=other_formats,
                     file_path=file_path,
                 )
                 content_dict.update(exported)
-                for fmt in additional_formats:
+                for fmt in other_formats:
                     col = OperatorConstants.Extraction.FORMAT_COLUMN_MAPPING.get(fmt)
                     if col and exported.get(col) is not None:
                         formats_generated.append(fmt)
@@ -1964,6 +1981,9 @@ class OperatorUtils:
             return {
                 OperatorConstants.Extraction.SUCCESS: True,
                 **content_dict,  # Spread all format columns
+                OperatorConstants.Columns.DOCLING_CONFIDENCE: from_library_report(
+                    report=getattr(result, "confidence", None)
+                ),
                 OperatorConstants.Metadata.METADATA: {
                     "char_count": char_count,
                     "page_count": native_page_count,

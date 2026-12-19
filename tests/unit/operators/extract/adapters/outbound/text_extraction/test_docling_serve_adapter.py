@@ -5,14 +5,18 @@
 Unit tests for DoclingServeAdapter.
 """
 
+import json
 from unittest.mock import MagicMock, patch
 
 import pyarrow as pa
 import pytest
+from docling_core.types.doc import DoclingDocument
 
 from docpipe.core.constants import Metrics, OperatorConstants
 from docpipe.core.operators.abstract_operator import AbstractOperator
 from docpipe.core.operators.extract.adapters.outbound.text_extraction.docling_serve_adapter import DoclingServeAdapter
+
+VALID_DOCLING_JSON = DoclingDocument(name="doc").export_to_dict()
 
 
 class TestDoclingServeAdapter:
@@ -774,7 +778,7 @@ class TestDoclingServeAdapter:
             "document": {
                 "md_content": "# Markdown",
                 "html_content": "<h1>HTML</h1>",
-                "json_content": {"pages": [{"page_no": 1}]},
+                "json_content": VALID_DOCLING_JSON,
                 "text_content": "Plain text",
             },
             "processing_time": 2.5,
@@ -1018,6 +1022,14 @@ class TestDoclingServeAdapterV2Response:
     @pytest.fixture
     def adapter_with_formats(self):
         config = {
+            "additional_formats": ["html"],
+            "docling_serve_config": {"base_url": "http://localhost:5001"},
+        }
+        return DoclingServeAdapter(config=config)
+
+    @pytest.fixture
+    def adapter_with_json(self):
+        config = {
             "additional_formats": ["html", "json"],
             "docling_serve_config": {"base_url": "http://localhost:5001"},
         }
@@ -1087,9 +1099,9 @@ class TestDoclingServeAdapterV2Response:
 
     @patch("docpipe.core.operators.extract.adapters.outbound.text_extraction.docling_serve_adapter.DoclingServeClient")
     @patch("docpipe.core.operators.extract.adapters.outbound.text_extraction.docling_serve_adapter.requests.get")
-    def test_v2_json_artifact_is_pretty_printed(self, mock_get, mock_client_class, adapter_with_formats):
+    def test_v2_json_artifact_is_pretty_printed(self, mock_get, mock_client_class, adapter_with_json):
         """v2 JSON artifact text is re-serialised as pretty-printed JSON."""
-        raw_json = '{"pages":[{"page_no":1}],"text":"hello"}'
+        raw_json = json.dumps(DoclingDocument(name="hello").export_to_dict(), separators=(",", ":"))
         mock_client_class.return_value.process_document.return_value = {
             "documents": [
                 {
@@ -1103,18 +1115,17 @@ class TestDoclingServeAdapterV2Response:
         }
         mock_get.side_effect = self._mock_get({"doc.md": "# Markdown", "doc.json": raw_json})
 
-        result = adapter_with_formats.extract_single_document(file_path="/doc.pdf", binary_content=b"pdf")
+        result = adapter_with_json.extract_single_document(file_path="/doc.pdf", binary_content=b"pdf")
 
         assert result[OperatorConstants.Extraction.SUCCESS] is True
-        import json
-
-        parsed = json.loads(result[OperatorConstants.Columns.CONTENT_JSON])
-        assert parsed["text"] == "hello"
+        content_json = result[OperatorConstants.Columns.CONTENT_JSON]
+        assert json.loads(content_json)["name"] == "hello"
+        assert content_json.startswith('{\n  "')
 
     @patch("docpipe.core.operators.extract.adapters.outbound.text_extraction.docling_serve_adapter.DoclingServeClient")
     @patch("docpipe.core.operators.extract.adapters.outbound.text_extraction.docling_serve_adapter.requests.get")
-    def test_v2_json_invalid_body_kept_as_text(self, mock_get, mock_client_class, adapter_with_formats):
-        """v2 JSON artifact that is not valid JSON is kept as raw text."""
+    def test_v2_json_invalid_body_fails_the_document(self, mock_get, mock_client_class, adapter_with_json):
+        """A requested v2 JSON artifact that is not valid JSON fails the document instead of being kept as text."""
         mock_client_class.return_value.process_document.return_value = {
             "documents": [
                 {
@@ -1128,11 +1139,11 @@ class TestDoclingServeAdapterV2Response:
         }
         mock_get.side_effect = self._mock_get({"doc.md": "# Markdown", "doc.json": "not-valid-json{"})
 
-        result = adapter_with_formats.extract_single_document(file_path="/doc.pdf", binary_content=b"pdf")
+        result = adapter_with_json.extract_single_document(file_path="/doc.pdf", binary_content=b"pdf")
 
-        assert result[OperatorConstants.Extraction.SUCCESS] is True
-        # Kept as the raw string rather than crashing
-        assert result[OperatorConstants.Columns.CONTENT_JSON] == "not-valid-json{"
+        assert result[OperatorConstants.Extraction.SUCCESS] is False
+        assert "malformed" in result[OperatorConstants.Extraction.ERROR]
+        assert OperatorConstants.Columns.CONTENT_JSON not in result
 
     # ------------------------------------------------------------------
     # edge / error cases

@@ -1,0 +1,110 @@
+# SPDX-FileCopyrightText: The Docling-pipeline Contributors
+# SPDX-License-Identifier: MIT
+
+"""Docling conversion confidence: the `docling_confidence` column type and its mapping.
+
+Docling reports a confidence per document and per page, from the library
+(`ConversionResult.confidence`) and from docling-serve (`confidence` in the convert response).
+Missing or NaN scores become `None`; they are never stored as `0`.
+"""
+
+import math
+from typing import Any
+
+import pyarrow as pa
+
+from docpipe.core.constants.constants import Metrics
+from docpipe.utils.infrastructure.logging import get_logger
+
+logger = get_logger()
+
+POOR_GRADE = "poor"
+
+_SCORE_FIELDS = ("mean_score", "low_score", "parse_score", "layout_score", "table_score", "ocr_score")
+_GRADE_FIELDS = ("mean_grade", "low_grade")
+
+_PAGE_CONFIDENCE_TYPE = pa.struct(
+    [
+        pa.field("page_no", pa.int32()),
+        *(pa.field(name, pa.string()) for name in _GRADE_FIELDS),
+        *(pa.field(name, pa.float64()) for name in _SCORE_FIELDS),
+    ]
+)
+
+DOCLING_CONFIDENCE_TYPE = pa.struct(
+    [
+        *(pa.field(name, pa.string()) for name in _GRADE_FIELDS),
+        *(pa.field(name, pa.float64()) for name in _SCORE_FIELDS),
+        pa.field("pages", pa.list_(_PAGE_CONFIDENCE_TYPE)),
+    ]
+)
+
+
+def _clean_score(*, value: Any) -> float | None:
+    """Return the score as a float, or None when it is absent or NaN."""
+    if value is None:
+        return None
+    score = float(value)
+    return None if math.isnan(score) else score
+
+
+def _grade_name(*, grade: Any) -> str | None:
+    """Return a Docling grade as its string value (`poor`, `fair`, `good`, `excellent`, `unspecified`)."""
+    return None if grade is None else str(getattr(grade, "value", grade))
+
+
+def _map_scores(*, scores: dict[str, Any]) -> dict[str, Any]:
+    """Pick the grade and score fields shared by a document and a page."""
+    return {
+        **{name: _grade_name(grade=scores.get(name)) for name in _GRADE_FIELDS},
+        **{name: _clean_score(value=scores.get(name)) for name in _SCORE_FIELDS},
+    }
+
+
+def from_library_report(*, report: Any) -> dict[str, Any] | None:
+    """Map a Docling `ConfidenceReport` to the `docling_confidence` value, or None without a report."""
+    if report is None:
+        return None
+
+    def as_dict(item: Any) -> dict[str, Any]:
+        return {name: getattr(item, name, None) for name in (*_GRADE_FIELDS, *_SCORE_FIELDS)}
+
+    pages = [
+        {"page_no": int(page_no), **_map_scores(scores=as_dict(page))} for page_no, page in sorted(report.pages.items())
+    ]
+    return {**_map_scores(scores=as_dict(report)), "pages": pages}
+
+
+def from_serve_response(*, confidence: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Map the `confidence` object of a docling-serve response to the `docling_confidence` value.
+
+    Page keys arrive as JSON strings ("1", "2"). An older server sends no `pages` map, which gives
+    an empty `pages` list; a page key that is not an integer is skipped with a warning.
+    """
+    if not confidence:
+        return None
+    pages = []
+    for key, page in (confidence.get("pages") or {}).items():
+        try:
+            page_no = int(key)
+        except ValueError:
+            logger.warning("Skipping docling-serve confidence for page key %r: not an integer", key)
+            continue
+        pages.append({"page_no": page_no, **_map_scores(scores=page)})
+    pages.sort(key=lambda page: page["page_no"])
+    return {**_map_scores(scores=confidence), "pages": pages}
+
+
+def record_low_quality_document(
+    *, metadata: dict[str, Any], doc_id: str, doc_name: str, confidence: dict[str, Any] | None
+) -> None:
+    """Count the document in `low_quality_docs` and list it when Docling grades it `poor`.
+
+    Nothing is skipped or failed; the count is a hint that the input was hard to convert.
+    """
+    if not confidence or confidence.get("low_grade") != POOR_GRADE:
+        return
+    metadata[Metrics.External.LOW_QUALITY_DOCS] = metadata.get(Metrics.External.LOW_QUALITY_DOCS, 0) + 1
+    metadata.setdefault(Metrics.External.LOW_QUALITY_DOCUMENTS, []).append(
+        {"doc_id": doc_id, "doc_name": doc_name, "low_grade": confidence["low_grade"]}
+    )

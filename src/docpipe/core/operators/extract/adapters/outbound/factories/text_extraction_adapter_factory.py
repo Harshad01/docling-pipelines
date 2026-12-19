@@ -181,6 +181,9 @@ class TextExtractionAdapterFactory:
 
         # Add mode-specific configuration from provider_config
         if mode == TextExtractionMode.DOCLING_LIBRARY:
+            adapter_config[OperatorConstants.Config.HEADING_HIERARCHY] = provider_config.get(
+                OperatorConstants.Config.HEADING_HIERARCHY, False
+            )
             # VLM configuration comes from provider_config.vlm_pipeline
             vlm_pipeline = provider_config.get(OperatorConstants.Config.VLM_PIPELINE)
             vlm_pipeline_config = vlm_pipeline if vlm_pipeline is not None else {}
@@ -274,6 +277,9 @@ class TextExtractionAdapterFactory:
                 docling_serve_config[OperatorConstants.Config.DO_OCR] = provider_config.get(
                     OperatorConstants.Config.DO_OCR, True
                 )
+
+            if provider_config.get(OperatorConstants.Config.HEADING_HIERARCHY, False):
+                docling_serve_config[OperatorConstants.Config.HEADING_HIERARCHY] = True
 
             # Add optional parameters if provided
             if provider_config.get(OperatorConstants.Config.API_KEY):

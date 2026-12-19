@@ -18,9 +18,11 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 import requests
-from pydantic import BaseModel
+from docling_core.types.doc import DoclingDocument
+from pydantic import BaseModel, ValidationError
 
 from docpipe.core.constants.operator_constants import OperatorConstants
+from docpipe.core.operators.docling_confidence import from_serve_response
 from docpipe.core.operators.extract.adapters.outbound.factories.text_extraction_adapter_factory import (
     register_text_extraction_adapter,
 )
@@ -150,6 +152,11 @@ class DoclingServeAdapter(TextExtractionPort):
 
         if formats_to_request:
             self.processing_options["additional_formats"] = formats_to_request
+
+        # The setting is named heading_hierarchy; the server request field is do_pdf_heading_hierarchy.
+        # It is sent only when enabled so default requests stay unchanged.
+        if docling_serve_config.get(OperatorConstants.Config.HEADING_HIERARCHY, False):
+            self.processing_options[OperatorConstants.Config.DOCLING_SERVE_HEADING_HIERARCHY] = True
 
         vlm_raw = docling_serve_config.get(OperatorConstants.Config.VLM_PIPELINE)
         if vlm_raw is not None:
@@ -329,17 +336,31 @@ class DoclingServeAdapter(TextExtractionPort):
         formats_generated = [OperatorConstants.Extraction.OUTPUT_FORMAT_MARKDOWN]
         extra_metadata: dict[str, Any] = {}
 
+        json_format = OperatorConstants.Extraction.OUTPUT_FORMAT_JSON
         for fmt in self.additional_formats:
+            if fmt == json_format:
+                continue
             if fmt in self.FORMAT_API_FIELD_MAPPING and fmt in OperatorConstants.Extraction.FORMAT_COLUMN_MAPPING:
                 api_field = self.FORMAT_API_FIELD_MAPPING[fmt]
                 output_column = OperatorConstants.Extraction.FORMAT_COLUMN_MAPPING[fmt]
                 if api_field in document:
-                    content = document.get(api_field, "")
-                    if fmt == OperatorConstants.Extraction.OUTPUT_FORMAT_JSON and content:
-                        content = json.dumps(content, indent=2) if content else ""
-                    result_dict[output_column] = content
+                    result_dict[output_column] = document.get(api_field, "")
                     formats_generated.append(fmt)
                     logger.info("Generated %s format for %s", fmt, file_path)
+
+        if json_format in self.additional_formats:
+            try:
+                result_dict[OperatorConstants.Columns.CONTENT_JSON] = self._docling_json_text(
+                    raw=document.get(OperatorConstants.Extraction.DOCLING_SERVE_JSON_CONTENT)
+                )
+            except ValueError as json_error:
+                return self._failure(error=f"docling-serve response for {file_path}: {json_error}"), [], {}
+            formats_generated.append(json_format)
+            logger.info("Generated %s format for %s", json_format, file_path)
+
+        result_dict[OperatorConstants.Columns.DOCLING_CONFIDENCE] = from_serve_response(
+            confidence=result.get(OperatorConstants.Extraction.DOCLING_SERVE_CONFIDENCE)
+        )
 
         # Page count from json_content if present
         json_content = document.get("json_content", {})
@@ -380,7 +401,7 @@ class DoclingServeAdapter(TextExtractionPort):
 
         if not documents:
             logger.warning("v2 response contains no documents for %s", file_path)
-            return self._v2_failure(error=f"docling-serve v2 response contains no documents for {file_path}"), []
+            return self._failure(error=f"docling-serve v2 response contains no documents for {file_path}"), []
 
         doc = documents[0]
         artifacts = doc.get("artifacts", [])
@@ -390,6 +411,9 @@ class DoclingServeAdapter(TextExtractionPort):
         requested_formats = {primary_format} | set(self.additional_formats)
         # Why the primary artifact could not be used, for the error message.
         primary_error: str | None = None
+        # Why the requested JSON artifact could not be used; the document fails because the JSON is required.
+        json_error: str | None = None
+        json_format = OperatorConstants.Extraction.OUTPUT_FORMAT_JSON
 
         for artifact in artifacts:
             artifact_type = artifact.get("artifact_type", "")
@@ -402,6 +426,8 @@ class DoclingServeAdapter(TextExtractionPort):
                 logger.warning("v2 artifact '%s' has no URI for %s", artifact_type, file_path)
                 if fmt == primary_format:
                     primary_error = f"the '{artifact_type}' artifact has no URI"
+                elif fmt == json_format:
+                    json_error = f"the server returned no JSON: the '{artifact_type}' artifact has no URI"
                 continue
 
             logger.info("Fetching v2 artifact '%s' for %s", artifact_type, file_path)
@@ -413,18 +439,23 @@ class DoclingServeAdapter(TextExtractionPort):
                 logger.warning("Failed to fetch v2 artifact '%s' for %s: %s", artifact_type, file_path, fetch_err)
                 if fmt == primary_format:
                     primary_error = f"the '{artifact_type}' artifact could not be fetched: {fetch_err}"
+                elif fmt == json_format:
+                    json_error = f"the '{artifact_type}' artifact could not be fetched: {fetch_err}"
                 continue
 
             if fmt == primary_format:
                 result_dict[OperatorConstants.Columns.DOC_COLUMN_DEFAULT] = content
                 formats_generated.append(fmt)
+            elif fmt == json_format:
+                try:
+                    result_dict[OperatorConstants.Columns.CONTENT_JSON] = self._docling_json_text(raw=content)
+                except ValueError as invalid_json:
+                    json_error = str(invalid_json)
+                    continue
+                formats_generated.append(fmt)
+                logger.info("Generated %s format for %s", fmt, file_path)
             elif fmt in OperatorConstants.Extraction.FORMAT_COLUMN_MAPPING:
                 output_column = OperatorConstants.Extraction.FORMAT_COLUMN_MAPPING[fmt]
-                if fmt == OperatorConstants.Extraction.OUTPUT_FORMAT_JSON:
-                    try:
-                        content = json.dumps(json.loads(content), indent=2)
-                    except (json.JSONDecodeError, ValueError):
-                        pass
                 result_dict[output_column] = content
                 formats_generated.append(fmt)
                 logger.info("Generated %s format for %s", fmt, file_path)
@@ -436,12 +467,23 @@ class DoclingServeAdapter(TextExtractionPort):
             )
             # Fail the document instead of letting empty content flow downstream.
             return (
-                self._v2_failure(
+                self._failure(
                     error=f"docling-serve v2 response for {file_path} has no {primary_format} content: {reason}"
                 ),
                 formats_generated,
             )
 
+        if json_format in self.additional_formats and json_format not in formats_generated:
+            reason = json_error or "the server returned no JSON"
+            logger.warning("Requested JSON is unusable in the v2 response for %s: %s", file_path, reason)
+            return (
+                self._failure(error=f"docling-serve v2 response for {file_path} has no usable JSON: {reason}"),
+                formats_generated,
+            )
+
+        result_dict[OperatorConstants.Columns.DOCLING_CONFIDENCE] = from_serve_response(
+            confidence=doc.get(OperatorConstants.Extraction.DOCLING_SERVE_CONFIDENCE)
+        )
         return result_dict, formats_generated
 
     def _apply_vlm_options(self, *, vlm_raw: dict[str, Any], docling_serve_config: dict[str, Any]) -> None:
@@ -526,8 +568,36 @@ class DoclingServeAdapter(TextExtractionPort):
         return model_api
 
     @staticmethod
-    def _v2_failure(*, error: str) -> dict[str, Any]:
-        """Return the result of a v2 extraction that has no primary content."""
+    def _docling_json_text(*, raw: Any) -> str:
+        """Return the Docling JSON as text once it is known to be a valid `DoclingDocument`.
+
+        Args:
+            raw: The JSON object (v1) or the JSON artifact body (v2); None when the server sent none.
+
+        Raises:
+            ValueError: With the reason when the JSON is missing, malformed or not a `DoclingDocument`.
+        """
+        if raw is None:
+            raise ValueError("the server returned no JSON")
+        document = raw
+        if isinstance(raw, str):
+            try:
+                document = json.loads(raw)
+            except json.JSONDecodeError as error:
+                raise ValueError(f"the JSON is malformed: {error}") from error
+        try:
+            DoclingDocument.model_validate(document)
+        except ValidationError as error:
+            problems = "; ".join(
+                f"{'.'.join(str(part) for part in problem['loc']) or 'document'}: {problem['msg']}"
+                for problem in error.errors(include_url=False, include_input=False, include_context=False)[:3]
+            )
+            raise ValueError(f"the JSON is not a valid DoclingDocument ({problems})") from error
+        return json.dumps(document, indent=2)
+
+    @staticmethod
+    def _failure(*, error: str) -> dict[str, Any]:
+        """Return the result of an extraction that has no usable content."""
         return {
             OperatorConstants.Extraction.SUCCESS: False,
             OperatorConstants.Extraction.ERROR: error,
