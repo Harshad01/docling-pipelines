@@ -83,7 +83,7 @@ class FileGraphStore(GraphStorePort):
 
     def read_documents(self, *, document_ids: list[str] | None = None) -> dict[str, DocumentRows]:
         """Return the stored rows of the given documents, or of all documents."""
-        with self._shared.lock:
+        with held(lock=self._shared.lock):
             query = _Query(connection=self._shared.connection, namespace=self._namespace)
             ids = (
                 document_ids
@@ -112,7 +112,7 @@ class FileGraphStore(GraphStorePort):
 
     def entities_in_chunk(self, *, document_id: str, chunk_sequence: int) -> list[Row]:
         """Return the local entities mentioned in one chunk of a document."""
-        with self._shared.lock:
+        with held(lock=self._shared.lock):
             return _Query(connection=self._shared.connection, namespace=self._namespace).raw(
                 sql="SELECT DISTINCT e.* EXCLUDE (namespace) FROM kg_local_entities e JOIN kg_mentions m "
                 "ON m.namespace = e.namespace AND m.document_id = e.document_id AND m.local_id = e.local_id "

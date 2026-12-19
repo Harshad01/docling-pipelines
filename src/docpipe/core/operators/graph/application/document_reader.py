@@ -14,7 +14,6 @@ from docpipe.core.constants.constants import DocpipeConstants
 from docpipe.core.constants.operator_constants import OperatorConstants
 from docpipe.core.operators.graph.domain.arrow_schema import (
     ALIASES_COLUMN,
-    CARD_COLUMN,
     CHUNK_STATUS_COLUMN,
     ENTITIES_COLUMN,
     FACTS_COLUMN,
@@ -39,7 +38,7 @@ STATUS_EXTRACTED = "extracted"
 STATUS_EMPTY = "empty"
 ENVELOPE_KEYS = frozenset({"literals", "time", "diagnostics"})
 _DISPOSITIONS = (DISPOSITION_ACCEPTED, DISPOSITION_FLAGGED)
-_NULLABLE_FIELDS = frozenset({"entity_type", "quote_start", "quote_end", "reason", "kind", "title", "summary"})
+_NULLABLE_FIELDS = frozenset({"entity_type", "quote_start", "quote_end", "reason"})
 
 
 class InvalidDocumentError(ValueError):
@@ -72,8 +71,6 @@ def read_document(*, row: dict[str, Any], semantic: bool) -> SourceDocument:
         else None,
         chunks=chunks,
     )
-    if row.get(CARD_COLUMN) is not None:
-        _require_values(value=row[CARD_COLUMN], field_type=KG_COLUMN_TYPES[CARD_COLUMN], path=CARD_COLUMN)
     if not semantic:
         return document
 
