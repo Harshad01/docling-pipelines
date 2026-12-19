@@ -1,6 +1,6 @@
 {
   "flow_name": "Structure preservation",
-  "description": "Extract with Docling JSON and heading hierarchy, then chunk the JSON document so each chunk carries its structure. doc_format doclang needs a docling-serve v2 server; set it to markdown (here and in the chunker) for a v1 server",
+  "description": "Extract with Docling JSON and heading hierarchy, then chunk the JSON document so each chunk carries its structure. A docling-serve v1 server works with doc_format doclang when it returns doclang_content; otherwise set doc_format to markdown (here and in the chunker).",
   "global_config": {
     "doc_column": "content",
     "disable_validation": false,

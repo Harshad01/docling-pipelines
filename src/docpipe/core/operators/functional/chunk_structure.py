@@ -235,9 +235,9 @@ class ChunkStructure:
 
     @staticmethod
     def _lead_in(*, list_group: GroupItem, document: DoclingDocument) -> TextItem | None:
-        """The visible text item right before the list among its parent's children, or None.
+        """The closest visible body text item right before the list among its parent's children, or None.
 
-        Headings and titles are not lead-ins: they name a section, not the sentence that introduces the list.
+        Headings and titles are excluded because headings are already in `structure.headings`.
         """
         if not list_group.parent:
             return None

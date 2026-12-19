@@ -1318,6 +1318,10 @@ exports and to the JSON built for plain-text files; an empty export fails the do
 retryable, so the reason text never makes it a permanent failure. The reason names the problem but never a presigned
 URL.
 
+With `doc_format: "doclang"`, a `docling-serve` v1 response is accepted when `document.doclang_content` is a non-empty
+string and is used as the primary content; if it is missing or empty, the document fails rather than falling back to
+Markdown.
+
 ### Heading hierarchy
 
 `heading_hierarchy: true` asks Docling for heading levels in PDFs, so a heading such as `2.1 Fees` is nested under
