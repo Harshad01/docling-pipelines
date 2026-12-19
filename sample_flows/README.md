@@ -125,6 +125,7 @@ Complex workflows demonstrating advanced patterns and operator combinations.
 | `quality_branching_merge_pipeline.json` | Branching + Merge | 3-way branching with dedup, quality checks, and row-based merging |
 | `multi_stage_enrichment.json` | Multi-Stage | Classification → Entity Extraction → PII Detection → Chunking |
 | `hybrid_chunking.json` | Chunking | Semantic + simple chunking strategies |
+| `structure_preservation.json` | Extraction + chunking | Docling JSON and heading hierarchy from `docling_serve`, hybrid chunks with `structure` |
 | `summarization_pipeline.json` | Summarization | Chunking with LLM-based summarization |
 
 **Start here if:** You need complex workflows with conditional routing or parallel processing.

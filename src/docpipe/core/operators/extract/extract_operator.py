@@ -124,6 +124,7 @@ from docpipe.core.job_management.adapters.config import get_default_factory
 from docpipe.core.job_management.adapters.stores.json.json_job_stats_store import JsonJobStatsStore
 from docpipe.core.job_management.domain.models.node_stats import NodeMetadataItem, NodeStats
 from docpipe.core.operators.abstract_operator import AbstractOperator, OperatorCategory
+from docpipe.core.operators.docling_confidence import record_low_quality_document, set_confidence_column
 from docpipe.core.operators.extract.adapters.outbound.factories.entity_extraction_adapter_factory import (
     EntityExtractionAdapterFactory,
 )
@@ -143,7 +144,7 @@ from docpipe.exceptions.docpipe_exceptions import FlowExecutionFailedException
 from docpipe.utils.data.transform import TransformUtils
 from docpipe.utils.infrastructure.logging import get_logger
 from docpipe.utils.operators.config_validation import validate_config_from_metadata
-from docpipe.utils.operators.non_recoverable_utils import is_non_recoverable_error, process_non_recoverable_errors
+from docpipe.utils.operators.non_recoverable_utils import is_non_recoverable_result, process_non_recoverable_errors
 
 logger: logging.Logger = get_logger()
 
@@ -912,6 +913,7 @@ class ExtractOperator(AbstractOperator):  # type: ignore[misc]
         # Per-row accumulators (positional, same length as table)
         doc_contents: list[str] = [""] * table.num_rows
         doc_pages_processed: list[int] = [0] * table.num_rows
+        docling_confidences: list[dict[str, Any] | None] = [None] * table.num_rows
         entities_list: list[dict[str, Any]] = [{} for _ in range(table.num_rows)]
 
         # Initialise format lists for any additional output formats requested
@@ -1036,6 +1038,14 @@ class ExtractOperator(AbstractOperator):  # type: ignore[misc]
                         cpp = OperatorConstants.Processing.CHARS_PER_PAGE
                         doc_pages_processed[idx] = max(1, (chars + cpp - 1) // cpp)
 
+                    docling_confidences[idx] = result.get(OperatorConstants.Columns.DOCLING_CONFIDENCE)
+                    record_low_quality_document(
+                        metadata=metadata,
+                        doc_id=str(task["doc_id"]),
+                        doc_name=task["doc_name"],
+                        confidence=docling_confidences[idx],
+                    )
+
                     metadata[Metrics.External.PROCESSED_DOCS] += 1
                     text_completed += 1
 
@@ -1098,7 +1108,7 @@ class ExtractOperator(AbstractOperator):  # type: ignore[misc]
                     # ---- Text extraction failed ----
                     error_msg = result.get(OperatorConstants.Extraction.ERROR, "Unknown error")
 
-                    if is_non_recoverable_error(error_msg):
+                    if is_non_recoverable_result(result=result):
                         non_recoverable_doc_ids.append(idx)
                         error_msg = (
                             f"{error_msg}. This document will not be processed in future "
@@ -1217,6 +1227,7 @@ class ExtractOperator(AbstractOperator):  # type: ignore[misc]
             remove_set = set(remove_row_idx)
             doc_contents = [c for i, c in enumerate(doc_contents) if i not in remove_set]
             doc_pages_processed = [p for i, p in enumerate(doc_pages_processed) if i not in remove_set]
+            docling_confidences = [c for i, c in enumerate(docling_confidences) if i not in remove_set]
             entities_list = [e for i, e in enumerate(entities_list) if i not in remove_set]
             for fmt in format_lists:
                 format_lists[fmt] = [v for i, v in enumerate(format_lists[fmt]) if i not in remove_set]
@@ -1234,6 +1245,9 @@ class ExtractOperator(AbstractOperator):  # type: ignore[misc]
         table = TransformUtils.add_column(
             table=table, name=OperatorConstants.Columns.PAGES_PROCESSED, content=doc_pages_processed
         )
+
+        # Same column and explicit type as the non-streaming path, so batches without reports still concatenate
+        table = set_confidence_column(table=table, values=docling_confidences)
 
         # Generate doc_id_hash
         logger.info("Generating hash id and adding it to table")
@@ -1523,8 +1537,15 @@ class ExtractOperator(AbstractOperator):  # type: ignore[misc]
         # Validate configuration against metadata
         validate_config_from_metadata(config=self.config, attributes=attributes, errors=errors)
 
-        # Warn about any additional_formats values that won't produce an output column
         provider_config = self.text_extraction_config.get(OperatorConstants.Config.PROVIDER_CONFIG, {})
+        heading_hierarchy = provider_config.get(OperatorConstants.Config.HEADING_HIERARCHY, False)
+        if not isinstance(heading_hierarchy, bool):
+            errors.append(
+                f"{OperatorConstants.Config.TEXT_EXTRACTION}.{OperatorConstants.Config.PROVIDER_CONFIG}."
+                f"{OperatorConstants.Config.HEADING_HIERARCHY} must be a boolean, got {heading_hierarchy!r}"
+            )
+
+        # Warn about any additional_formats values that won't produce an output column
         additional_formats = provider_config.get(OperatorConstants.Extraction.ADDITIONAL_FORMATS, [])
         if additional_formats:
             unknown = [
@@ -1669,6 +1690,17 @@ class ExtractOperator(AbstractOperator):  # type: ignore[misc]
                 OperatorConstants.Config.AVAILABLE_FOR_FILTER: True,
                 OperatorConstants.Config.AVAILABLE_FOR_VECTOR_DB: True,
                 OperatorConstants.Misc.TYPE: OperatorConstants.Types.TYPE_STRING,
+                OperatorConstants.Misc.TAGS: [],
+            },
+            OperatorConstants.Columns.DOCLING_CONFIDENCE: {
+                OperatorConstants.Misc.NAME: "Docling Confidence",
+                OperatorConstants.Config.DESCRIPTION: (
+                    "Docling conversion confidence (grades and scores) for the document and per page; "
+                    "null when Docling reports none"
+                ),
+                OperatorConstants.Config.AVAILABLE_FOR_FILTER: False,
+                OperatorConstants.Config.AVAILABLE_FOR_VECTOR_DB: False,
+                OperatorConstants.Misc.TYPE: OperatorConstants.Types.TYPE_JSON,
                 OperatorConstants.Misc.TAGS: [],
             },
             OperatorConstants.Columns.DOC_ID_HASH_DEFAULT: {

@@ -9,6 +9,17 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `docling_confidence` column in `ExtractOperator` with Docling's document and per-page grades and scores, and `low_quality_docs` / `low_quality_documents` run metadata for documents graded `poor`
+- `heading_hierarchy` setting for the `docling_library` and `docling_serve` text extraction providers
+- `structure` value on `ChunkerOperator` chunks (hybrid chunking of rows that have `content_json`): headings, elements with page boxes, table origin cells with header paths, key-value regions, list nesting, checkbox state and per-page grades; `structure_docs` and `structure_unparsed_docs` run metadata
+
+### Changed
+
+- A requested Docling JSON (`additional_formats` with `json`) that is missing, unfetchable, malformed or not a valid `DoclingDocument` now fails the document in `ExtractOperator`, so incremental runs retry it
+- `ChunkerOperator` cuts chunks from `content_json` when a row has it (hybrid, local provider); rows without it chunk exactly as before
+
 ---
 
 ## [2.1.1] - 2026-11-30

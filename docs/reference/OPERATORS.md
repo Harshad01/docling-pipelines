@@ -266,6 +266,7 @@ For full details on the priority system, override behaviour, and registering cus
 | `text_extraction.doc_column`                                  | string |          No | `content`               | All                             | Column name for storing extracted text content                                                     |
 | `doc_format`                                                  | string |          No | `markdown`              | All                             | Primary content format: `"markdown"` (default) or `"doclang"`. When `"doclang"`, the `content` column contains DocLang XML instead of Markdown. Use `"doclang"` for pipelines that must preserve DocLang's structured element hierarchy through redaction and vector indexing. |
 | `text_extraction.provider_config.additional_formats`          | array  |          No | `[]`                    | All                             | Additional output formats beyond the primary format: `html`, `json`, `text`, `doctags`, `doclang`, `markdown`. When `doc_format=doclang`, add `"markdown"` here to also produce a `content_markdown` column. |
+| `text_extraction.provider_config.heading_hierarchy`           | boolean |          No | `false`                 | `docling_library`, `docling_serve` | Assign heading levels to PDF headings (sent as `do_pdf_heading_hierarchy: true` to `docling_serve`; never sent when `false`). A non-boolean value fails validation. |
 | `text_extraction.provider_config.vlm_pipeline`                | object |          No | `null`                  | `docling_library`, `docling_serve` | VLM (Vision-Language Model) pipeline configuration. When present, VLM processing is enabled. |
 | `text_extraction.provider_config.vlm_pipeline.preset`         | string |          No | `granite_docling`       | `docling_library`, `docling_serve` | VLM preset name. Valid presets: `smoldocling`, `granite_docling`, `deepseek_ocr`, `granite_vision`, `pixtral`, `got_ocr`, `phi4`, `qwen`, `nanonets_ocr2`, `gemma_12b`, `gemma_27b`, `dolphin`, `glm_ocr`, `lightonocr`, `falcon_ocr`, `chandra_ocr2`. For `docling_serve`, when `api` is set, `preset` is not forwarded and only selects the default `response_format`. |
 | `text_extraction.provider_config.vlm_pipeline.engine`         | string |          No | `transformers`          | `docling_library`               | VLM engine type. Valid engines: `api_ollama`, `api_openai`, `api_watsonx`, `api_lmstudio`, `api` (generic), `transformers` (local), `mlx` (macOS) |
@@ -326,7 +327,7 @@ For full details on the priority system, override behaviour, and registering cus
 
 - `content` (or configured via `doc_column` parameter) - Primary extracted content: Markdown when `doc_format=markdown` (default), DocLang XML when `doc_format=doclang`
 - `content_html` - HTML format (if `additional_formats` includes "html")
-- `content_json` - JSON structured format (if `additional_formats` includes "json")
+- `content_json` - Docling JSON document (if `additional_formats` includes "json"). A missing, unfetchable, malformed or invalid JSON fails the document instead of giving `null`
 - `content_text` - Plain text format (if `additional_formats` includes "text")
 - `content_doctags` - Docling's native DocTags format (if `additional_formats` includes "doctags")
 - `content_doclang` - DocLang format (if `additional_formats` includes "doclang" and `doc_format=markdown`)
@@ -334,6 +335,7 @@ For full details on the priority system, override behaviour, and registering cus
 - `entities` (or configured `output_column`) - Extracted entities as JSON string (if entity extraction enabled)
 - `doc_id_hash` - Document hash identifier
 - `pages_processed` - Number of pages in the document. Obtained from Docling extraction metadata when available; otherwise estimated using 3000 characters = 1 page
+- `docling_confidence` - Struct with Docling's `mean_grade`, `low_grade`, scores and a per-page `pages` list; `null` when Docling reports none
 - Individual entity columns (if `expand_extracted_data=true`)
 
 **Execution Metadata**
@@ -342,6 +344,7 @@ The operator provides the following metadata after execution:
 
 - `page_type_stats` (dict): Aggregate estimated pages grouped by source document format (e.g., `{"pdf": 120, "docx": 45}`)
 - `total_pages_converted` (int): Total estimated pages across all successfully processed documents
+- `low_quality_docs` (int), `low_quality_documents` (list of `doc_id`, `doc_name`, `low_grade`): documents whose Docling `low_grade` is `poor`; present only when at least one is
 
 **Exceptions**
 
@@ -1660,6 +1663,11 @@ The flat configuration structure is still supported:
 - `chunk_sequence_number`
 - `start_index`
 - `chunked_content` (array of objects with `chunk`, `start_index`, and optional `summary` fields when summarization is configured)
+- `structure` inside each `chunked_content` object, when `chunk_type` is `hybrid`, the provider is local and the input has a `content_json` column: headings, elements with page boxes, tables as origin cells with header paths, key-value regions, list nesting and checkbox state, and per-page grades. `null` for rows without loadable `content_json`. See the [chunker readme](../operators/functional/chunker_readme.md#structure-from-content_json)
+
+**Execution Metadata**
+
+When at least one row has `content_json`: `structure_docs` (documents chunked from their Docling JSON) and `structure_unparsed_docs` (documents whose JSON could not be loaded; chunked from the document column without `structure`, one WARNING per transform call). Both are per transform call.
 
 **Exceptions**
 

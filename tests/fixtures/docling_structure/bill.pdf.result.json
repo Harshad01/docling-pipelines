@@ -1,0 +1,117 @@
+{
+ "document": {
+  "filename": "bill.pdf",
+  "md_content": "CITY ELECTRIC SUPPLY Bill number: BL-77120 Billing period: January 2025 Amount due: 84.50 EUR Pay before: 2025-02-20",
+  "json_content": {
+   "schema_name": "DoclingDocument",
+   "version": "1.11.0",
+   "name": "bill",
+   "origin": {
+    "mimetype": "application/pdf",
+    "binary_hash": 16094821328786359662,
+    "filename": "bill.pdf",
+    "uri": null
+   },
+   "furniture": {
+    "self_ref": "#/furniture",
+    "parent": null,
+    "children": [],
+    "content_layer": "furniture",
+    "meta": null,
+    "name": "_root_",
+    "label": "unspecified"
+   },
+   "body": {
+    "self_ref": "#/body",
+    "parent": null,
+    "children": [
+     {
+      "$ref": "#/texts/0"
+     }
+    ],
+    "content_layer": "body",
+    "meta": null,
+    "name": "_root_",
+    "label": "unspecified"
+   },
+   "groups": [],
+   "texts": [
+    {
+     "self_ref": "#/texts/0",
+     "parent": {
+      "$ref": "#/body"
+     },
+     "children": [],
+     "content_layer": "body",
+     "meta": null,
+     "label": "text",
+     "prov": [
+      {
+       "page_no": 1,
+       "bbox": {
+        "l": 82.0,
+        "t": 590.6666666666666,
+        "r": 310.0,
+        "b": 401.66666666666663,
+        "coord_origin": "BOTTOMLEFT"
+       },
+       "charspan": [
+        0,
+        116
+       ]
+      }
+     ],
+     "orig": "CITY ELECTRIC SUPPLY Bill number: BL-77120 Billing period: January 2025 Amount due: 84.50 EUR Pay before: 2025-02-20",
+     "text": "CITY ELECTRIC SUPPLY Bill number: BL-77120 Billing period: January 2025 Amount due: 84.50 EUR Pay before: 2025-02-20",
+     "formatting": null,
+     "hyperlink": null
+    }
+   ],
+   "pictures": [],
+   "tables": [],
+   "key_value_items": [],
+   "form_items": [],
+   "pages": {
+    "1": {
+     "size": {
+      "width": 595.0,
+      "height": 842.0
+     },
+     "image": null,
+     "page_no": 1
+    }
+   }
+  },
+  "html_content": null,
+  "text_content": null,
+  "doctags_content": null,
+  "doclang_content": "<doclang version=\"0.9\">\n  <text>\n    <location value=\"71\"/>\n    <location value=\"153\"/>\n    <location value=\"267\"/>\n    <location value=\"268\"/>\n    CITY ELECTRIC SUPPLY Bill number: BL-77120 Billing period: January 2025 Amount due: 84.50 EUR Pay before: 2025-02-20\n  </text>\n</doclang>"
+ },
+ "status": "success",
+ "errors": [],
+ "processing_time": 3.218390293070115,
+ "timings": {},
+ "confidence": {
+  "parse_score": null,
+  "layout_score": 0.8044248223304749,
+  "table_score": null,
+  "ocr_score": 0.993292,
+  "mean_score": 0.8988584111652373,
+  "low_score": 0.8138681812139511,
+  "mean_grade": "good",
+  "low_grade": "good",
+  "pages": {
+   "1": {
+    "parse_score": null,
+    "layout_score": 0.8044248223304749,
+    "table_score": null,
+    "ocr_score": 0.993292,
+    "mean_score": 0.8988584111652373,
+    "low_score": 0.8138681812139511,
+    "mean_grade": "good",
+    "low_grade": "good",
+    "pages": {}
+   }
+  }
+ }
+}

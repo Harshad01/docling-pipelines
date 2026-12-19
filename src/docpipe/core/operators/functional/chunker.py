@@ -11,6 +11,7 @@ from typing import Any, Literal, cast
 
 import pyarrow as pa
 from data_processing.utils import TransformUtils
+from docling_core.types.doc import DoclingDocument
 from langchain_core.documents import Document
 
 from docpipe.core.constants.constants import (
@@ -21,6 +22,7 @@ from docpipe.core.constants.constants import (
 )
 from docpipe.core.constants.operator_constants import OperatorConstants
 from docpipe.core.operators.abstract_operator import AbstractOperator, OperatorCategory
+from docpipe.core.operators.functional.chunk_structure import CHUNK_STRUCTURE_TYPE, ChunkStructure
 from docpipe.core.operators.functional.chunker_validator import ChunkerValidator
 from docpipe.core.operators.functional.summarization_service import SummarizationService
 from docpipe.core.operators.operator_utils import OperatorUtils
@@ -379,6 +381,18 @@ class ChunkerOperator(AbstractOperator):
                         OperatorConstants.Misc.INTERNAL_FEATURE,
                     ],
                     OperatorConstants.Misc.TYPE: OperatorConstants.Types.TYPE_INT64,
+                },
+                OperatorConstants.Columns.STRUCTURE: {
+                    OperatorConstants.Misc.NAME: "Chunk Structure",
+                    OperatorConstants.Config.DESCRIPTION: (
+                        "Docling structure of each chunk (headings, elements with pages and boxes, tables, regions, "
+                        "lists, checkboxes, page grades). Present only for local Docling chunking of rows that "
+                        "have content_json; null for the rest."
+                    ),
+                    OperatorConstants.Config.AVAILABLE_FOR_FILTER: False,
+                    OperatorConstants.Config.AVAILABLE_FOR_VECTOR_DB: False,
+                    OperatorConstants.Misc.TYPE: OperatorConstants.Types.TYPE_JSON,
+                    OperatorConstants.Misc.TAGS: [],
                 },
                 OperatorConstants.Columns.CHUNKED_CONTENT: {
                     OperatorConstants.Misc.NAME: "Chunked Content",
@@ -1140,7 +1154,14 @@ class ChunkerOperator(AbstractOperator):
             return OperatorUtils.doclang_to_markdown(content)
         return content
 
-    def _docling_split_text(self, *, content: str, doc_name: str | None = None) -> list[Document]:
+    def _docling_split_text(
+        self,
+        *,
+        content: str,
+        doc_name: str | None = None,
+        structured_document: DoclingDocument | None = None,
+        confidence: dict[str, Any] | None = None,
+    ) -> list[Document]:
         """
         Perform Docling-based chunking using HybridChunker.
 
@@ -1151,6 +1172,9 @@ class ChunkerOperator(AbstractOperator):
         Args:
             content: Text content to split into chunks
             doc_name: Optional document name for metadata
+            structured_document: The document loaded from `content_json`. When given, it is chunked instead of
+                `content` and each chunk carries its `structure` in the metadata.
+            confidence: The row's `docling_confidence`, used for the per-page grades in `structure`.
 
         Returns:
             List of Document objects, each containing a chunk of text with metadata
@@ -1166,8 +1190,9 @@ class ChunkerOperator(AbstractOperator):
             # Get the Docling chunker instance
             chunker = self._get_docling_chunker()
 
-            # Create DoclingDocument from DocLang or markdown content based on doc_format
-            if self.doc_format == OperatorConstants.DocFormat.DOCLANG:
+            if structured_document is not None:
+                docling_doc = structured_document
+            elif self.doc_format == OperatorConstants.DocFormat.DOCLANG:
                 docling_doc = self._create_docling_document_from_doclang(doclang_content=content, doc_name=doc_name)
             else:
                 docling_doc = self._create_docling_document_from_markdown(markdown_content=content, doc_name=doc_name)
@@ -1177,17 +1202,22 @@ class ChunkerOperator(AbstractOperator):
 
             # Convert chunks to LangChain Document format
             docs: list[Document] = []
+            emitted_table_refs: set[str] = set()
             for idx, chunk in enumerate(chunk_iter):
-                doc = Document(
-                    page_content=chunk.text,
-                    metadata={
-                        "start_index": getattr(chunk, "start_index", idx * self.chunk_size),
-                        "chunk_id": idx,
-                        "doc_name": doc_name,
-                        "token_count": len(chunk.text.split()),  # Approximate token count
-                    },
-                )
-                docs.append(doc)
+                chunk_metadata: dict[str, Any] = {
+                    "start_index": getattr(chunk, "start_index", idx * self.chunk_size),
+                    "chunk_id": idx,
+                    "doc_name": doc_name,
+                    "token_count": len(chunk.text.split()),  # Approximate token count
+                }
+                if structured_document is not None:
+                    chunk_metadata[OperatorConstants.Columns.STRUCTURE] = ChunkStructure.build(
+                        chunk=chunk,
+                        document=structured_document,
+                        confidence=confidence,
+                        emitted_table_refs=emitted_table_refs,
+                    )
+                docs.append(Document(page_content=chunk.text, metadata=chunk_metadata))
 
             logger.debug(
                 "Docling chunking created %s chunks",
@@ -1243,6 +1273,90 @@ class ChunkerOperator(AbstractOperator):
         if chunk_type == ChunkType.SEMANTIC.value:
             return self._semantic_split_text(prepared_text)
         raise DocpipeException(f"Invalid chunk type: {self.chunk_type}")
+
+    def _is_local_docling_chunking(self) -> bool:
+        return (
+            self.chunk_type.lower() == ChunkType.HYBRID.value
+            and self.provider != OperatorConstants.Processing.PROVIDER_DOCLING_SERVE
+        )
+
+    def _reads_structure(self, *, row: dict[str, Any]) -> bool:
+        """True when this row's chunks get a `structure` key: local Docling chunking and a `content_json` column."""
+        return self._is_local_docling_chunking() and OperatorConstants.Columns.CONTENT_JSON in row
+
+    def _split_document(
+        self, *, doc: dict[str, Any], content: str | None, doc_name: str, metadata: dict[str, Any]
+    ) -> list[Document]:
+        """Chunk the row's Docling JSON document when it has a loadable one, else the document column as before.
+
+        A JSON value that is present but empty or invalid counts as unloadable. The document column may be
+        blank when the JSON loads, because the JSON is then the only chunk source.
+        """
+        raw_json = doc.get(OperatorConstants.Columns.CONTENT_JSON) if self._reads_structure(row=doc) else None
+        structured_document = None
+        if raw_json is not None:
+            metadata.setdefault(Metrics.External.STRUCTURE_DOCS, 0)
+            metadata.setdefault(Metrics.External.STRUCTURE_UNPARSED_DOCS, 0)
+            structured_document = self._load_docling_json(raw_json=raw_json)
+
+        if structured_document is None:
+            if not content or not content.strip():
+                raise DocpipeException(
+                    f"The column '{self.doc_column}' exists but contains empty or whitespace-only content."
+                )
+            if raw_json is not None:
+                metadata[Metrics.External.STRUCTURE_UNPARSED_DOCS] += 1
+            return self._split_text(content=content, doc_name=doc_name)
+
+        chunks = self._docling_split_text(
+            content=content or "",
+            doc_name=doc_name,
+            structured_document=structured_document,
+            confidence=doc.get(OperatorConstants.Columns.DOCLING_CONFIDENCE),
+        )
+        metadata[Metrics.External.STRUCTURE_DOCS] += 1
+        return chunks
+
+    @staticmethod
+    def _load_docling_json(*, raw_json: str) -> DoclingDocument | None:
+        try:
+            return DoclingDocument.model_validate_json(raw_json)
+        except (ValueError, IndexError, AttributeError, KeyError, RuntimeError, TypeError):
+            # docling-core resolves internal refs during validation and raises these on broken refs.
+            return None
+
+    def _warn_about_unparsed_json(self, *, metadata: dict[str, Any]) -> None:
+        unparsed = metadata.get(Metrics.External.STRUCTURE_UNPARSED_DOCS, 0)
+        if unparsed:
+            logger.warning(
+                "%s document(s) have a content_json that cannot be loaded as a DoclingDocument; "
+                "they were chunked from the %s column and their chunks have no structure",
+                unparsed,
+                self.doc_column,
+                extra=self.common_log_arguments,
+            )
+
+    def _chunked_content_type(self) -> pa.DataType:
+        """Fixed type of inline `chunked_content` when the input has a `content_json` column."""
+        fields = [
+            pa.field(OperatorConstants.Columns.CHUNK, pa.string()),
+            pa.field(OperatorConstants.Columns.CHUNK_SEQUENCE_NUMBER, pa.int64()),
+            pa.field(OperatorConstants.Processing.START_INDEX, pa.int64()),
+        ]
+        if self.enable_summarization:
+            fields.append(pa.field(OperatorConstants.Columns.SUMMARY, pa.string()))
+        fields.append(pa.field(OperatorConstants.Columns.STRUCTURE, CHUNK_STRUCTURE_TYPE))
+        return pa.list_(pa.struct(fields))
+
+    def _set_typed_chunked_content(self, *, table: pa.Table, values: list[list[dict[str, Any]]]) -> pa.Table:
+        """Attach `chunked_content` with the fixed type, even when a batch has no chunks or no loadable JSON."""
+        chunked_type = self._chunked_content_type()
+        if OperatorConstants.Columns.CHUNKED_CONTENT in table.column_names:
+            table = table.drop_columns([OperatorConstants.Columns.CHUNKED_CONTENT])
+        return table.append_column(
+            pa.field(OperatorConstants.Columns.CHUNKED_CONTENT, chunked_type),
+            pa.chunked_array([pa.array(values, type=chunked_type)]),
+        )
 
     def _initialize_summarization(self, metadata: dict[str, Any]) -> bool:
         """
@@ -1309,21 +1423,27 @@ class ChunkerOperator(AbstractOperator):
             return False
 
     @staticmethod
-    def _build_chunk_dicts(*, chunks: list) -> list[dict[str, Any]]:
-        """Convert a list of Document chunks into the serialisable dict format."""
+    def _build_chunk_dicts(*, chunks: list, with_structure: bool = False) -> list[dict[str, Any]]:
+        """Convert a list of Document chunks into the serialisable dict format.
+
+        With `with_structure`, every chunk gets a `structure` key: its value, or None when the chunk has none.
+        """
         chunked_content: list[dict[str, Any]] = []
         for chunk_seq, chunk in enumerate(chunks):
-            chunked_content.append(
-                {
-                    OperatorConstants.Columns.CHUNK: chunk.page_content,
-                    OperatorConstants.Columns.CHUNK_SEQUENCE_NUMBER: chunk_seq,
-                    OperatorConstants.Processing.START_INDEX: chunk.metadata.get(
-                        OperatorConstants.Processing.START_INDEX, 0
-                    )
-                    if chunk.metadata
-                    else 0,
-                }
-            )
+            chunk_dict = {
+                OperatorConstants.Columns.CHUNK: chunk.page_content,
+                OperatorConstants.Columns.CHUNK_SEQUENCE_NUMBER: chunk_seq,
+                OperatorConstants.Processing.START_INDEX: chunk.metadata.get(
+                    OperatorConstants.Processing.START_INDEX, 0
+                )
+                if chunk.metadata
+                else 0,
+            }
+            if with_structure:
+                chunk_dict[OperatorConstants.Columns.STRUCTURE] = (
+                    chunk.metadata.get(OperatorConstants.Columns.STRUCTURE) if chunk.metadata else None
+                )
+            chunked_content.append(chunk_dict)
         return chunked_content
 
     def _apply_summarization(
@@ -1383,13 +1503,11 @@ class ChunkerOperator(AbstractOperator):
                     f"(3) a merge operator is using 'columns' merge type instead of 'rows'."
                 )
 
-            content: str = doc[self.doc_column]
-            if not content or (isinstance(content, str) and not content.strip()):
-                raise DocpipeException(
-                    f"The column '{self.doc_column}' exists but contains empty or whitespace-only content."
-                )
+            content: str | None = doc[self.doc_column]
             doc_name = str(doc.get(OperatorConstants.Misc.NAME, doc.get(OperatorConstants.Columns.ID, "")))
-            chunks: list[Document] = self._split_text(content=content, doc_name=doc_name)
+            chunks: list[Document] = self._split_document(
+                doc=doc, content=content, doc_name=doc_name, metadata=metadata
+            )
         except Exception as exc:
             logger.exception(
                 "An error occurred while creating chunking for the document %s : \n %s",
@@ -1410,7 +1528,7 @@ class ChunkerOperator(AbstractOperator):
             ).value
             return None
 
-        chunked_content = self._build_chunk_dicts(chunks=chunks)
+        chunked_content = self._build_chunk_dicts(chunks=chunks, with_structure=self._reads_structure(row=doc))
         self._apply_summarization(doc=doc, chunked_content=chunked_content, metadata=metadata)
         return chunked_content
 
@@ -1432,6 +1550,9 @@ class ChunkerOperator(AbstractOperator):
         Note:
             Removes original content column if retain_original_content is False
         """
+        has_inline_structure = (
+            self._is_local_docling_chunking() and OperatorConstants.Columns.CONTENT_JSON in table.column_names
+        )
         if chunked_content_column:
             # Check if memmap storage is enabled
             memmap_threshold = self.config.get(
@@ -1484,6 +1605,8 @@ class ChunkerOperator(AbstractOperator):
                     name=OperatorConstants.Columns.CHUNKED_CONTENT,
                     content=chunks_column_data,
                 )
+            elif has_inline_structure:
+                table = self._set_typed_chunked_content(table=table, values=chunked_content_column)
             else:
                 # Store chunks directly in table (original behavior)
                 table = TransformUtils.add_column(
@@ -1494,6 +1617,8 @@ class ChunkerOperator(AbstractOperator):
             logger.info(
                 "Added chunked_content column with %s total chunks", total_chunks, extra=self.common_log_arguments
             )
+        elif has_inline_structure:
+            table = self._set_typed_chunked_content(table=table, values=[])
 
         # If original content is not to be retained then drop the content column.
         if self.doc_column in table.column_names and not self.retain_original_content:
@@ -1529,6 +1654,7 @@ class ChunkerOperator(AbstractOperator):
 
         # Add total_chunks to metadata
         metadata[Metrics.External.TOTAL_CHUNKS] = total_chunks
+        self._warn_about_unparsed_json(metadata=metadata)
 
         # Remove failed rows and finalize table
         table = OperatorUtils.remove_rows(table=table, remove_row_idx=remove_row_idx)

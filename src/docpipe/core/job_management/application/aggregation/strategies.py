@@ -81,6 +81,11 @@ DEFAULT_STRATEGIES = {
     # (Most operator fields use LAST by default and don't need explicit entries)
     # Chunker operator
     Metrics.External.TOTAL_CHUNKS: AggregationStrategy.SUM,
+    Metrics.External.STRUCTURE_DOCS: AggregationStrategy.SUM,
+    Metrics.External.STRUCTURE_UNPARSED_DOCS: AggregationStrategy.SUM,
+    # Extract operator - low-quality input
+    Metrics.External.LOW_QUALITY_DOCS: AggregationStrategy.SUM,
+    Metrics.External.LOW_QUALITY_DOCUMENTS: AggregationStrategy.UNION,
     # SQL Filter operator
     Metrics.External.TOTAL_DOCS: AggregationStrategy.SUM,
     Metrics.External.DOCS_BEFORE_FILTER: AggregationStrategy.SUM,
