@@ -170,3 +170,35 @@ class TestHeadingHierarchyOption:
         )
 
         assert adapter.heading_hierarchy is True
+
+
+@pytest.mark.unit
+class TestRequestedJsonMustBeAValidDocument:
+    @pytest.mark.parametrize("exported", [{}, {"name": "x", "version": "9.0.0"}], ids=["empty", "incompatible"])
+    def test_library_export_that_is_not_a_docling_document_fails_the_document(self, exported):
+        with patch.object(DoclingDocument, "export_to_dict", return_value=exported):
+            result = _extract(converter=_converter(document=load_document("invoice.pdf")), formats=["json"])
+
+        assert result[SUCCESS] is False
+        assert "not a valid DoclingDocument" in result[ERROR]
+        assert result[OperatorConstants.Extraction.RETRYABLE_ARTIFACT_FAILURE] is True
+        assert JSON_COLUMN not in result
+
+    def test_library_export_error_is_flagged_retryable(self):
+        with patch.object(DoclingDocument, "export_to_dict", side_effect=RuntimeError("cannot serialize")):
+            result = _extract(converter=_converter(document=load_document("invoice.pdf")), formats=["json"])
+
+        assert result[OperatorConstants.Extraction.RETRYABLE_ARTIFACT_FAILURE] is True
+
+    @pytest.mark.parametrize("exported", [{}, RuntimeError("cannot serialize")], ids=["empty", "error"])
+    def test_plain_text_file_with_unusable_json_fails_the_document(self, exported):
+        patched = (
+            patch.object(DoclingDocument, "export_to_dict", side_effect=exported)
+            if isinstance(exported, Exception)
+            else patch.object(DoclingDocument, "export_to_dict", return_value=exported)
+        )
+        with patched:
+            result = _extract(converter=MagicMock(), formats=["json"], name="notes.txt")
+
+        assert result[SUCCESS] is False
+        assert result[OperatorConstants.Extraction.RETRYABLE_ARTIFACT_FAILURE] is True

@@ -18,8 +18,7 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 import requests
-from docling_core.types.doc import DoclingDocument
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel
 
 from docpipe.core.constants.operator_constants import OperatorConstants
 from docpipe.core.operators.docling_confidence import from_serve_response
@@ -354,7 +353,11 @@ class DoclingServeAdapter(TextExtractionPort):
                     raw=document.get(OperatorConstants.Extraction.DOCLING_SERVE_JSON_CONTENT)
                 )
             except ValueError as json_error:
-                return self._failure(error=f"docling-serve response for {file_path}: {json_error}"), [], {}
+                return (
+                    OperatorUtils.retryable_artifact_failure(error=f"docling-serve response for {file_path}: {json_error}"),
+                    [],
+                    {},
+                )
             formats_generated.append(json_format)
             logger.info("Generated %s format for %s", json_format, file_path)
 
@@ -423,7 +426,9 @@ class DoclingServeAdapter(TextExtractionPort):
 
             uri = artifact.get("uri", "")
             if not uri:
-                logger.warning("v2 artifact '%s' has no URI for %s", artifact_type, file_path)
+                logger.warning(
+                    "v2 artifact '%s' has no URI for %s", artifact_type, file_path, extra=self.common_log_arguments
+                )
                 if fmt == primary_format:
                     primary_error = f"the '{artifact_type}' artifact has no URI"
                 elif fmt == json_format:
@@ -436,11 +441,19 @@ class DoclingServeAdapter(TextExtractionPort):
                 resp.raise_for_status()
                 content: str = resp.text
             except Exception as fetch_err:
-                logger.warning("Failed to fetch v2 artifact '%s' for %s: %s", artifact_type, file_path, fetch_err)
+                # The raw error carries the presigned URL, so only its kind goes to logs and run metadata.
+                reason = self._fetch_failure_reason(error=fetch_err)
+                logger.warning(
+                    "Failed to fetch v2 artifact '%s' for %s: %s",
+                    artifact_type,
+                    file_path,
+                    reason,
+                    extra=self.common_log_arguments,
+                )
                 if fmt == primary_format:
                     primary_error = f"the '{artifact_type}' artifact could not be fetched: {fetch_err}"
                 elif fmt == json_format:
-                    json_error = f"the '{artifact_type}' artifact could not be fetched: {fetch_err}"
+                    json_error = f"the '{artifact_type}' artifact could not be fetched: {reason}"
                 continue
 
             if fmt == primary_format:
@@ -475,9 +488,16 @@ class DoclingServeAdapter(TextExtractionPort):
 
         if json_format in self.additional_formats and json_format not in formats_generated:
             reason = json_error or "the server returned no JSON"
-            logger.warning("Requested JSON is unusable in the v2 response for %s: %s", file_path, reason)
+            logger.warning(
+                "Requested JSON is unusable in the v2 response for %s: %s",
+                file_path,
+                reason,
+                extra=self.common_log_arguments,
+            )
             return (
-                self._failure(error=f"docling-serve v2 response for {file_path} has no usable JSON: {reason}"),
+                OperatorUtils.retryable_artifact_failure(
+                    error=f"docling-serve v2 response for {file_path} has no usable JSON: {reason}"
+                ),
                 formats_generated,
             )
 
@@ -569,31 +589,15 @@ class DoclingServeAdapter(TextExtractionPort):
 
     @staticmethod
     def _docling_json_text(*, raw: Any) -> str:
-        """Return the Docling JSON as text once it is known to be a valid `DoclingDocument`.
+        """Return the checked Docling JSON as text. Raises ValueError with the reason when it is unusable."""
+        return json.dumps(OperatorUtils.validated_docling_json(raw=raw), indent=2)
 
-        Args:
-            raw: The JSON object (v1) or the JSON artifact body (v2); None when the server sent none.
-
-        Raises:
-            ValueError: With the reason when the JSON is missing, malformed or not a `DoclingDocument`.
-        """
-        if raw is None:
-            raise ValueError("the server returned no JSON")
-        document = raw
-        if isinstance(raw, str):
-            try:
-                document = json.loads(raw)
-            except json.JSONDecodeError as error:
-                raise ValueError(f"the JSON is malformed: {error}") from error
-        try:
-            DoclingDocument.model_validate(document)
-        except ValidationError as error:
-            problems = "; ".join(
-                f"{'.'.join(str(part) for part in problem['loc']) or 'document'}: {problem['msg']}"
-                for problem in error.errors(include_url=False, include_input=False, include_context=False)[:3]
-            )
-            raise ValueError(f"the JSON is not a valid DoclingDocument ({problems})") from error
-        return json.dumps(document, indent=2)
+    @staticmethod
+    def _fetch_failure_reason(*, error: Exception) -> str:
+        """Name why an artifact fetch failed without the URL or any other text of the raw error."""
+        response = getattr(error, "response", None)
+        status = getattr(response, "status_code", None)
+        return f"HTTP {status}" if status else type(error).__name__
 
     @staticmethod
     def _failure(*, error: str) -> dict[str, Any]:

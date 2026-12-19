@@ -1676,6 +1676,63 @@ class OperatorUtils:
         return output_table.set_column(col_idx, col_name, original_table[col_name])
 
     @staticmethod
+    def validated_docling_json(*, raw: Any) -> dict[str, Any]:
+        """Return the Docling JSON as a dict once it is known to be a valid `DoclingDocument`.
+
+        Args:
+            raw: The JSON object, or its text; None when no JSON was produced.
+
+        Raises:
+            ValueError: With the reason when the JSON is missing, malformed or not a `DoclingDocument`.
+        """
+        from docling_core.types.doc import DoclingDocument
+        from pydantic import ValidationError
+
+        if raw is None:
+            raise ValueError("the server returned no JSON")
+        document = raw
+        if isinstance(raw, str):
+            try:
+                document = json.loads(raw)
+            except json.JSONDecodeError as error:
+                raise ValueError(f"the JSON is malformed: {error}") from error
+        try:
+            DoclingDocument.model_validate(document)
+        except ValidationError as error:
+            problems = "; ".join(
+                f"{'.'.join(str(part) for part in problem['loc']) or 'document'}: {problem['msg']}"
+                for problem in error.errors(include_url=False, include_input=False, include_context=False)[:3]
+            )
+            raise ValueError(f"the JSON is not a valid DoclingDocument ({problems})") from error
+        return document
+
+    @staticmethod
+    def export_requested_json(*, doc: Any) -> str:
+        """Export a DoclingDocument as the `content_json` text, checking that the export is a valid document.
+
+        Raises:
+            ValueError: With the reason when the export fails or is not a valid `DoclingDocument`.
+        """
+        try:
+            exported = doc.export_to_dict()
+        except Exception as error:
+            raise ValueError(f"the export failed: {error}") from error
+        return json.dumps(OperatorUtils.validated_docling_json(raw=exported))
+
+    @staticmethod
+    def retryable_artifact_failure(*, error: str) -> dict[str, Any]:
+        """Return a failed extraction result for a requested artifact that can be produced again.
+
+        The flag keeps the document out of the permanent-failure list, so the next incremental run retries it.
+        """
+        return {
+            OperatorConstants.Extraction.SUCCESS: False,
+            OperatorConstants.Extraction.ERROR: error,
+            OperatorConstants.Columns.DOC_COLUMN_DEFAULT: None,
+            OperatorConstants.Extraction.RETRYABLE_ARTIFACT_FAILURE: True,
+        }
+
+    @staticmethod
     def _export_docling_formats(
         *,
         doc: Any,
@@ -1790,10 +1847,19 @@ class OperatorUtils:
 
                 doc = DoclingDocument(name=Path(file_path).name)
                 doc.add_text(label=DocItemLabel.TEXT, text=raw_text)
+                json_format = OperatorConstants.Extraction.OUTPUT_FORMAT_JSON
+                if json_format in additional_formats:
+                    try:
+                        result[OperatorConstants.Columns.CONTENT_JSON] = OperatorUtils.export_requested_json(doc=doc)
+                    except ValueError as json_error:
+                        logger.error("Failed to export the requested JSON format for %s: %s", file_path, json_error)
+                        return OperatorUtils.retryable_artifact_failure(
+                            error=f"Failed to export the requested JSON format: {json_error}"
+                        )
                 result.update(
                     OperatorUtils._export_docling_formats(
                         doc=doc,
-                        additional_formats=additional_formats,
+                        additional_formats=[fmt for fmt in additional_formats if fmt != json_format],
                         file_path=file_path,
                     )
                 )
@@ -1944,14 +2010,14 @@ class OperatorUtils:
             if json_format in additional_formats:
                 # The Docling JSON is the structure source for the chunker, so a failed export fails the document.
                 try:
-                    content_dict[OperatorConstants.Columns.CONTENT_JSON] = json.dumps(result.document.export_to_dict())
-                except Exception as e:
-                    logger.error("Failed to export the requested JSON format for %s: %s", file_path, e)
-                    return {
-                        OperatorConstants.Extraction.SUCCESS: False,
-                        OperatorConstants.Extraction.ERROR: f"Failed to export the requested JSON format: {e}",
-                        OperatorConstants.Columns.DOC_COLUMN_DEFAULT: None,
-                    }
+                    content_dict[OperatorConstants.Columns.CONTENT_JSON] = OperatorUtils.export_requested_json(
+                        doc=result.document
+                    )
+                except ValueError as json_error:
+                    logger.error("Failed to export the requested JSON format for %s: %s", file_path, json_error)
+                    return OperatorUtils.retryable_artifact_failure(
+                        error=f"Failed to export the requested JSON format: {json_error}"
+                    )
                 formats_generated.append(json_format)
 
             other_formats = [fmt for fmt in additional_formats if fmt != json_format]

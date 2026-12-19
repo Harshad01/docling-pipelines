@@ -4,6 +4,7 @@
 """Tests for the Docling confidence mapping and the `docling_confidence` column type."""
 
 import math
+from types import SimpleNamespace
 
 import pyarrow as pa
 import pytest
@@ -124,3 +125,32 @@ class TestRecordLowQualityDocument:
 
         assert Metrics.External.LOW_QUALITY_DOCS not in metadata
         assert Metrics.External.LOW_QUALITY_DOCUMENTS not in metadata
+
+
+class TestUnusableValuesNeverRaise:
+    @pytest.mark.parametrize("value", ["abc", [1], {"a": 1}, math.inf, -math.inf, math.nan])
+    def test_serve_score_that_is_not_a_finite_number_becomes_null(self, value):
+        confidence = from_serve_response(confidence={"mean_grade": "good", "layout_score": value})
+
+        assert confidence["layout_score"] is None
+        assert confidence["mean_grade"] == "good"
+
+    def test_serve_confidence_with_garbled_pages_keeps_the_rest(self):
+        confidence = from_serve_response(
+            confidence={"low_grade": "fair", "pages": {"1": "x", "2": {"low_grade": "good"}}}
+        )
+
+        assert [(page["page_no"], page["low_grade"]) for page in confidence["pages"]] == [(1, None), (2, "good")]
+
+    @pytest.mark.parametrize("pages", ["garbled", ["x"], 5])
+    def test_serve_pages_that_are_not_a_map_give_an_empty_list(self, pages):
+        assert from_serve_response(confidence={"low_grade": "fair", "pages": pages})["pages"] == []
+
+    def test_library_report_with_a_text_score_keeps_the_conversion(self):
+        page = SimpleNamespace(parse_score="bad", ocr_score=0.5, low_grade="good")
+        report = SimpleNamespace(pages={1: page, "x": page}, mean_score=math.nan)
+
+        confidence = from_library_report(report=report)
+
+        assert [(p["page_no"], p["parse_score"], p["ocr_score"]) for p in confidence["pages"]] == [(1, None, 0.5)]
+        assert confidence["mean_score"] is None

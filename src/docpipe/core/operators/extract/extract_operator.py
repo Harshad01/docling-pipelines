@@ -144,7 +144,7 @@ from docpipe.exceptions.docpipe_exceptions import FlowExecutionFailedException
 from docpipe.utils.data.transform import TransformUtils
 from docpipe.utils.infrastructure.logging import get_logger
 from docpipe.utils.operators.config_validation import validate_config_from_metadata
-from docpipe.utils.operators.non_recoverable_utils import is_non_recoverable_error, process_non_recoverable_errors
+from docpipe.utils.operators.non_recoverable_utils import is_non_recoverable_result, process_non_recoverable_errors
 
 logger: logging.Logger = get_logger()
 
@@ -1108,7 +1108,7 @@ class ExtractOperator(AbstractOperator):  # type: ignore[misc]
                     # ---- Text extraction failed ----
                     error_msg = result.get(OperatorConstants.Extraction.ERROR, "Unknown error")
 
-                    if is_non_recoverable_error(error_msg):
+                    if is_non_recoverable_result(result=result):
                         non_recoverable_doc_ids.append(idx)
                         error_msg = (
                             f"{error_msg}. This document will not be processed in future "

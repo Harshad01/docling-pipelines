@@ -41,11 +41,15 @@ DOCLING_CONFIDENCE_TYPE = pa.struct(
 
 
 def _clean_score(*, value: Any) -> float | None:
-    """Return the score as a float, or None when it is absent or NaN."""
-    if value is None:
+    """Return the score as a float, or None when it is absent, NaN, infinite or not a number.
+
+    The confidence is optional metadata, so a value that cannot be used must not fail a good conversion.
+    """
+    try:
+        score = float(value)
+    except (TypeError, ValueError):
         return None
-    score = float(value)
-    return None if math.isnan(score) else score
+    return score if math.isfinite(score) else None
 
 
 def _grade_name(*, grade: Any) -> str | None:
@@ -55,6 +59,8 @@ def _grade_name(*, grade: Any) -> str | None:
 
 def _map_scores(*, scores: dict[str, Any]) -> dict[str, Any]:
     """Pick the grade and score fields shared by a document and a page."""
+    if not isinstance(scores, dict):
+        scores = {}
     return {
         **{name: _grade_name(grade=scores.get(name)) for name in _GRADE_FIELDS},
         **{name: _clean_score(value=scores.get(name)) for name in _SCORE_FIELDS},
@@ -69,9 +75,13 @@ def from_library_report(*, report: Any) -> dict[str, Any] | None:
     def as_dict(item: Any) -> dict[str, Any]:
         return {name: getattr(item, name, None) for name in (*_GRADE_FIELDS, *_SCORE_FIELDS)}
 
-    pages = [
-        {"page_no": int(page_no), **_map_scores(scores=as_dict(page))} for page_no, page in sorted(report.pages.items())
-    ]
+    pages = []
+    for page_no, page in getattr(report, "pages", {}).items():
+        try:
+            pages.append({"page_no": int(page_no), **_map_scores(scores=as_dict(page))})
+        except (TypeError, ValueError):
+            logger.warning("Skipping Docling confidence for page key %r: not an integer", page_no)
+    pages.sort(key=lambda page: page["page_no"])
     return {**_map_scores(scores=as_dict(report)), "pages": pages}
 
 
@@ -81,13 +91,14 @@ def from_serve_response(*, confidence: dict[str, Any] | None) -> dict[str, Any] 
     Page keys arrive as JSON strings ("1", "2"). An older server sends no `pages` map, which gives
     an empty `pages` list; a page key that is not an integer is skipped with a warning.
     """
-    if not confidence:
+    if not confidence or not isinstance(confidence, dict):
         return None
+    page_map = confidence.get("pages")
     pages = []
-    for key, page in (confidence.get("pages") or {}).items():
+    for key, page in (page_map.items() if isinstance(page_map, dict) else ()):
         try:
             page_no = int(key)
-        except ValueError:
+        except (TypeError, ValueError):
             logger.warning("Skipping docling-serve confidence for page key %r: not an integer", key)
             continue
         pages.append({"page_no": page_no, **_map_scores(scores=page)})

@@ -821,6 +821,9 @@ class OperatorConstants:
         SEMANTIC_LABEL: Final[str] = "semantic_label"
         STATUS: Final[str] = "status"
         SUCCESS: Final[str] = "success"
+        # Set on a failed result whose cause is a requested artifact (the Docling JSON) that can be produced
+        # again, so the document is retried on the next incremental run whatever the error text says.
+        RETRYABLE_ARTIFACT_FAILURE: Final[str] = "retryable_artifact_failure"
 
         # Extraction Configuration
         KEY: Final[str] = "key"

@@ -26,7 +26,7 @@ from docpipe.core.operators.functional.doc_id_hash import DocIdHashOperator
 from docpipe.core.operators.operator_utils import OperatorUtils, format_failed_docs_summary
 from docpipe.utils.data.transform import TransformUtils
 from docpipe.utils.infrastructure.logging import get_logger
-from docpipe.utils.operators.non_recoverable_utils import is_non_recoverable_error, process_non_recoverable_errors
+from docpipe.utils.operators.non_recoverable_utils import is_non_recoverable_result, process_non_recoverable_errors
 
 logger: logging.Logger = get_logger()
 
@@ -609,7 +609,7 @@ class TextExtractionPort(ABC):
         error_message = result.get(OperatorConstants.Extraction.ERROR, "Unknown error")
 
         # Check if error is non-recoverable (password-protected, corrupted, etc.)
-        if is_non_recoverable_error(error_message):
+        if is_non_recoverable_result(result=result):
             non_recoverable_doc_ids.append(idx)
             # Enhance error message to indicate document won't be reprocessed
             error_message = f"{error_message}. This document will not be processed in future flow executions unless the document is modified."

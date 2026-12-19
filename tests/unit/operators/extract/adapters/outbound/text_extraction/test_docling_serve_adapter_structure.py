@@ -275,3 +275,69 @@ class TestHeadingHierarchyRequest:
         assert result[SUCCESS] is False
         assert "do_pdf_heading_hierarchy" in result[ERROR]
         assert client_class.return_value.process_document.call_count == 1
+
+
+@pytest.mark.unit
+class TestUnusableOptionalAndSensitiveData:
+    @patch(CLIENT)
+    def test_unusable_confidence_values_do_not_fail_a_valid_conversion(self, client_class):
+        response = load_result("invoice.pdf")
+        response["confidence"]["layout_score"] = "not a number"
+        response["confidence"]["parse_score"] = float("inf")
+        response["confidence"]["pages"] = {"1": "garbled", "2": {"low_grade": "good", "ocr_score": [1]}}
+        client_class.return_value.process_document.return_value = response
+
+        result = _adapter(formats=["json"]).extract_single_document(file_path="invoice.pdf", binary_content=b"pdf")
+
+        assert result[SUCCESS] is True
+        confidence = result[CONFIDENCE_COLUMN]
+        assert confidence["layout_score"] is None
+        assert confidence["parse_score"] is None
+        assert [(page["page_no"], page["ocr_score"]) for page in confidence["pages"]] == [(1, None), (2, None)]
+
+    @patch(CLIENT)
+    @patch(REQUESTS_GET)
+    def test_fetch_failure_names_the_kind_but_not_the_presigned_url(self, get, client_class):
+        signed = "http://s3/doc.json?X-Amz-Signature=abc123"  # pragma: allowlist secret
+        client_class.return_value.process_document.return_value = _v2_response(json_uri=signed)
+        get.side_effect = _serve_bodies({"http://s3/doc.md": "# md"})
+
+        with patch(f"{ADAPTER_MODULE}.logger") as logger:
+            result = _adapter(formats=["json"]).extract_single_document(file_path="doc.pdf", binary_content=b"pdf")
+
+        logged = " ".join(str(call) for call in logger.warning.call_args_list)
+        for text in (result[ERROR], logged):
+            assert "X-Amz-Signature" not in text
+            assert "s3/doc.json" not in text
+        assert "could not be fetched: RequestException" in result[ERROR]
+
+    @patch(CLIENT)
+    @patch(REQUESTS_GET)
+    def test_new_warnings_carry_the_job_log_context(self, get, client_class):
+        client_class.return_value.process_document.return_value = _v2_response(json_uri="")
+        get.side_effect = _serve_bodies({"http://s3/doc.md": "# md"})
+        adapter = DoclingServeAdapter(
+            config={
+                "additional_formats": ["json"],
+                "docling_serve_config": {"base_url": "http://serve"},
+                "common_log_arguments": {"job_id": "job-1"},
+            }
+        )
+
+        with patch(f"{ADAPTER_MODULE}.logger") as logger:
+            adapter.extract_single_document(file_path="doc.pdf", binary_content=b"pdf")
+
+        assert logger.warning.call_count >= 2
+        assert all(call.kwargs.get("extra") == {"job_id": "job-1"} for call in logger.warning.call_args_list)
+
+    @pytest.mark.parametrize("response_json", [None, "{not json", {"name": "x", "version": "9.0.0"}])
+    @patch(CLIENT)
+    def test_unusable_json_is_flagged_as_a_retryable_artifact_failure(self, client_class, response_json):
+        response = load_result("invoice.pdf")
+        response["document"]["json_content"] = response_json
+        client_class.return_value.process_document.return_value = response
+
+        result = _adapter(formats=["json"]).extract_single_document(file_path="invoice.pdf", binary_content=b"pdf")
+
+        assert result[SUCCESS] is False
+        assert result[OperatorConstants.Extraction.RETRYABLE_ARTIFACT_FAILURE] is True

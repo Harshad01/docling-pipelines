@@ -69,6 +69,16 @@ def is_non_recoverable_error(error_message: str) -> bool:
     return any(pattern in error_lower for pattern in non_recoverable_keywords)
 
 
+def is_non_recoverable_result(*, result: dict) -> bool:
+    """Return True when a failed extraction result is a permanent failure that must not be retried.
+
+    A result flagged as a retryable artifact failure is never permanent, whatever its error text says.
+    """
+    if result.get(OperatorConstants.Extraction.RETRYABLE_ARTIFACT_FAILURE):
+        return False
+    return is_non_recoverable_error(result.get(OperatorConstants.Extraction.ERROR, ""))
+
+
 def extract_non_recoverable_rows(*, table: pa.Table, non_recoverable_doc_ids: list[int]) -> pa.Table:
     """
     Extract row data for non-recoverable error documents.
