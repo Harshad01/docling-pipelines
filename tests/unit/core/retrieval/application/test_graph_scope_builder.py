@@ -183,6 +183,15 @@ class TestTargets:
             ("file", "warehouse"): ["d"],
         }
 
+    def test_an_empty_connection_label_is_not_folded_into_default(self) -> None:
+        store = _store(a={"d1": "h1"}, b={"d2": "h2"})
+        derivatives = [_derivative("a", stores=[_graph(connection="")]), _derivative("b", stores=[_graph()])]
+
+        envelope = _build(store, *derivatives)
+
+        targets = {item.connection: [g.set_id for g in item.scope.grants] for item in envelope.items}
+        assert targets == {"": ["a"], "default": ["b"]}
+
     def test_non_retrievable_graph_is_skipped_and_never_listed(self) -> None:
         store = _store(a={"d1": "h1"})
 

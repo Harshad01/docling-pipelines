@@ -8,7 +8,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import NamedTuple
 
-from docpipe.core.assets.derivatives.domain.models.derivative import AclState, DocumentSetDerivative
+from docpipe.core.assets.derivatives.domain.models.derivative import (
+    AclState,
+    DocumentSetDerivative,
+    effective_graph_connection,
+)
 from docpipe.core.assets.derivatives.domain.ports.derivative_resolver import DerivativeResolverPort
 from docpipe.core.operators.graph.domain.ports.library_membership import (
     LibraryMembershipPort,
@@ -27,7 +31,6 @@ from docpipe.core.operators.graph.domain.read_contract import (
 from docpipe.core.retrieval.application.caller_access import caller_is_listed
 from docpipe.exceptions.docpipe_exceptions import DocpipeException
 
-DEFAULT_CONNECTION = "default"
 _KNOWN_ACL_STATES = (AclState.PROTECTED, AclState.UNPROTECTED)
 
 
@@ -175,7 +178,7 @@ class GraphScopeBuilder:
             for store in derivative.graph_stores:
                 if not store.retrievable:
                     continue
-                key = _TargetKey(store.backend, store.connection or DEFAULT_CONNECTION, store.namespace)
+                key = _TargetKey(store.backend, effective_graph_connection(store.connection), store.namespace)
                 members = targets.setdefault(key, [])
                 if not members or members[-1] is not derivative:
                     members.append(derivative)
