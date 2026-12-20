@@ -23,17 +23,18 @@ from docpipe.core.operators.graph.domain.models import DISPOSITION_ACCEPTED, DIS
 
 REASON_ALIAS_UNPROVED = "alias_unproved"
 REASON_ALIAS_CONFLICT = "alias_conflict"
+REASON_ALIAS_MATCHES_ENTITY = "alias_matches_entity"
 REASON_QUOTE_NOT_FOUND = "quote_not_found"
 # A defined term such as "Lessor" is judged a label by admission; only the other drops make a bad short name.
 _USABLE_SHORT_NAME_DROP = "label"
-# A short name is defined when the quote sets it off in quotation marks or brackets, right after the full name.
-_DEFINITION_INTRO = (
+# Explicit definition phrases prove an alias even when the short name resembles another company name.
+_STRONG_DEFINITION_INTRO = (
     r"(?:(?:hereinafter|hereafter|herein)(?:\s+referred\s+to\s+as)?"
     r"|referred\s+to\s+as"
     r"|also\s+known\s+as"
-    r"|or"
     r"|nachfolgend)\s+"
 )
+_OR_DEFINITION_INTRO = r"or\s+"
 _CASED_OR_NUMERIC = frozenset({"Lu", "Ll", "Lt", "Nd"})
 _DELIMITERS = (
     ('"', '"'),
@@ -164,11 +165,19 @@ def _party_roles(*, index: EntityIndex, parties: list[PartyClaim]) -> dict[str, 
 def _resolve_aliases(
     *, index: EntityIndex, document_id: str, claims: list[AliasClaim], admission: AdmissionResult
 ) -> None:
-    """Resolve every alias claim to an admitted entity, flagging the ones the quote does not prove."""
+    """Resolve every alias claim to an admitted entity, flagging unproved or colliding ones."""
+    # Build from all admitted entity names upfront so line order cannot hide a collision.
+    entity_owners: dict[str, set[str]] = defaultdict(set)
+    for entity_id, surfaces in index.surfaces.items():
+        for surface in surfaces:
+            entity_owners[normalize_name(surface)].add(entity_id)
+
     resolved: list[tuple[AliasClaim, MentionGroup | None, list[str]]] = []
     for claim in claims:
         group = index.entity_of(ref=claim.ref)
         reasons = _alias_problems(claim=claim, group=group, admission=admission)
+        if group is not None and entity_owners.get(normalize_name(claim.short_name), set()) - {group.entity_id}:
+            reasons.append(REASON_ALIAS_MATCHES_ENTITY)
         if (
             group is None
             and index.groups_by_ref.get(claim.ref) is not None
@@ -228,14 +237,32 @@ def _is_defined(*, quote: str, full_name: str, short_name: str) -> bool:
     """Recognize a delimited short name directly after the full name or an explicit introductory phrase."""
     full = r"\s+".join(re.escape(word) for word in full_name.split())
     name = r"\s+".join(re.escape(word) for word in short_name.split())
-    intro = rf"(?:{_DEFINITION_INTRO})?(?:the\s+)?"
-    lead_in = rf"\s*(?:\(\s*{intro}|,\s*{intro}|)"
+    # Bare comma and "or" shapes match a sibling company name like "Acme Labs" for "Acme Holding".
+    if _looks_like_sibling_name(full_name=full_name, short_name=short_name):
+        lead_in = (
+            rf"\s*(?:\(\s*(?:{_STRONG_DEFINITION_INTRO})?(?:the\s+)?"
+            rf"|,\s*{_STRONG_DEFINITION_INTRO}(?:the\s+)?|)"
+        )
+    else:
+        any_intro = rf"(?:{_STRONG_DEFINITION_INTRO}|{_OR_DEFINITION_INTRO})?(?:the\s+)?"
+        lead_in = rf"\s*(?:\(\s*{any_intro}|,\s*{any_intro}|)"
     for a, b in _DELIMITERS:
         pattern = re.compile(rf"{full}{lead_in}{re.escape(a)}\s*{name}\s*{re.escape(b)}", re.IGNORECASE)
         for match in pattern.finditer(quote):
             if match.start() == 0 or not _joins_word(quote[match.start() - 1]):
                 return True
     return False
+
+
+def _looks_like_sibling_name(*, full_name: str, short_name: str) -> bool:
+    """Return True when a multi-word short name reuses a word from `full_name` and adds a capitalized word."""
+    full_words = set(re.findall(r"\w+", normalize_name(full_name)))
+    short_tokens = re.findall(r"\w+", short_name)
+    if len(short_tokens) < 2:
+        return False
+    shares_word = any(normalize_name(token) in full_words for token in short_tokens)
+    adds_capitalized = any(token[0].isupper() and normalize_name(token) not in full_words for token in short_tokens)
+    return shares_word and adds_capitalized
 
 
 def _joins_word(char: str) -> bool:

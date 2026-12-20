@@ -386,7 +386,10 @@ class TestAliases:
         rows, _ = run(make_operator(port), row)
 
         alias = rows[0]["kg_aliases"][0]
-        assert (alias["disposition"], alias["flag_reasons"]) == ("flagged", ["alias_unproved"])
+        assert (alias["disposition"], alias["flag_reasons"]) == (
+            "flagged",
+            ["alias_unproved", "alias_matches_entity"],
+        )
 
     @pytest.mark.parametrize(
         "quote",
@@ -498,6 +501,126 @@ class TestAliases:
         rows, _ = run(make_operator(port), row)
 
         assert rows[0]["kg_aliases"][0]["disposition"] == "accepted"
+
+    @pytest.mark.parametrize(
+        ("quote", "full_name", "short_name"),
+        [
+            ('Acme Holding, or "Acme Labs"', "Acme Holding", "Acme Labs"),
+            ('Acme Holding (or "Acme Labs")', "Acme Holding", "Acme Labs"),
+            ('Acme Holding, "Acme Labs", and Beta Ltd sign', "Acme Holding", "Acme Labs"),
+            ('Acme Holding, "Acme Labs", signs', "Acme Holding", "Acme Labs"),
+            ('Acme, Inc., or "Acme Labs"', "Acme, Inc.", "Acme Labs"),
+        ],
+    )
+    def test_weak_alias_shape_rejects_sibling_company_name(self, quote, full_name, short_name):
+        row = lease_row()
+        row["chunked_content"][0]["chunk"] = quote
+        answer = (
+            f'ENTITY|e1|4|{full_name}|company|"{quote}"\n'
+            f'ALIAS|e1|4|{short_name}|{full_name}|"{quote}"\nNONE|4\nNONE|5\nEND\n'
+        )
+        port = lease_port(extraction=lambda user: answer, admission=keep_every_name)
+
+        rows, _ = run(make_operator(port), row)
+
+        alias = rows[0]["kg_aliases"][0]
+        assert (alias["disposition"], alias["flag_reasons"]) == ("flagged", ["alias_unproved"])
+
+    @pytest.mark.parametrize(
+        ("quote", "full_name", "short_name", "decision"),
+        [
+            ('Acme Corp, "Lessor", signs', "Acme Corp", "Lessor", "DROP|label"),
+            ('Acme Corp ("Lessor")', "Acme Corp", "Lessor", "DROP|label"),
+            ('Acme Corp (hereinafter "Lessor")', "Acme Corp", "Lessor", "DROP|label"),
+            ('Acme Corp (hereafter "Lessor")', "Acme Corp", "Lessor", "DROP|label"),
+            ('Acme Corp (referred to as "Lessor")', "Acme Corp", "Lessor", "DROP|label"),
+            ('Acme Corp (also known as "Acme")', "Acme Corp", "Acme", None),
+            ('Acme GmbH (nachfolgend "Vermieter")', "Acme GmbH", "Vermieter", "DROP|label"),
+            ('Acme Corp, or "Acme", signs', "Acme Corp", "Acme", None),
+            ('Acme International Corp, "Acme Corp", signs', "Acme International Corp", "Acme Corp", None),
+            ('Acme Holding, hereinafter "Acme Labs"', "Acme Holding", "Acme Labs", None),
+        ],
+    )
+    def test_defined_terms_and_word_subsets_stay_accepted(self, quote, full_name, short_name, decision):
+        row = lease_row()
+        row["chunked_content"][0]["chunk"] = quote
+        answer = (
+            f'ENTITY|e1|4|{full_name}|company|"{quote}"\n'
+            f'ALIAS|e1|4|{short_name}|{full_name}|"{quote}"\nNONE|4\nNONE|5\nEND\n'
+        )
+        admission = decide_names(**{short_name: decision}) if decision else keep_every_name
+        port = lease_port(extraction=lambda user: answer, admission=admission)
+
+        rows, _ = run(make_operator(port), row)
+
+        assert rows[0]["kg_aliases"][0]["disposition"] == "accepted"
+
+    @pytest.mark.parametrize(
+        ("quote", "expect_exact"),
+        [
+            ('Acme Holding (hereinafter "Acme Labs")', True),
+            ('Acme Holding, or "Acme Labs"', False),
+            ('Acme Holding (or "Acme Labs")', False),
+            ('Acme Holding, "Acme Labs", and Beta Ltd sign', False),
+            ('Acme Holding, "Acme Labs", signs', False),
+        ],
+    )
+    @pytest.mark.parametrize("entity_order", ["first_before_second", "second_before_first"])
+    def test_alias_matching_another_entity_name_is_flagged_regardless_of_order(self, quote, expect_exact, entity_order):
+        row = lease_row()
+        row["chunked_content"][0]["chunk"] = quote
+        first = f'ENTITY|e1|4|Acme Holding|company|"{quote}"'
+        second = f'ENTITY|e2|4|Acme Labs|company|"{quote}"'
+        alias_line = f'ALIAS|e1|4|Acme Labs|Acme Holding|"{quote}"'
+        lines = [first, second, alias_line] if entity_order == "first_before_second" else [second, alias_line, first]
+        answer = "\n".join(lines) + "\nNONE|4\nNONE|5\nEND\n"
+        port = lease_port(extraction=lambda user: answer, admission=keep_every_name)
+
+        rows, _ = run(make_operator(port), row)
+
+        alias = rows[0]["kg_aliases"][0]
+        assert alias["disposition"] == "flagged"
+        assert "alias_matches_entity" in alias["flag_reasons"]
+        if expect_exact:
+            assert alias["flag_reasons"] == ["alias_matches_entity"]
+        assert {entity["name"] for entity in rows[0]["kg_entities"]} == {"Acme Holding", "Acme Labs"}
+
+    def test_alias_collision_normalizes_case_and_unicode_spaces(self):
+        quote = 'Acme Holding (hereinafter "acme labs")'
+        row = lease_row()
+        row["chunked_content"][0]["chunk"] = quote
+        answer = (
+            f'ENTITY|e1|4|Acme Holding|company|"{quote}"\n'
+            f'ENTITY|e2|4|Acme\u00a0Labs|company|"{quote}"\n'
+            f'ALIAS|e1|4|acme labs|Acme Holding|"{quote}"\nNONE|4\nNONE|5\nEND\n'
+        )
+        port = lease_port(extraction=lambda user: answer, admission=keep_every_name)
+
+        rows, _ = run(make_operator(port), row)
+
+        alias = rows[0]["kg_aliases"][0]
+        assert (alias["disposition"], alias["flag_reasons"]) == ("flagged", ["alias_matches_entity"])
+        assert len(rows[0]["kg_entities"]) == 2
+
+    def test_alias_collision_keeps_entity_surfaces_separate_for_role_checks(self):
+        row = lease_row()
+        row["chunked_content"][0]["chunk"] = 'Acme Holding (hereinafter "Acme Labs"). Acme Labs signs.'
+        answer = (
+            'ENTITY|e1|4|Acme Holding|company|"Acme Holding (hereinafter "Acme Labs")."\n'
+            'ENTITY|e2|4|Acme Labs|company|"Acme Labs signs."\n'
+            'ALIAS|e1|4|Acme Labs|Acme Holding|"Acme Holding (hereinafter "Acme Labs")."\n'
+            'FACT|f1|4|signs|Acme Holding signs.|"Acme Labs signs."\n'
+            "ROLE|f1|signer|e1\nNONE|5\nEND\n"
+        )
+        port = lease_port(extraction=lambda user: answer, admission=keep_every_name)
+
+        rows, _ = run(make_operator(port), row)
+
+        assert rows[0]["kg_aliases"][0]["flag_reasons"] == ["alias_matches_entity"]
+        assert (rows[0]["kg_facts"][0]["disposition"], rows[0]["kg_facts"][0]["flag_reasons"]) == (
+            "flagged",
+            ["role_not_in_quote"],
+        )
 
 
 class TestHomonyms:
