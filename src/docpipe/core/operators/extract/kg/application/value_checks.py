@@ -25,7 +25,8 @@ _PERCENT_SIGN = "%"
 _PERCENT = "percent"
 _MEASURE = "measure"
 
-# shortcut: English month names only; other languages fall back to checking their digits as numbers.
+# shortcut: English month names only. A day, one other word and a year is an unsupported date and is never checked
+# by its digits; upgrade by adding the month names of the languages in use.
 _MONTHS = {
     name: number
     for number, names in enumerate(
@@ -56,6 +57,7 @@ _DATE_PATTERNS = (
     re.compile(rf"(?<![\w.]){_MONTH}\.?[ ]+(?P<day>\d{{1,2}}){_ORDINAL},?[ ]+(?P<year>\d{{4}})(?![\w])", re.ASCII),
     re.compile(rf"(?<![\w.]){_MONTH}\.?,?[ ]+(?P<year>\d{{4}})(?![\w])", re.ASCII),
     re.compile(rf"(?<![\w.])(?P<day>\d{{1,2}}){_ORDINAL}[ \-]+{_MONTH}(?![\w])", re.ASCII),
+    re.compile(r"(?<![\w.])(?P<unsupported>[0-9]{1,2}(?:er|\.)?[ \-]+[^\W\d_]{3,}\.?,?[ \-]+[0-9]{4})(?![\w])"),
 )
 _NUMBER = re.compile(r"(?<!\w)(?P<sign>[-+])?(?P<body>\d+(?:[.,]\d+)*)", re.ASCII)
 _PREFIX_UNIT = re.compile(r"(?:(?P<symbol>[$€£¥₹])|(?P<code>[A-Z]{3}|Rs)\.?) ?$")
@@ -141,6 +143,7 @@ def check_values(*, assertions: Sequence[Assertion], quote: str, evidence_index:
     """Check every number and date of the assertions against one quote, with no help from other quotes."""
     quote_numbers = find_numbers(text=quote)
     quote_dates = find_dates(text=quote)
+    quote_words = {word.casefold() for word in re.findall(r"\w+", quote)}
     checks = []
     for assertion in assertions:
         dates = find_dates(text=assertion.text)
@@ -151,7 +154,7 @@ def check_values(*, assertions: Sequence[Assertion], quote: str, evidence_index:
                 _build_check(kind=KIND_DATE, assertion=assertion, token=date, result=result, index=evidence_index)
             )
         for number in find_numbers(text=assertion.text, skip=covered):
-            result = _check_number(number=number, quote_numbers=quote_numbers)
+            result = _check_number(number=number, quote_numbers=quote_numbers, quote_words=quote_words)
             checks.append(
                 _build_check(kind=KIND_NUMBER, assertion=assertion, token=number, result=result, index=evidence_index)
             )
@@ -222,7 +225,7 @@ def _build_check(
     )
 
 
-def _check_number(*, number: NumberToken, quote_numbers: Sequence[NumberToken]) -> str:
+def _check_number(*, number: NumberToken, quote_numbers: Sequence[NumberToken], quote_words: set[str]) -> str:
     """Compare one asserted number with the numbers of the quote."""
     if number.candidates is None or number.scaled:
         return UNCHECKABLE
@@ -235,10 +238,10 @@ def _check_number(*, number: NumberToken, quote_numbers: Sequence[NumberToken]) 
         return (
             UNCHECKABLE if any(quoted.scaled or quoted.candidates is None for quoted in quote_numbers) else NOT_IN_QUOTE
         )
-    return _check_unit(unit=number.unit, matches=matches)
+    return _check_unit(unit=number.unit, matches=matches, quote_words=quote_words)
 
 
-def _check_unit(*, unit: Unit | None, matches: Sequence[NumberToken]) -> str:
+def _check_unit(*, unit: Unit | None, matches: Sequence[NumberToken], quote_words: set[str]) -> str:
     """Compare the currency or unit of an asserted number with the units beside its matching quoted numbers."""
     if unit is None:
         return PASSED
@@ -247,8 +250,10 @@ def _check_unit(*, unit: Unit | None, matches: Sequence[NumberToken]) -> str:
         return PASSED
     if quoted_units:
         return NOT_IN_QUOTE
-    # A spaced word after a number ("5 in total") is only a unit when the quote names another unit of its kind.
-    return PASSED if unit.kind == _MEASURE and not unit.attached else UNCHECKABLE
+    # A spaced word after a number ("12 in total") passes only if it occurs in the quote, so "5 kg" fails against "5".
+    if unit.kind == _MEASURE and not unit.attached and unit.token in quote_words:
+        return PASSED
+    return UNCHECKABLE
 
 
 def _check_date(*, date: DateToken, quote_dates: Sequence[DateToken]) -> str:
@@ -274,7 +279,7 @@ def _with_sign(*, candidates: tuple[Decimal | str, ...] | None, negative: bool) 
     """Apply a leading minus sign. An identifier keeps its digits, so a sign does not apply to it."""
     if candidates is None or not negative:
         return candidates
-    return tuple(-value if isinstance(value, Decimal) else value for value in candidates)
+    return tuple(value.copy_negate() if isinstance(value, Decimal) else value for value in candidates)
 
 
 def _number_candidates(*, body: str) -> tuple[Decimal | str, ...] | None:
@@ -324,6 +329,8 @@ def _unit_near(*, text: str, start: int, end: int) -> Unit | None:
 
 def _date_candidates(*, groups: dict[str, str | None]) -> tuple[DateValue, ...]:
     """Return the valid readings of a matched date; the order of day and month can be ambiguous in numeric dates."""
+    if groups.get("unsupported"):
+        return ()
     if groups.get("month"):
         year = int(str(groups["year"])) if groups.get("year") else None
         day = int(str(groups["day"])) if groups.get("day") else None

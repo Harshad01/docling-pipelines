@@ -27,6 +27,8 @@ def _results(asserted: str, quote: str) -> list[str]:
         ("409", "The fee is 408.66 EUR", NOT_IN_QUOTE),
         ("408.66", "The fee is 408,66", PASSED),
         ("-5", "a loss of 5", NOT_IN_QUOTE),
+        ("-12345678901234567890123456781", "-12345678901234567890123456782", NOT_IN_QUOTE),
+        ("-12345678901234567890123456781", "-12345678901234567890123456781", PASSED),
         ("1,234", "1.234", PASSED),  # ambiguous separator keeps both readings
         ("1234", "1,234", PASSED),
         ("1.234,56", "1,234.56", PASSED),
@@ -60,6 +62,8 @@ def test_leading_zero_integers_compare_as_exact_digits(asserted, quote, expected
         ("EUR 1,200", "EUR 1,200 per month", PASSED),
         ("USD 50", "EUR 50", NOT_IN_QUOTE),
         ("5 kg", "5 g", NOT_IN_QUOTE),
+        ("5 kg", "5", UNCHECKABLE),
+        ("5 kg", "5 kg", PASSED),
         ("EUR 50", "50", UNCHECKABLE),
         ("12", "12%", PASSED),
         ("12 in total", "12 pieces in total", PASSED),
@@ -80,10 +84,20 @@ def test_currency_unit_and_regional_formats(asserted, quote, expected):
         ("6 Aug 2024", "August 2024", NOT_IN_QUOTE),
         ("31 Feb 2024", "31 Feb 2024", UNCHECKABLE),
         ("6 Aug 2024", "7 Aug 2024", NOT_IN_QUOTE),
+        ("6 juin 2024", "6 juin 2024", UNCHECKABLE),
     ],
 )
 def test_dates_compare_at_their_stated_precision(asserted, quote, expected):
     assert _results(asserted, quote) == [expected]
+
+
+def test_an_unsupported_month_word_is_not_certified_by_its_digits():
+    assertions = [Assertion("statement", "Signed on 6 ao\u00fbt 2024.")]
+
+    checks = check_values(assertions=assertions, quote="Signed on 6 juin 2024.", evidence_index=0)
+
+    assert [(check.kind, check.result) for check in checks] == [("date", UNCHECKABLE)]
+    assert flag_reasons(checks=checks) == [UNCHECKABLE]
 
 
 def test_a_date_is_one_value_not_three_numbers():

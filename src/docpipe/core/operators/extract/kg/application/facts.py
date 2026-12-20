@@ -138,10 +138,13 @@ def _resolve(*, claim: FactClaim, document_id: str, index: EntityIndex, fields: 
 
 
 def _role_support_problems(*, claim: FactClaim, roles: list[tuple[str, str]], index: EntityIndex) -> list[str]:
-    """Check that each role entity (or a proved alias of it) is in the quote, and in the statement's order.
+    """Check that each role entity (or a proved alias of it) is in the quote, and in the order the quote gives.
 
-    shortcut: order is compared by where each name first occurs in the statement and in the quote. A passive
-    restatement of the quote is flagged `role_order_unsupported` although it is right. Upgrade with a model check.
+    The first role is the subject. It must be the first role entity named in the quote, and the statement must name
+    the entities in the quote's order.
+
+    shortcut: only the first role and the statement are checked against the quote, so a swap among later roles passes,
+    and a passive restatement of the quote is flagged although it is right. Upgrade with a model check.
     """
     problems = []
     quote = claim.evidence.quote
@@ -153,7 +156,8 @@ def _role_support_problems(*, claim: FactClaim, roles: list[tuple[str, str]], in
     if len(entity_ids) > 1:
         in_quote = _order(text=quote, ids=entity_ids, index=index)
         in_statement = _order(text=claim.statement, ids=entity_ids, index=index)
-        if in_quote and in_statement and in_quote != in_statement:
+        subject_moved = in_quote is not None and in_quote[0] != entity_ids[0]
+        if subject_moved or (in_quote and in_statement and in_quote != in_statement):
             problems.append(REASON_ROLE_ORDER)
     return problems
 
@@ -172,8 +176,14 @@ def _order(*, text: str, ids: list[str], index: EntityIndex) -> list[str] | None
 
 
 def _schema_problems(*, claim: FactClaim, fields: Sequence[ClassField]) -> list[str]:
-    """Flag a literal that is not a field of the class, or a value outside the field's closed options."""
+    """Flag a literal that is not a field of the class, or a value outside the field's closed options.
+
+    A fact about a closed-choice field must also carry a value for it.
+    """
     by_name = {item.name: item for item in fields}
+    asked = by_name.get(claim.predicate)
+    if asked is not None and asked.options and asked.name not in {key for key, _ in claim.literals}:
+        return [REASON_SCHEMA_VIOLATION]
     for key, value in claim.literals:
         item = by_name.get(key)
         if item is None or (item.options and normalize_name(value) not in {normalize_name(o) for o in item.options}):

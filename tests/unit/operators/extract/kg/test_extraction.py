@@ -197,6 +197,37 @@ class TestRoles:
         assert fact["flag_reasons"] == ["role_order_unsupported"]
         assert fact["disposition"] == "flagged"
 
+    def test_a_swapped_role_assignment_is_flagged_even_when_statement_and_quote_agree(self):
+        row = lease_row()
+        row["chunked_content"][0]["chunk"] = "Alpha Corp paid Beta Ltd."
+        answer = (
+            'ENTITY|e1|4|Alpha Corp|company|"Alpha Corp paid Beta Ltd."\n'
+            'ENTITY|e2|4|Beta Ltd|company|"Alpha Corp paid Beta Ltd."\n'
+            'FACT|f1|4|paid|Alpha Corp paid Beta Ltd.|"Alpha Corp paid Beta Ltd."\n'
+            "ROLE|f1|payer|e2\nROLE|f1|payee|e1\nNONE|5\nEND\n"
+        )
+        port = lease_port(extraction=lambda user: answer, admission=keep_every_name)
+
+        rows, _ = run(make_operator(port), row)
+
+        fact = rows[0]["kg_facts"][0]
+        assert (fact["disposition"], fact["flag_reasons"]) == ("flagged", ["role_order_unsupported"])
+
+    def test_the_same_roles_in_quote_order_are_accepted(self):
+        row = lease_row()
+        row["chunked_content"][0]["chunk"] = "Alpha Corp paid Beta Ltd."
+        answer = (
+            'ENTITY|e1|4|Alpha Corp|company|"Alpha Corp paid Beta Ltd."\n'
+            'ENTITY|e2|4|Beta Ltd|company|"Alpha Corp paid Beta Ltd."\n'
+            'FACT|f1|4|paid|Alpha Corp paid Beta Ltd.|"Alpha Corp paid Beta Ltd."\n'
+            "ROLE|f1|payer|e1\nROLE|f1|payee|e2\nNONE|5\nEND\n"
+        )
+        port = lease_port(extraction=lambda user: answer, admission=keep_every_name)
+
+        rows, _ = run(make_operator(port), row)
+
+        assert rows[0]["kg_facts"][0]["disposition"] == "accepted"
+
     def test_an_undeclared_role_id_without_a_surface_is_flagged_as_malformed(self):
         answer = (
             'FACT|f1|4|leases|Acme Corp leases the unit.|"The Lessor leases Unit 12 to the Lessee for EUR 1,200 per month from 1 May 2025."\n'
@@ -274,6 +305,50 @@ class TestAliases:
 
         assert rows[0]["kg_aliases"][0]["flag_reasons"] == ["alias_unproved"]
 
+    def test_co_occurrence_in_a_sentence_is_not_an_alias_definition(self):
+        row = lease_row()
+        row["chunked_content"][0]["chunk"] = "Acme Holding owns Acme Labs."
+        answer = (
+            'ENTITY|e1|4|Acme Holding|company|"Acme Holding owns Acme Labs."\n'
+            'ENTITY|e2|4|Acme Labs|company|"Acme Holding owns Acme Labs."\n'
+            'ALIAS|e1|4|Acme Labs|Acme Holding|"Acme Holding owns Acme Labs."\n'
+            'FACT|f1|4|owns|Acme Holding owns Acme Labs.|"Acme Holding owns Acme Labs."\n'
+            "ROLE|f1|owner|e1\nROLE|f1|owned|e2\nNONE|5\nEND\n"
+        )
+        port = lease_port(extraction=lambda user: answer, admission=keep_every_name)
+
+        rows, _ = run(make_operator(port), row)
+
+        alias = rows[0]["kg_aliases"][0]
+        assert (alias["disposition"], alias["flag_reasons"]) == ("flagged", ["alias_unproved"])
+
+    def test_a_rejected_label_is_an_alias_only_where_the_quote_defines_it(self):
+        row = lease_row()
+        row["chunked_content"][0]["chunk"] = "Acme Corp signs as Lessor."
+        answer = (
+            'ENTITY|e1|4|Acme Corp|company|"Acme Corp signs as Lessor."\n'
+            'ALIAS|e1|4|Lessor|Acme Corp|"Acme Corp signs as Lessor."\nNONE|4\nNONE|5\nEND\n'
+        )
+        port = lease_port(extraction=lambda user: answer, admission=decide_names(Lessor="DROP|label"))
+
+        rows, _ = run(make_operator(port), row)
+
+        assert rows[0]["kg_aliases"][0]["flag_reasons"] == ["alias_unproved"]
+
+    @pytest.mark.parametrize("definition", ["Acme Corp (\u00ab Lessor \u00bb)", "Acme Corp (the \u201cLessor\u201d)"])
+    def test_a_short_name_in_brackets_or_typographic_quotes_defines_an_alias(self, definition):
+        row = lease_row()
+        row["chunked_content"][0]["chunk"] = f"This lease is made by {definition}."
+        answer = (
+            f'ENTITY|e1|4|Acme Corp|company|"{definition}"\n'
+            f'ALIAS|e1|4|Lessor|Acme Corp|"{definition}"\nNONE|4\nNONE|5\nEND\n'
+        )
+        port = lease_port(extraction=lambda user: answer, admission=decide_names(Lessor="DROP|label"))
+
+        rows, _ = run(make_operator(port), row)
+
+        assert rows[0]["kg_aliases"][0]["disposition"] == "accepted"
+
 
 class TestEnvelopeKeys:
     def test_class_fields_named_like_diagnostics_stay_literals(self):
@@ -320,6 +395,17 @@ class TestSchemaGuidance:
         answer = (
             'FACT|f1|4|status|The lease is over.|"The Lessor leases Unit 12 to the Lessee for EUR 1,200 per month from 1 May 2025."\n'
             "DETAIL|f1|status|unknown\nNONE|5\nEND\n"
+        )
+        port = lease_port(extraction=lambda user: answer)
+
+        rows, _ = run(make_operator(port, FixedClasses({"lease": SCHEMA})), lease_row(document_type="lease"))
+
+        assert rows[0]["kg_facts"][0]["flag_reasons"] == ["schema_violation"]
+
+    def test_a_closed_choice_field_without_a_detail_is_a_schema_violation(self):
+        answer = (
+            'FACT|f1|4|status|The lease is active.|"The Lessor leases Unit 12 to the Lessee for EUR 1,200 per month from 1 May 2025."\n'
+            "NONE|5\nEND\n"
         )
         port = lease_port(extraction=lambda user: answer)
 

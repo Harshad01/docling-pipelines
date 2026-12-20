@@ -3,6 +3,7 @@
 
 """Entity and alias records of one document, built from the admission decisions."""
 
+import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from typing import Any
@@ -23,6 +24,8 @@ REASON_ALIAS_CONFLICT = "alias_conflict"
 REASON_QUOTE_NOT_FOUND = "quote_not_found"
 # A defined term such as "Lessor" is judged a label by admission; only the other drops make a bad short name.
 _USABLE_SHORT_NAME_DROP = "label"
+# A short name is defined when the quote sets it off in quotation marks or brackets.
+_DELIMITERS = ('""', "\u201c\u201d", "\u201e\u201c", "''", "\u2018\u2019", "\u00ab\u00bb", "\u2039\u203a", "()", "[]")
 
 
 @dataclass
@@ -148,7 +151,7 @@ def _alias_problems(*, claim: AliasClaim, group: MentionGroup | None, admission:
     elif normalize_name(claim.full_name) != normalize_name(group.name):
         problems.append(REASON_ALIAS_UNPROVED)
     if not (
-        contains_folded(text=quote, needle=claim.short_name) and contains_folded(text=quote, needle=claim.full_name)
+        contains_folded(text=quote, needle=claim.full_name) and _is_defined(quote=quote, short_name=claim.short_name)
     ):
         problems.append(REASON_ALIAS_UNPROVED)
     short = normalize_name(claim.short_name)
@@ -160,3 +163,9 @@ def _alias_problems(*, claim: AliasClaim, group: MentionGroup | None, admission:
     elif not decision.keep and decision.reason != _USABLE_SHORT_NAME_DROP:
         problems.append(REASON_ALIAS_UNPROVED)
     return problems
+
+
+def _is_defined(*, quote: str, short_name: str) -> bool:
+    """Tell whether the quote sets the short name off in quotation marks or brackets, ignoring case and spacing."""
+    name = r"\s+".join(re.escape(word) for word in short_name.split())
+    return any(re.search(rf"{re.escape(a)}\s*{name}\s*{re.escape(b)}", quote, re.IGNORECASE) for a, b in _DELIMITERS)
