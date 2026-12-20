@@ -11,6 +11,7 @@ from docpipe.core.retrieval.application.graph_connections import GraphConnection
 
 NEO4J_DEFAULT = {"uri": "bolt://default-db:7687", "database": "neo4j"}
 NEO4J_ANALYTICS = {"uri": "bolt://analytics-db:7687", "database": "analytics"}
+PASSWORD_VALUE = "s3cret-value"  # pragma: allowlist secret
 NESTED = {"neo4j": {"default": NEO4J_DEFAULT, "analytics": NEO4J_ANALYTICS}}
 
 
@@ -99,19 +100,19 @@ def test_a_file_connection_takes_its_storage_path_from_server_configuration():
 
 
 def test_credential_references_are_expanded(monkeypatch):
-    monkeypatch.setenv("GRAPH_TEST_NEO4J_PASSWORD", "s3cret-value")
+    monkeypatch.setenv("GRAPH_TEST_NEO4J_PASSWORD", PASSWORD_VALUE)
     block = {"neo4j": {"default": {"uri": "bolt://db:7687", "password": "${GRAPH_TEST_NEO4J_PASSWORD}", "pool": 5}}}
     connections = GraphConnectionMap(graph_stores=block)
 
     resolved = connections.resolve(backend="neo4j", connection=None)
 
     assert resolved is not None
-    assert resolved.settings == {"uri": "bolt://db:7687", "password": "s3cret-value", "pool": 5}
+    assert resolved.settings == {"uri": "bolt://db:7687", "password": PASSWORD_VALUE, "pool": 5}
 
 
 def test_an_unset_credential_reference_is_unavailable_without_leaking_other_credentials(monkeypatch, caplog):
     monkeypatch.delenv("GRAPH_TEST_UNSET_USER", raising=False)
-    monkeypatch.setenv("GRAPH_TEST_NEO4J_PASSWORD", "s3cret-value")
+    monkeypatch.setenv("GRAPH_TEST_NEO4J_PASSWORD", PASSWORD_VALUE)
     block = {
         "neo4j": {
             "default": {"user": "${GRAPH_TEST_UNSET_USER}", "password": "${GRAPH_TEST_NEO4J_PASSWORD}"},
@@ -124,7 +125,7 @@ def test_an_unset_credential_reference_is_unavailable_without_leaking_other_cred
         resolved = connections.resolve(backend="neo4j", connection=None)
 
     assert resolved is None
-    assert "s3cret-value" not in caplog.text
+    assert PASSWORD_VALUE not in caplog.text
     assert connections.resolve(backend="neo4j", connection="analytics") is not None
 
 
@@ -142,10 +143,10 @@ def test_a_failed_credential_does_not_fall_back_to_another_connection(monkeypatc
 
 
 def test_the_repr_of_a_connection_hides_its_settings(monkeypatch):
-    monkeypatch.setenv("GRAPH_TEST_NEO4J_PASSWORD", "s3cret-value")
+    monkeypatch.setenv("GRAPH_TEST_NEO4J_PASSWORD", PASSWORD_VALUE)
     block = {"neo4j": {"uri": "bolt://db:7687", "password": "${GRAPH_TEST_NEO4J_PASSWORD}"}}
 
     resolved = GraphConnectionMap(graph_stores=block).resolve(backend="neo4j", connection=None)
 
-    assert "s3cret-value" not in repr(resolved)
+    assert PASSWORD_VALUE not in repr(resolved)
     assert "bolt://db:7687" not in repr(resolved)
