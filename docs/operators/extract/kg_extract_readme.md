@@ -284,6 +284,11 @@ piece, and a failure then fails the chunk.
 - Role labels swapped between entities that stay in quote order pass the order check because labels are free text.
 - Alias definitions with an intervening descriptor phrase such as `Acme Corp, a Delaware corporation (the "Lessor")`
   are flagged `alias_unproved`.
+- A quoted name set off after a full name with a comma or `or` (such as `Acme Holding, or "Acme Labs"` or
+  `Acme Holding, "Acme Labs", signs`) is accepted as an alias when the model proposes it, even if the text means two
+  different companies. The shape is the same as a legitimate defined term such as `Acme Corp, "Lessor", signs`, and code
+  cannot tell them apart. This only happens when the model's alias line proposes it. An alias equal to another entity of
+  the same document is not flagged yet.
 
 ## Architecture
 
