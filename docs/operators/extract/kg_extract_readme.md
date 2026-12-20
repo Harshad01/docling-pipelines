@@ -271,6 +271,20 @@ The operator opens no graph connection, so a missing graph server cannot fail it
 the provider adapter, not by this operator. After the provider gives up, the chunk is retried once more on a smaller
 piece, and a failure then fails the chunk.
 
+### Known limits
+
+- A statement number followed by a function word (such as `per`, `for`, `to`) can be read as a unit and marked
+  `value_uncheckable`.
+- Ordinary words or names that match a month name in another language before a year (such as `Mars 2024`) are marked
+  `value_uncheckable`.
+- Abbreviated non-English month names (such as `janv. 2024`, `ene 2024`, `Okt 2024`) are not in the CLDR wide list
+  and still pass by their year.
+- Structure input validation checks a fixed list of fields; missing integer fields not covered there can still abort
+  the batch.
+- Role labels swapped between entities that stay in quote order pass the order check because labels are free text.
+- Alias definitions with an intervening descriptor phrase such as `Acme Corp, a Delaware corporation (the "Lessor")`
+  are flagged `alias_unproved`.
+
 ## Architecture
 
 ```mermaid
