@@ -162,6 +162,13 @@ MAX_LIBRARY_SETS = 20
 MAX_LIBRARY_DOCUMENTS = 2000
 
 
+def _require_nonempty_str(*, value: object, field_name: str) -> str:
+    """Validate a nonempty, non-blank string with no length cap."""
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{field_name} must be a nonempty string")
+    return value
+
+
 def _require_bounded_str(*, value: object, field_name: str, max_length: int) -> str:
     """Validate a nonempty, non-blank string within ``max_length``."""
     if not isinstance(value, str) or not value.strip() or len(value) > max_length:
@@ -202,10 +209,10 @@ class MembershipCandidate:
     source_revision: str
 
     def __post_init__(self) -> None:
-        _require_bounded_str(value=self.set_id, field_name="set_id", max_length=MAX_ID_LENGTH)
+        _require_nonempty_str(value=self.set_id, field_name="set_id")
         if self.acl_state not in (ACL_PROTECTED, ACL_UNPROTECTED):
             raise ValueError(f"acl_state must be {ACL_PROTECTED!r} or {ACL_UNPROTECTED!r}")
-        _require_bounded_str(value=self.document_id, field_name="document_id", max_length=MAX_ID_LENGTH)
+        _require_nonempty_str(value=self.document_id, field_name="document_id")
         _require_content_revision(value=self.source_revision)
 
 
@@ -218,8 +225,8 @@ class SourceGrant:
     source_revision: str
 
     def __post_init__(self) -> None:
-        _require_bounded_str(value=self.set_id, field_name="set_id", max_length=MAX_ID_LENGTH)
-        _require_bounded_str(value=self.document_id, field_name="document_id", max_length=MAX_ID_LENGTH)
+        _require_nonempty_str(value=self.set_id, field_name="set_id")
+        _require_nonempty_str(value=self.document_id, field_name="document_id")
         _require_content_revision(value=self.source_revision)
 
 
@@ -233,8 +240,8 @@ class ReadScope:
     grants: tuple[SetGrant, ...]
 
     def __post_init__(self) -> None:
-        _require_bounded_str(value=self.library_id, field_name="library_id", max_length=MAX_ID_LENGTH)
-        _require_bounded_str(value=self.caller, field_name="caller", max_length=MAX_ID_LENGTH)
+        _require_nonempty_str(value=self.library_id, field_name="library_id")
+        _require_nonempty_str(value=self.caller, field_name="caller")
         # Trusted namespace values match the writer contract, which has no 256-character cap.
         if not isinstance(self.namespace, str) or not self.namespace.strip() or ":" in self.namespace:
             raise ValueError("namespace must be a nonempty string without ':'")
@@ -261,7 +268,10 @@ class ReadScope:
         return tuple(found)
 
     def grants_by_document(self) -> dict[str, tuple[SetGrant, ...]]:
-        """Map each allowlisted document ID to the known-state sets that grant it."""
+        """Map each allowlisted document ID to the known-state sets that grant it.
+
+        Returns raw membership, including revisions that ``membership_candidates()`` rejects.
+        """
         grouped: dict[str, list[SetGrant]] = defaultdict(list)
         for grant in self.active_grants:
             for document_id in grant.documents:
@@ -269,11 +279,18 @@ class ReadScope:
         return {document_id: tuple(items) for document_id, items in sorted(grouped.items())}
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, init=False)
 class CallDeadline:
-    """Monotonic deadline shared across scope checks, graph reads, and source hydration."""
+    """Monotonic deadline shared across scope checks, graph reads, and source hydration.
+
+    Construct instances via ``CallDeadline.start()``; direct construction is rejected
+    so every deadline enforces ``MAX_CALL_DEADLINE_SECONDS``.
+    """
 
     expires_at: float
+
+    def __init__(self, *_args: object, **_kwargs: object) -> None:
+        raise TypeError("CallDeadline must be constructed via CallDeadline.start()")
 
     @classmethod
     def start(
@@ -299,7 +316,9 @@ class CallDeadline:
         ):
             raise ValueError("remaining_seconds must be a number (not NaN or a boolean)")
         effective = max_seconds if remaining_seconds is None else min(max_seconds, remaining_seconds)
-        return cls(expires_at=clock() + max(0.0, effective))
+        deadline = object.__new__(cls)
+        object.__setattr__(deadline, "expires_at", clock() + max(0.0, effective))
+        return deadline
 
     def remaining(self, *, clock: Callable[[], float] = time.monotonic) -> float:
         """Return seconds left, clamped at zero."""
@@ -310,7 +329,6 @@ class CallDeadline:
         return self.remaining(clock=clock) <= 0.0
 
 
-@dataclass(kw_only=True)
 class RecordBudget:
     """Shared per-call counter charging one unit per fetched graph record row.
 
@@ -319,28 +337,39 @@ class RecordBudget:
     hydration, and serialization are not charged.
     """
 
-    limit: int = RECORD_BUDGET_LIMIT
-    used: int = 0
+    __slots__ = ("_limit", "_used")
 
-    def __post_init__(self) -> None:
-        _require_non_negative_int(value=self.limit, field_name="limit")
-        if self.limit > RECORD_BUDGET_LIMIT:
+    def __init__(self, *, limit: int = RECORD_BUDGET_LIMIT, used: int = 0) -> None:
+        _require_non_negative_int(value=limit, field_name="limit")
+        if limit > RECORD_BUDGET_LIMIT:
             raise ValueError(f"limit must be at most {RECORD_BUDGET_LIMIT}")
-        _require_non_negative_int(value=self.used, field_name="used")
-        if self.used > self.limit:
+        _require_non_negative_int(value=used, field_name="used")
+        if used > limit:
             raise ValueError("used must be <= limit")
+        self._limit = limit
+        self._used = used
+
+    @property
+    def limit(self) -> int:
+        """Maximum rows allowed for this call."""
+        return self._limit
+
+    @property
+    def used(self) -> int:
+        """Rows charged so far."""
+        return self._used
 
     @property
     def remaining(self) -> int:
         """Return units left before exceeding ``limit``."""
-        return max(0, self.limit - self.used)
+        return max(0, self._limit - self._used)
 
     def charge(self, *, rows: int = 1) -> bool:
         """Charge ``rows`` units if they fit within ``limit``; otherwise leave ``used`` unchanged."""
         _require_non_negative_int(value=rows, field_name="rows")
-        if self.used + rows > self.limit:
+        if self._used + rows > self._limit:
             return False
-        self.used += rows
+        self._used += rows
         return True
 
 
@@ -536,7 +565,7 @@ class ChunkItem:
     entity_ids: tuple[str, ...]
 
     def __post_init__(self) -> None:
-        _require_bounded_str(value=self.document_id, field_name="document_id", max_length=MAX_ID_LENGTH)
+        _require_nonempty_str(value=self.document_id, field_name="document_id")
         _require_non_negative_int(value=self.chunk_sequence_number, field_name="chunk_sequence_number")
         if not self.facts and not self.entity_ids:
             raise ValueError("chunk item must contribute at least one fact or entity ID")
