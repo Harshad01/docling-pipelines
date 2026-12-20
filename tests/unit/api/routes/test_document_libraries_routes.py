@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: The Docling-pipeline Contributors
+# SPDX-License-Identifier: MIT
+
 """Route tests for /document-libraries against a real DocumentLibraryService on DuckDB.
 
 The service and repository are the production classes, backed by a DuckDB file in tmp_path.
@@ -5,6 +8,7 @@ Only the document set service is replaced, because the listing route only reads 
 set metadata from it. The tests follow openspec/specs/backend/document-libraries-api.
 """
 
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -13,7 +17,11 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.testclient import TestClient
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from docpipe.api.dependencies import get_document_library_service, get_document_set_service
+from docpipe.api.dependencies import (
+    get_derivative_resolver,
+    get_document_library_service,
+    get_document_set_service,
+)
 from docpipe.api.middleware.error_handler import (
     docpipe_exception_handler,
     generic_exception_handler,
@@ -22,10 +30,21 @@ from docpipe.api.middleware.error_handler import (
 )
 from docpipe.api.routes.document_libraries import document_libraries_router
 from docpipe.core.assets.common.adapters.repositories.duckdb_asset_repository import DuckDBAssetRepository
+from docpipe.core.assets.derivatives.application.services.derivative_query_service import DerivativeQueryService
+from docpipe.core.assets.derivatives.domain.ports.data_card_source import DataCardSourcePort
 from docpipe.core.assets.document_libraries.application.services.document_library_service import (
     DocumentLibraryService,
 )
 from docpipe.core.assets.document_libraries.domain.models.document_library import DocumentLibrary
+from docpipe.core.assets.document_sets.domain.models.data_card import (
+    DataCard,
+    DataCardDerivativeStore,
+    DataCardFlow,
+    DataCardFlowDetails,
+    DataCardJob,
+    DataCardOperator,
+    DataCardRun,
+)
 from docpipe.core.assets.document_sets.domain.models.document_set import DocumentSet
 from docpipe.exceptions.docpipe_exceptions import DocpipeException
 from docpipe.storage.duck_db.duckdb_key_value_storage import DuckDBKeyValueStorage
@@ -45,6 +64,48 @@ class FakeDocumentSetService:
 
     def get_document_set(self, *, document_set_id: str) -> DocumentSet:
         return self._by_id[document_set_id]
+
+
+class FakeDataCardSource(DataCardSourcePort):
+    """Adapts FakeDocumentSetService and DocumentLibraryService for route tests."""
+
+    def __init__(
+        self,
+        *,
+        document_set_service: FakeDocumentSetService,
+        library_service: DocumentLibraryService,
+    ) -> None:
+        self._document_set_service = document_set_service
+        self._library_service = library_service
+
+    def get_card(self, *, document_set_id: str) -> DataCard | None:
+        return self._document_set_service.get_document_set(document_set_id=document_set_id).data_card
+
+    def get_updated_at(self, *, document_set_id: str) -> datetime | None:
+        return self._document_set_service.get_document_set(document_set_id=document_set_id).updated_at
+
+    def list_document_set_ids(self, *, library_id: str) -> list[str]:
+        return self._library_service.get_document_sets(library_id=library_id)
+
+
+def _card(*, path: str | None = None, propagate_source_acls: bool | None = None) -> DataCard:
+    flows = []
+    if path is not None:
+        run = DataCardRun(
+            id="r1",
+            executed_at="2026-01-01T00:00:00Z",
+            operators=[
+                DataCardOperator(
+                    type="vectordb", derivative_store=DataCardDerivativeStore(name="opensearch", path=path)
+                )
+            ],
+        )
+        flows.append(
+            DataCardFlow(
+                type="docpipe_flow", details=DataCardFlowDetails(id="f1", jobs=[DataCardJob(id="j1", runs=[run])])
+            )
+        )
+    return DataCard(propagate_source_acls=propagate_source_acls, flows=flows)
 
 
 @pytest.fixture
@@ -83,8 +144,12 @@ def client(library_service: DocumentLibraryService, document_set_service: FakeDo
     app.add_exception_handler(StarletteHTTPException, http_exception_handler)
     app.add_exception_handler(RequestValidationError, validation_exception_handler)
     app.add_exception_handler(Exception, generic_exception_handler)
+    resolver = DerivativeQueryService(
+        source=FakeDataCardSource(document_set_service=document_set_service, library_service=library_service)
+    )
     app.dependency_overrides[get_document_library_service] = lambda: library_service
     app.dependency_overrides[get_document_set_service] = lambda: document_set_service
+    app.dependency_overrides[get_derivative_resolver] = lambda: resolver
     return TestClient(app, raise_server_exceptions=False)
 
 
@@ -237,3 +302,104 @@ def test_delete_removes_library_but_not_document_sets(
     assert response.status_code == 204
     assert client.get(f"{_BASE}/{library_id}").status_code == 404
     assert document_set_service.get_document_set(document_set_id=_SET_1).name == "Contracts"
+
+
+class TestListingCardDerivedFields:
+    """is_derivative_available and propagate_source_acls come from the card, never metadata."""
+
+    @staticmethod
+    def _client_for(library_service: DocumentLibraryService, document_sets: list[DocumentSet]) -> TestClient:
+        doc_set_service = FakeDocumentSetService(document_sets)
+        resolver = DerivativeQueryService(
+            source=FakeDataCardSource(document_set_service=doc_set_service, library_service=library_service)
+        )
+        app = FastAPI()
+        app.include_router(document_libraries_router)
+        app.add_exception_handler(DocpipeException, docpipe_exception_handler)
+        app.dependency_overrides[get_document_library_service] = lambda: library_service
+        app.dependency_overrides[get_document_set_service] = lambda: doc_set_service
+        app.dependency_overrides[get_derivative_resolver] = lambda: resolver
+        return TestClient(app, raise_server_exceptions=False)
+
+    def test_derivative_availability_comes_from_card(self, library_service: DocumentLibraryService) -> None:
+        sets = [
+            DocumentSet(asset_id=_SET_1, name="Indexed", data_card=_card(path="docs")),
+            DocumentSet(asset_id=_SET_2, name="Empty", data_card=_card(path=None)),
+        ]
+        client = self._client_for(library_service, sets)
+        library_id = _create(client)["library_id"]
+        client.put(f"{_BASE}/{library_id}/document-sets", params={"document_sets_ids": f"{_SET_1},{_SET_2}"})
+
+        listed = client.get(f"{_BASE}/{library_id}/document-sets").json()["document_sets"]
+
+        assert [item["is_derivative_available"] for item in listed] == [True, False]
+
+    def test_metadata_does_not_decide_availability(self, library_service: DocumentLibraryService) -> None:
+        sets = [
+            DocumentSet(
+                asset_id=_SET_1,
+                name="Spoofed",
+                metadata={"is_derivative_available": True},
+                data_card=_card(path=None),
+            )
+        ]
+        client = self._client_for(library_service, sets)
+        library_id = _create(client)["library_id"]
+        client.put(f"{_BASE}/{library_id}/document-sets", params={"document_sets_ids": _SET_1})
+
+        item = client.get(f"{_BASE}/{library_id}/document-sets").json()["document_sets"][0]
+
+        assert item["is_derivative_available"] is False
+
+    @pytest.mark.parametrize("acl_value", [True, False])
+    def test_acl_value_comes_from_card(self, library_service: DocumentLibraryService, acl_value: bool) -> None:
+        sets = [
+            DocumentSet(
+                asset_id=_SET_1,
+                name="AclSet",
+                metadata={"propagate_source_acls": not acl_value},
+                data_card=_card(propagate_source_acls=acl_value),
+            )
+        ]
+        client = self._client_for(library_service, sets)
+        library_id = _create(client)["library_id"]
+        client.put(f"{_BASE}/{library_id}/document-sets", params={"document_sets_ids": _SET_1})
+
+        item = client.get(f"{_BASE}/{library_id}/document-sets").json()["document_sets"][0]
+
+        assert item["propagate_source_acls"] is acl_value
+
+    def test_null_card_acl_ignores_metadata(self, library_service: DocumentLibraryService) -> None:
+        sets = [
+            DocumentSet(
+                asset_id=_SET_1,
+                name="NullAcl",
+                metadata={"propagate_source_acls": False},
+                data_card=_card(propagate_source_acls=None),
+            )
+        ]
+        client = self._client_for(library_service, sets)
+        library_id = _create(client)["library_id"]
+        client.put(f"{_BASE}/{library_id}/document-sets", params={"document_sets_ids": _SET_1})
+
+        item = client.get(f"{_BASE}/{library_id}/document-sets").json()["document_sets"][0]
+
+        assert item["propagate_source_acls"] is None
+
+    def test_set_without_card_reports_false_and_null(self, library_service: DocumentLibraryService) -> None:
+        sets = [
+            DocumentSet(
+                asset_id=_SET_1,
+                name="NoCard",
+                metadata={"is_derivative_available": True, "propagate_source_acls": True},
+                data_card=None,
+            )
+        ]
+        client = self._client_for(library_service, sets)
+        library_id = _create(client)["library_id"]
+        client.put(f"{_BASE}/{library_id}/document-sets", params={"document_sets_ids": _SET_1})
+
+        item = client.get(f"{_BASE}/{library_id}/document-sets").json()["document_sets"][0]
+
+        assert item["is_derivative_available"] is False
+        assert item["propagate_source_acls"] is None
