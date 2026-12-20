@@ -139,6 +139,21 @@ class TestWorkedExample:
         assert [f["fact_id"] for f in again[0]["kg_facts"]] == [f["fact_id"] for f in row["kg_facts"]]
 
 
+class TestRowsWithoutFacts:
+    def test_a_valid_row_with_no_facts_is_processed_and_nothing_is_skipped(self):
+        rows, metadata = run(make_operator(lease_port(extraction=none_for_every_chunk)), lease_row())
+
+        assert (metadata["processed_docs"], metadata["skipped_docs_count"], metadata["failed_docs_count"]) == (1, 0, 0)
+        assert rows[0]["kg_facts"] == []
+
+    def test_missing_entity_and_type_columns_and_null_values_mean_open_extraction_without_hints(self):
+        port = lease_port(extraction=none_for_every_chunk)
+
+        _, metadata = run(make_operator(port), lease_row(entities=None, document_type=None))
+
+        assert metadata["failed_docs_count"] == 0 and port.of_kind("admission") == []
+
+
 class TestMetadata:
     def test_counts_split_anchors_sources_calls_and_names(self):
         _, metadata = run(make_operator(lease_port()), lease_row())
@@ -381,6 +396,20 @@ class TestMergingIdenticalStatements:
             ({"unit": "12"}, [4]),
             ({"unit": "Twelve"}, [5]),
         ]
+
+    def test_near_wording_and_other_documents_never_merge(self):
+        answer = (
+            'FACT|f1|4|rent|Unit 12 costs EUR 1,200.|"Unit 12 to the Lessee for EUR 1,200"\n'
+            'FACT|f2|4|rent|Unit 12 costs about EUR 1,200.|"Unit 12 to the Lessee for EUR 1,200"\nNONE|5\nEND\n'
+        )
+
+        rows, _ = run(
+            make_operator(lease_port(extraction=lambda user: answer)), lease_row(), lease_row(document_id="other")
+        )
+
+        ids = [[fact["fact_id"] for fact in row["kg_facts"]] for row in rows]
+        assert [len(found) for found in ids] == [2, 2]
+        assert not set(ids[0]) & set(ids[1])
 
     def test_a_value_present_in_only_one_quote_cannot_be_borrowed(self):
         answer = (

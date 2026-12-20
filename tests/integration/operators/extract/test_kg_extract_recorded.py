@@ -183,3 +183,24 @@ class TestHandOffToGraphStore:
 
         assert metadata["documents_written"] == 0 and metadata["failed_docs_count"] == 1
         assert sorted(fact["statement"] for fact in self.stored(config)["invoice.pdf"].facts) == before
+
+    def test_roles_and_aliases_map_locally_and_the_flagged_fact_is_kept_as_flagged(self, config, no_deletions):
+        from tests.unit.operators.extract.kg import prompt_examples as examples
+        from tests.unit.operators.extract.kg.fakes import decide_names, lease_row
+
+        port = ScriptedPort(
+            extraction=lambda user: examples.LEASE_ANSWER,
+            admission=decide_names(Lessor="DROP|label", Lessee="DROP|label"),
+            card=lambda user: examples.CARD_ANSWER,
+        )
+        extracted = make_operator(port).transform(pa.Table.from_pylist([lease_row()]))[0][0]
+
+        _, metadata = self.publish(config, extracted)
+
+        stored = self.stored(config)["lease"]
+        assert metadata["documents_written"] == 1
+        assert {alias["short_name"] for alias in stored.aliases} == {"Lessor", "Lessee"}
+        assert {role["role"] for role in stored.roles} >= {"lessor", "lessee", "leased unit", "party"}
+        by_statement = {fact["statement"]: fact for fact in stored.facts}
+        assert by_statement["TenantCo may not sublet Unit 12."]["disposition"] == "flagged"
+        assert by_statement["This lease is made between Acme Corp and TenantCo."]["disposition"] == "accepted"

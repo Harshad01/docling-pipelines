@@ -212,3 +212,26 @@ class TestSectionsAndRowHeaders:
         (fact,) = result.proposals.facts
         assert (mention.name, mention.source, mention.evidence.located) == ("Acme Corp", "structure", True)
         assert fact.roles == (("row header", mention.ref),)
+
+
+class TestContinuedTable:
+    def test_a_continuing_table_uses_the_column_headers_of_its_target(self):
+        headed = hand_table([["Item", "Qty"], ["Pump", "5"]])
+        headless = TableInfo(
+            ref="#/tables/1",
+            owner_chunk=1,
+            num_rows=1,
+            cells=(cell(0, 0, "Valve"), cell(0, 1, "7")),
+            chunks=(1,),
+        )
+        document = to_document(row=text_row(texts=["Item Qty Pump 5", "Valve 7"]))
+        shapes = TableShapes(
+            verdicts={"#/tables/0": "headed", "#/tables/1": "continues"}, header_of={"#/tables/1": "#/tables/0"}
+        )
+
+        result = propose_structure(document=document, structure=FakeStructure([headed, headless]), shapes=shapes)
+
+        assert [fact.literals for fact in result.proposals.facts] == [
+            (("Item", "Pump"), ("Qty", "5")),
+            (("Item", "Valve"), ("Qty", "7")),
+        ]

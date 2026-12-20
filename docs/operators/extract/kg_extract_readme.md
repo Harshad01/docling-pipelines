@@ -116,7 +116,7 @@ The input columns are returned unchanged and in order, including the ACL column.
 | `kg_facts` | List of facts with `fact_id`, `statement`, `predicate`, ordered `roles`, `attributes_json`, `anchor_kind`, `anchor_id`, `sources`, `evidence`, `disposition` and `flag_reasons` |
 | `kg_aliases` | List of short names a document defines for an entity, each with its quote, `disposition` and `flag_reasons` |
 | `kg_chunk_status` | One outcome per chunk: `status`, `sources`, `accepted_facts`, `flagged_facts` and `reason` |
-| `kg_document_card` | One generated card per document, or null |
+| `kg_document_card` | One generated card per document, or null. Inspectable output only: `graph_store` passes it through and does not store it |
 
 The Arrow types are defined once, in `docpipe.core.operators.graph.domain.arrow_schema`, and are shared with
 `graph_store`.
@@ -167,6 +167,13 @@ The Arrow types are defined once, in `docpipe.core.operators.graph.domain.arrow_
 | `conflicting_proposals` | One statement was proposed with incompatible content |
 | `alias_unproved` | The quote does not hold both names, or the short name is not a usable name |
 | `alias_conflict` | One short name was defined for two entities in the document |
+
+### Auditing flagged facts
+
+Flagged facts are the audit sample. To check a run, take 100 flagged facts, stratified by `flag_reasons` and by `sources`
+(all of them when there are fewer), and for each one read the quote in its chunk, the `value_checks` and `rejected_roles`
+diagnostics and its reasons. Also look at a sample of aliases and of entity-anchored and document-anchored facts. A
+fact is never silently used or dropped: if an accepted fact is wrong, its quote and checks show why the code accepted it.
 
 ### Chunk outcomes
 
