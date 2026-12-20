@@ -1,0 +1,590 @@
+# SPDX-FileCopyrightText: The Docling-pipeline Contributors
+# SPDX-License-Identifier: MIT
+
+"""Bounded citation-ready evidence assembly over recovered graph facts and paths."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Set as AbstractSet
+from dataclasses import dataclass
+from typing import Any
+
+from docpipe.core.operators.graph.domain.models import CONTENT_REVISION_PREFIX
+from docpipe.core.operators.graph.domain.read_contract import (
+    MAX_TOOL_RESULT_CHARS,
+    CallDeadline,
+    ChunkRef,
+    EvidenceEntry,
+    GraphFact,
+    PathItem,
+    PathStep,
+    ReadScope,
+    ReasonCode,
+    SourceGrant,
+    merge_reasons,
+)
+from docpipe.core.retrieval.application.source_recovery import SourceRecoveryService
+from docpipe.utils.infrastructure.logging import get_logger
+
+logger = get_logger()
+
+_ENVELOPE_KEYS = frozenset({"literals", "time", "diagnostics"})
+_DIAGNOSTIC_ARRAY_KEYS = ("rejected_roles", "value_checks", "conflicting_proposals")
+_SOURCE_UNAVAILABLE: ReasonCode = "source_unavailable"
+_OUTPUT_LIMIT: ReasonCode = "output_limit"
+_DEADLINE: ReasonCode = "deadline"
+
+
+@dataclass(frozen=True, kw_only=True)
+class ProjectionSupport:
+    """Caller-supplied support chunks and facts backing one projected entity ID."""
+
+    support_chunks: tuple[ChunkRef, ...] = ()
+    support_fact_ids: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, kw_only=True)
+class AssembledEvidence:
+    """One recovered citation entry paired with the grants that proved it."""
+
+    entry: EvidenceEntry
+    grants: tuple[SourceGrant, ...]
+    original_index: int
+
+
+@dataclass(frozen=True, kw_only=True)
+class AssembledFact:
+    """Citation-ready fact with its proving grants and projection-support dependencies."""
+
+    fact: GraphFact
+    evidence: tuple[AssembledEvidence, ...]
+    support_chunks: tuple[ChunkRef, ...] = ()
+    support_fact_ids: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, kw_only=True)
+class AssembledFactsResult:
+    """Bounded citation-ready facts, omitted keys, lost support, and completeness reasons."""
+
+    facts: tuple[AssembledFact, ...]
+    omitted_fact_keys: tuple[tuple[str, str], ...]
+    lost_entity_ids: tuple[str, ...]
+    incomplete: bool
+    reasons: tuple[ReasonCode, ...]
+
+
+@dataclass(frozen=True, kw_only=True)
+class AssembledPathsResult:
+    """Bounded citation-ready paths paired with surviving facts and completeness reasons."""
+
+    paths: tuple[PathItem, ...]
+    facts: tuple[AssembledFact, ...]
+    omitted_fact_keys: tuple[tuple[str, str], ...]
+    lost_entity_ids: tuple[str, ...]
+    incomplete: bool
+    reasons: tuple[ReasonCode, ...]
+
+
+def evidence_entry_to_public_dict(*, entry: EvidenceEntry) -> dict[str, Any]:
+    """Serialize one ``EvidenceEntry`` to the exact public ``graph_evidence[].evidence[]`` shape."""
+    return {
+        "document_id": entry.document_id,
+        "chunk_sequence_number": entry.chunk_sequence_number,
+        "quote": entry.quote,
+        "quote_start": entry.quote_start,
+        "quote_end": entry.quote_end,
+        "source_refs": list(entry.source_refs),
+        "pages": None if entry.pages is None else list(entry.pages),
+        "source_text": entry.source_text,
+        "document_name": entry.document_name,
+        "document_location": entry.document_location,
+    }
+
+
+def graph_fact_to_public_dict(*, fact: GraphFact) -> dict[str, Any]:
+    """Serialize one ``GraphFact`` to the exact public ``graph_evidence[]`` shape."""
+    return {
+        "graph_id": fact.graph_id,
+        "fact_id": fact.fact_id,
+        "document_id": fact.document_id,
+        "statement": fact.statement,
+        "predicate": fact.predicate,
+        "roles": [{"role": role.role, "entity_id": role.entity_id} for role in fact.roles],
+        "attributes_json": fact.attributes_json,
+        "anchor_kind": fact.anchor_kind,
+        "anchor_id": fact.anchor_id,
+        "sources": list(fact.sources),
+        "evidence": [evidence_entry_to_public_dict(entry=entry) for entry in fact.evidence],
+    }
+
+
+def path_item_to_public_dict(*, path: PathItem) -> dict[str, Any]:
+    """Serialize one ``PathItem`` to the public path shape using ``graph_fact_to_public_dict``."""
+    return {
+        "entity_ids": list(path.entity_ids),
+        "steps": [
+            {
+                "from_entity_id": step.from_entity_id,
+                "from_role": step.from_role,
+                "fact": graph_fact_to_public_dict(fact=step.fact),
+                "to_role": step.to_role,
+                "to_entity_id": step.to_entity_id,
+            }
+            for step in path.steps
+        ],
+    }
+
+
+class EvidenceAssemblyService:
+    """Recovers, validates, and trims graph facts and paths into citation-ready domain records.
+
+    Original evidence ordering and index semantics are preserved. A fact is omitted whenever
+    filtering would shift a surviving entry's index or leave an indexed value check without its
+    source; paths depending on omitted facts or lost entity support are omitted alongside them.
+    """
+
+    def __init__(self, *, recovery: SourceRecoveryService) -> None:
+        self._recovery = recovery
+
+    def assemble_facts(
+        self,
+        *,
+        facts: Sequence[GraphFact],
+        scope: ReadScope,
+        deadline: CallDeadline,
+        max_chars: int | None = MAX_TOOL_RESULT_CHARS,
+        entity_support: Mapping[str, ProjectionSupport] | None = None,
+        unavailable_support_chunks: AbstractSet[ChunkRef] = frozenset(),
+        unavailable_fact_ids: AbstractSet[str] = frozenset(),
+    ) -> AssembledFactsResult:
+        """Recover unique facts in input order, enforce index stability, and trim whole items."""
+        self._validate_max_chars(max_chars=max_chars)
+        unique_facts = self._dedupe_facts(facts=facts)
+        reasons: list[ReasonCode] = []
+        omitted_keys: list[tuple[str, str]] = []
+        assembled: list[AssembledFact] = []
+        support_map = entity_support or {}
+
+        for fact in unique_facts:
+            key = (fact.graph_id, fact.fact_id)
+            recovered, fact_reasons = self._assemble_one_fact(
+                fact=fact, scope=scope, deadline=deadline, support_map=support_map
+            )
+            reasons.extend(fact_reasons)
+            if recovered is None:
+                omitted_keys.append(key)
+                continue
+            assembled.append(recovered)
+
+        assembled, omitted_keys, lost_entities, support_lost = self._prune_lost_support(
+            assembled=assembled,
+            omitted_keys=omitted_keys,
+            support_map=support_map,
+            unavailable_chunks=unavailable_support_chunks,
+            unavailable_fact_ids=unavailable_fact_ids,
+        )
+        if support_lost:
+            reasons.append(_SOURCE_UNAVAILABLE)
+
+        if max_chars is not None:
+            assembled, trimmed_keys = self._trim_whole_items(
+                items=assembled,
+                max_chars=max_chars,
+                to_payload=lambda item: graph_fact_to_public_dict(fact=item.fact),
+                to_key=lambda item: (item.fact.graph_id, item.fact.fact_id),
+            )
+            if trimmed_keys:
+                omitted_keys.extend(trimmed_keys)
+                reasons.append(_OUTPUT_LIMIT)
+
+        merged = merge_reasons(reasons)
+        logger.debug(
+            "Assembled %s facts (%s omitted, incomplete=%s)",
+            len(assembled),
+            len(omitted_keys),
+            bool(merged),
+        )
+        return AssembledFactsResult(
+            facts=tuple(assembled),
+            omitted_fact_keys=tuple(omitted_keys),
+            lost_entity_ids=tuple(sorted(lost_entities)),
+            incomplete=bool(merged),
+            reasons=merged,
+        )
+
+    def assemble_paths(
+        self,
+        *,
+        paths: Sequence[PathItem],
+        scope: ReadScope,
+        deadline: CallDeadline,
+        max_chars: int | None = MAX_TOOL_RESULT_CHARS,
+        entity_support: Mapping[str, ProjectionSupport] | None = None,
+        unavailable_support_chunks: AbstractSet[ChunkRef] = frozenset(),
+        unavailable_fact_ids: AbstractSet[str] = frozenset(),
+    ) -> AssembledPathsResult:
+        """Recover facts backing each path, drop broken paths, and trim whole paths to ``max_chars``."""
+        self._validate_max_chars(max_chars=max_chars)
+        unique_facts = self._dedupe_facts(facts=[step.fact for path in paths for step in path.steps])
+        facts_result = self.assemble_facts(
+            facts=unique_facts,
+            scope=scope,
+            deadline=deadline,
+            max_chars=None,
+            entity_support=entity_support,
+            unavailable_support_chunks=unavailable_support_chunks,
+            unavailable_fact_ids=unavailable_fact_ids,
+        )
+        assembled_by_key = {(item.fact.graph_id, item.fact.fact_id): item for item in facts_result.facts}
+        lost_entities = set(facts_result.lost_entity_ids)
+        reasons: list[ReasonCode] = list(facts_result.reasons)
+
+        surviving_paths: list[PathItem] = []
+        path_dropped = False
+        for path in paths:
+            rebuilt = self._rebuild_path(path=path, assembled_by_key=assembled_by_key, lost_entities=lost_entities)
+            if rebuilt is None:
+                path_dropped = True
+                continue
+            surviving_paths.append(rebuilt)
+        if path_dropped:
+            reasons.append(_SOURCE_UNAVAILABLE)
+
+        if max_chars is not None:
+            surviving_paths, trimmed_paths = self._trim_whole_items(
+                items=surviving_paths,
+                max_chars=max_chars,
+                to_payload=lambda item: path_item_to_public_dict(path=item),
+                to_key=lambda item: item,
+            )
+            if trimmed_paths:
+                reasons.append(_OUTPUT_LIMIT)
+
+        surviving_fact_keys = {
+            (step.fact.graph_id, step.fact.fact_id) for path in surviving_paths for step in path.steps
+        }
+        surviving_facts = tuple(
+            item for item in facts_result.facts if (item.fact.graph_id, item.fact.fact_id) in surviving_fact_keys
+        )
+        omitted_keys = tuple(
+            (fact.graph_id, fact.fact_id)
+            for fact in unique_facts
+            if (fact.graph_id, fact.fact_id) not in surviving_fact_keys
+        )
+        merged = merge_reasons(reasons)
+        logger.debug(
+            "Assembled %s paths (%s facts, incomplete=%s)",
+            len(surviving_paths),
+            len(surviving_facts),
+            bool(merged),
+        )
+        return AssembledPathsResult(
+            paths=tuple(surviving_paths),
+            facts=surviving_facts,
+            omitted_fact_keys=omitted_keys,
+            lost_entity_ids=tuple(sorted(lost_entities)),
+            incomplete=bool(merged),
+            reasons=merged,
+        )
+
+    def _assemble_one_fact(
+        self,
+        *,
+        fact: GraphFact,
+        scope: ReadScope,
+        deadline: CallDeadline,
+        support_map: Mapping[str, ProjectionSupport],
+    ) -> tuple[AssembledFact | None, list[ReasonCode]]:
+        referenced_indices = self._extract_value_check_indices(
+            attributes_json=fact.attributes_json,
+            evidence_count=len(fact.evidence),
+        )
+        if referenced_indices is None:
+            return None, [_SOURCE_UNAVAILABLE]
+
+        recovered_entries: list[AssembledEvidence | None] = []
+        fact_reasons: list[ReasonCode] = []
+        for index, entry in enumerate(fact.evidence):
+            assembled_entry, entry_reasons = self._recover_entry(
+                entry=entry, original_index=index, scope=scope, deadline=deadline
+            )
+            fact_reasons.extend(entry_reasons)
+            recovered_entries.append(assembled_entry)
+
+        retained = [item for item in recovered_entries if item is not None]
+        dropped_indices = [index for index, item in enumerate(recovered_entries) if item is None]
+        if dropped_indices:
+            if not retained:
+                return None, fact_reasons or [_SOURCE_UNAVAILABLE]
+            if any(index in referenced_indices for index in dropped_indices):
+                return None, fact_reasons
+            # Dropping an entry before a retained entry would shift the retained entry's index.
+            if dropped_indices[0] < retained[-1].original_index:
+                return None, fact_reasons
+
+        updated_fact = GraphFact(
+            graph_id=fact.graph_id,
+            fact_id=fact.fact_id,
+            document_id=fact.document_id,
+            statement=fact.statement,
+            predicate=fact.predicate,
+            roles=fact.roles,
+            attributes_json=fact.attributes_json,
+            anchor_kind=fact.anchor_kind,
+            anchor_id=fact.anchor_id,
+            sources=fact.sources,
+            evidence=tuple(item.entry for item in retained),
+        )
+        support_chunks, support_fact_ids = self._collect_fact_support(fact=updated_fact, support_map=support_map)
+        return (
+            AssembledFact(
+                fact=updated_fact,
+                evidence=tuple(retained),
+                support_chunks=support_chunks,
+                support_fact_ids=support_fact_ids,
+            ),
+            fact_reasons,
+        )
+
+    def _recover_entry(
+        self,
+        *,
+        entry: EvidenceEntry,
+        original_index: int,
+        scope: ReadScope,
+        deadline: CallDeadline,
+    ) -> tuple[AssembledEvidence | None, list[ReasonCode]]:
+        if deadline.expired():
+            return None, [_DEADLINE]
+
+        chunk_ref = ChunkRef(document_id=entry.document_id, chunk_sequence_number=entry.chunk_sequence_number)
+        proved = []
+        hit_deadline = False
+        for grant in scope.active_grants:
+            revision = grant.documents.get(entry.document_id)
+            if revision is None or not self._is_content_revision(revision=revision):
+                continue
+            if deadline.expired():
+                hit_deadline = True
+                break
+            outcome = self._recovery.recover_evidence(
+                grant=grant,
+                chunk=chunk_ref,
+                source_revision=revision,
+                graph_text=entry.source_text,
+                quote=entry.quote,
+                quote_start=entry.quote_start,
+                quote_end=entry.quote_end,
+                deadline=deadline,
+            )
+            if outcome.value is not None:
+                proved.append(outcome.value)
+            elif deadline.expired():
+                hit_deadline = True
+                break
+
+        reasons: list[ReasonCode] = []
+        if hit_deadline:
+            reasons.append(_DEADLINE)
+        if not proved:
+            if not hit_deadline:
+                reasons.append(_SOURCE_UNAVAILABLE)
+            return None, reasons
+
+        first = proved[0]
+        hydrated = EvidenceEntry(
+            document_id=entry.document_id,
+            chunk_sequence_number=entry.chunk_sequence_number,
+            quote=entry.quote,
+            quote_start=entry.quote_start,
+            quote_end=entry.quote_end,
+            source_refs=entry.source_refs,
+            pages=first.pages,
+            source_text=first.source_text,
+            document_name=first.document_name,
+            document_location=first.document_location,
+        )
+        return (
+            AssembledEvidence(
+                entry=hydrated,
+                grants=tuple(item.grant for item in proved),
+                original_index=original_index,
+            ),
+            reasons,
+        )
+
+    @staticmethod
+    def _validate_max_chars(*, max_chars: int | None) -> None:
+        if max_chars is None:
+            return
+        if isinstance(max_chars, bool) or not isinstance(max_chars, int) or max_chars < 0:
+            raise ValueError("max_chars must be an integer >= 0 or None")
+
+    @staticmethod
+    def _is_content_revision(*, revision: str) -> bool:
+        return revision.startswith(CONTENT_REVISION_PREFIX) and bool(revision[len(CONTENT_REVISION_PREFIX) :].strip())
+
+    @staticmethod
+    def _dedupe_facts(*, facts: Sequence[GraphFact]) -> list[GraphFact]:
+        seen: set[tuple[str, str]] = set()
+        unique: list[GraphFact] = []
+        for fact in facts:
+            key = (fact.graph_id, fact.fact_id)
+            if key in seen:
+                continue
+            seen.add(key)
+            unique.append(fact)
+        return unique
+
+    @staticmethod
+    def _extract_value_check_indices(*, attributes_json: str, evidence_count: int) -> frozenset[int] | None:
+        """Validate the attribute envelope without modifying it and return ``diagnostics.value_checks`` indices."""
+        try:
+            envelope = json.loads(attributes_json)
+        except (TypeError, ValueError):
+            return None
+        if not isinstance(envelope, dict) or set(envelope) != _ENVELOPE_KEYS:
+            return None
+        if not isinstance(envelope["literals"], dict):
+            return None
+        if envelope["time"] is not None and not isinstance(envelope["time"], str):
+            return None
+        diagnostics = envelope["diagnostics"]
+        if not isinstance(diagnostics, dict):
+            return None
+        for key in _DIAGNOSTIC_ARRAY_KEYS:
+            if not isinstance(diagnostics.get(key), list):
+                return None
+
+        # Literal keys with diagnostic-like names stay under literals and are never scanned here.
+        indices: set[int] = set()
+        for check in diagnostics["value_checks"]:
+            if not isinstance(check, dict):
+                return None
+            if "evidence_index" not in check:
+                continue
+            value = check["evidence_index"]
+            if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value < evidence_count:
+                return None
+            indices.add(value)
+        return frozenset(indices)
+
+    @staticmethod
+    def _fact_entity_ids(*, fact: GraphFact) -> set[str]:
+        entities = {role.entity_id for role in fact.roles}
+        if fact.anchor_kind == "entity":
+            entities.add(fact.anchor_id)
+        return entities
+
+    @classmethod
+    def _collect_fact_support(
+        cls, *, fact: GraphFact, support_map: Mapping[str, ProjectionSupport]
+    ) -> tuple[tuple[ChunkRef, ...], tuple[str, ...]]:
+        chunks: dict[ChunkRef, None] = {}
+        fact_ids: dict[str, None] = {}
+        for entity_id in sorted(cls._fact_entity_ids(fact=fact)):
+            support = support_map.get(entity_id)
+            if support is None:
+                continue
+            for chunk in support.support_chunks:
+                chunks.setdefault(chunk, None)
+            for support_fact_id in support.support_fact_ids:
+                fact_ids.setdefault(support_fact_id, None)
+        return tuple(chunks), tuple(fact_ids)
+
+    @classmethod
+    def _prune_lost_support(
+        cls,
+        *,
+        assembled: list[AssembledFact],
+        omitted_keys: list[tuple[str, str]],
+        support_map: Mapping[str, ProjectionSupport],
+        unavailable_chunks: AbstractSet[ChunkRef],
+        unavailable_fact_ids: AbstractSet[str],
+    ) -> tuple[list[AssembledFact], list[tuple[str, str]], set[str], bool]:
+        """Propagate lost entity support transitively across facts supported by omitted facts or chunks."""
+        omitted_fact_ids = set(unavailable_fact_ids) | {fact_id for _, fact_id in omitted_keys}
+        lost_entities: set[str] = set()
+        surviving = list(assembled)
+        updated_omitted = list(omitted_keys)
+        dropped_any = False
+
+        while True:
+            newly_lost = {
+                entity_id
+                for entity_id, support in support_map.items()
+                if entity_id not in lost_entities
+                and (
+                    any(chunk in unavailable_chunks for chunk in support.support_chunks)
+                    or any(fact_id in omitted_fact_ids for fact_id in support.support_fact_ids)
+                )
+            }
+            lost_entities.update(newly_lost)
+            next_surviving: list[AssembledFact] = []
+            dropped_this_round = False
+            for item in surviving:
+                if cls._fact_entity_ids(fact=item.fact) & lost_entities:
+                    updated_omitted.append((item.fact.graph_id, item.fact.fact_id))
+                    omitted_fact_ids.add(item.fact.fact_id)
+                    dropped_this_round = True
+                    dropped_any = True
+                    continue
+                next_surviving.append(item)
+            surviving = next_surviving
+            if not newly_lost and not dropped_this_round:
+                break
+
+        return surviving, updated_omitted, lost_entities, dropped_any
+
+    @staticmethod
+    def _rebuild_path(
+        *,
+        path: PathItem,
+        assembled_by_key: Mapping[tuple[str, str], AssembledFact],
+        lost_entities: AbstractSet[str],
+    ) -> PathItem | None:
+        if any(entity_id in lost_entities for entity_id in path.entity_ids):
+            return None
+        steps: list[PathStep] = []
+        for step in path.steps:
+            recovered = assembled_by_key.get((step.fact.graph_id, step.fact.fact_id))
+            if recovered is None:
+                return None
+            steps.append(
+                PathStep(
+                    from_entity_id=step.from_entity_id,
+                    from_role=step.from_role,
+                    fact=recovered.fact,
+                    to_role=step.to_role,
+                    to_entity_id=step.to_entity_id,
+                )
+            )
+        return PathItem(entity_ids=path.entity_ids, steps=tuple(steps))
+
+    @staticmethod
+    def _trim_whole_items[T, K](
+        *,
+        items: Sequence[T],
+        max_chars: int,
+        to_payload: Callable[[T], object],
+        to_key: Callable[[T], K],
+    ) -> tuple[list[T], list[K]]:
+        kept: list[T] = []
+        trimmed: list[K] = []
+        total_chars = 2  # JSON array brackets.
+        overflow = False
+        for item in items:
+            if overflow:
+                trimmed.append(to_key(item))
+                continue
+            serialized_len = len(json.dumps(to_payload(item), separators=(",", ":"), ensure_ascii=False))
+            separator = 1 if kept else 0
+            if total_chars + separator + serialized_len > max_chars:
+                overflow = True
+                trimmed.append(to_key(item))
+                continue
+            total_chars += separator + serialized_len
+            kept.append(item)
+        return kept, trimmed
