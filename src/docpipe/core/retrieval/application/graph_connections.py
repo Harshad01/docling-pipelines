@@ -45,19 +45,30 @@ class GraphConnectionMap:
         """Return the mapped connection with credentials expanded, or None when it is unavailable.
 
         An unmapped name never falls back to ``default``. A ``${VAR}`` reference whose variable is
-        unset also makes the connection unavailable.
+        unset also makes the connection unavailable. Only ``${VAR}`` values are expanded.
         """
         name = effective_graph_connection(connection)
         settings = self._named_connections(backend=backend, block=self._graph_stores.get(backend)).get(name)
         if settings is None:
-            logger.debug("No graph connection is mapped for backend %s and name %s", backend, name)
+            logger.debug("A graph derivative names a connection that the server does not map")
             return None
         try:
-            expanded = {key: resolve_env_var(value) for key, value in settings.items()}
+            expanded = {key: self._expand_reference(value=value) for key, value in settings.items()}
         except ValueError:
-            logger.debug("Graph connection %s of backend %s has an unresolved credential reference", name, backend)
+            logger.debug("A mapped graph connection has an unresolved credential reference")
             return None
         return GraphConnection(backend=backend, name=name, settings=expanded)
+
+    @staticmethod
+    def _expand_reference(*, value: Any) -> Any:
+        """Expand a value that is exactly a ``${VAR}`` reference; every other value is kept literally.
+
+        ``resolve_env_var`` also swaps bare ``$VAR`` and upper-case names, which would replace a
+        literal setting such as a database name with an environment variable of the same name.
+        """
+        if isinstance(value, str) and value.startswith("${") and value.endswith("}"):
+            return resolve_env_var(value)
+        return value
 
     @staticmethod
     def _named_connections(*, backend: str, block: Any) -> Mapping[str, Mapping[str, Any]]:

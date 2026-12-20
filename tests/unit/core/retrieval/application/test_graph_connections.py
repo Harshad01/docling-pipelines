@@ -111,7 +111,41 @@ def test_credential_references_are_expanded(monkeypatch):
     assert resolved.settings == {"uri": "bolt://db:7687", "password": PASSWORD_VALUE, "pool": 5}
 
 
-def test_an_unset_credential_reference_is_unavailable_without_leaking_other_credentials(monkeypatch, caplog):
+@pytest.mark.parametrize("literal", ["GRAPH_TEST_DB", "$GRAPH_TEST_DB", "prefix-${GRAPH_TEST_DB}"])
+def test_only_a_whole_braced_reference_is_expanded(*, literal, monkeypatch):
+    monkeypatch.setenv("GRAPH_TEST_DB", "another-database")
+    connections = GraphConnectionMap(graph_stores={"neo4j": {"uri": "bolt://db:7687", "database": literal}})
+
+    resolved = connections.resolve(backend="neo4j", connection=None)
+
+    assert resolved is not None
+    assert resolved.settings["database"] == literal
+
+
+def test_a_braced_reference_is_expanded_even_when_the_name_is_lowercase(monkeypatch):
+    monkeypatch.setenv("graph_test_db", "from-environment")
+    connections = GraphConnectionMap(graph_stores={"neo4j": {"database": "${graph_test_db}"}})
+
+    resolved = connections.resolve(backend="neo4j", connection=None)
+
+    assert resolved is not None
+    assert resolved.settings["database"] == "from-environment"
+
+
+def test_debug_logs_do_not_repeat_the_connection_label_from_the_card(*, monkeypatch, caplog):
+    monkeypatch.delenv("GRAPH_TEST_UNSET_PASSWORD", raising=False)
+    block = {"neo4j": {"mapped-label": {"password": "${GRAPH_TEST_UNSET_PASSWORD}"}}}
+    connections = GraphConnectionMap(graph_stores=block)
+
+    with caplog.at_level(logging.DEBUG, logger="docpipe"):
+        connections.resolve(backend="neo4j", connection="unmapped-card-label")
+        connections.resolve(backend="neo4j", connection="mapped-label")
+
+    assert "unmapped-card-label" not in caplog.text
+    assert "mapped-label" not in caplog.text
+
+
+def test_an_unset_credential_reference_is_unavailable_without_leaking_other_credentials(*, monkeypatch, caplog):
     monkeypatch.delenv("GRAPH_TEST_UNSET_USER", raising=False)
     monkeypatch.setenv("GRAPH_TEST_NEO4J_PASSWORD", PASSWORD_VALUE)
     block = {
@@ -122,7 +156,7 @@ def test_an_unset_credential_reference_is_unavailable_without_leaking_other_cred
     }
     connections = GraphConnectionMap(graph_stores=block)
 
-    with caplog.at_level(logging.DEBUG):
+    with caplog.at_level(logging.DEBUG, logger="docpipe"):
         resolved = connections.resolve(backend="neo4j", connection=None)
 
     assert resolved is None

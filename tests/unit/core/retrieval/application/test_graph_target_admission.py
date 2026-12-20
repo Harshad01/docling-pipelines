@@ -340,7 +340,7 @@ class TestEmbeddingAllowlist:
     def test_a_rejection_exposes_no_model_name_provider_or_credential(self, caplog):
         store = self.embedding_store(provider="huggingface", model_id="org/private-model")
 
-        with caplog.at_level(logging.DEBUG):
+        with caplog.at_level(logging.DEBUG, logger="docpipe"):
             admission = admit(derivative(store), allowlist=self.ALLOWLIST)
 
         exposed = repr(admission) + caplog.text
