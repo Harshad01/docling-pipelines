@@ -248,6 +248,8 @@ def _chunk_outcomes(
             sources.setdefault(item.evidence.chunk_sequence_number, set()).add(item.source)
     for party in proposals.parties:
         sources.setdefault(party.evidence.chunk_sequence_number, set()).add(semantic_source)
+    for sequence in answered & sources.keys():
+        sources[sequence].add(semantic_source)  # a valid empty answer still counts as a completed source
     outcomes = []
     for chunk in chunks:
         sequence = chunk.sequence

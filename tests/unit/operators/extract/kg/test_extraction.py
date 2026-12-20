@@ -739,6 +739,18 @@ class TestFailureHandling:
         )
 
 
+class TestMixedOutcomes:
+    def test_a_chunk_with_structure_facts_and_a_valid_empty_model_answer_names_both_sources(self):
+        port = lease_port(extraction=none_for_every_chunk, admission=keep_every_name, table_shape=headed_tables)
+
+        rows, _ = run(make_operator(port), recorded_row(name="invoice.pdf"))
+
+        extracted = [outcome for outcome in rows[0]["kg_chunk_status"] if outcome["status"] == "extracted"]
+        assert extracted
+        assert all(outcome["sources"] == ["structure", "open_llm"] for outcome in extracted)
+        assert all(outcome["accepted_facts"] + outcome["flagged_facts"] for outcome in extracted)
+
+
 class TestContentsChunks:
     def test_a_contents_only_chunk_gives_no_hint_and_no_context_to_any_model_call(self):
         row = recorded_row(name="invoice.pdf")
