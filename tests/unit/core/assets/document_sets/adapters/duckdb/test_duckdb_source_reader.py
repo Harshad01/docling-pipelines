@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -317,7 +317,12 @@ class TestReadAuthorizedChunk:
         reference = {"chunks_memmap_file": str(tmp_path / "secret.bin")}
         _store(storage=storage, rows=[_row(doc_id="a", doc_hash="h1", users=None, chunks=reference)])
         opened: list[str] = []
-        monkeypatch.setattr(source_reader, "yield_chunks_from_file", lambda path: opened.append(path) or iter(()))
+
+        def record_open(path: str) -> Iterator[str]:
+            opened.append(path)
+            return iter(())
+
+        monkeypatch.setattr(source_reader, "yield_chunks_from_file", record_open)
 
         assert _read(reader=_reader(storage=storage), allow=lambda row: False) is None
         assert opened == []
@@ -343,7 +348,7 @@ class TestReadAuthorizedChunk:
         assert _read(reader=_reader(storage=storage), sequence=5) is None
 
     def test_duplicate_rows_are_an_error(self) -> None:
-        rows = [{"doc_id_hash": "h1", "allowed_users": None, "chunked_content": []}] * 2
+        rows: list[dict[str, Any]] = [{"doc_id_hash": "h1", "allowed_users": None, "chunked_content": []}] * 2
         canned = _CannedStorage(rows=rows, columns=["id", "doc_id_hash", "allowed_users", "chunked_content"])
 
         with pytest.raises(SourceReadError):
