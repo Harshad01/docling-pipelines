@@ -8,13 +8,14 @@ These cases are pure data consumed by the file and Neo4j adapter tests of later 
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
+from types import MappingProxyType
 
 from docpipe.core.operators.graph.domain.identity import LocalKey
 from docpipe.core.operators.graph.domain.projection import ACL_PROTECTED, ACL_UNPROTECTED, SetGrant
 from docpipe.core.operators.graph.domain.read_contract import (
     RECORD_BUDGET_LIMIT,
-    CallDeadline,
     ChunkRef,
     EvidenceEntry,
     FactRole,
@@ -22,8 +23,9 @@ from docpipe.core.operators.graph.domain.read_contract import (
     GraphId,
     ReadScope,
     ReasonCode,
-    SourceGrant,
 )
+
+# Adapter tests wire the chunk binding verifier and assert budget charging on failed proofs.
 
 DEFAULT_NAMESPACE = "library-ns"
 DEFAULT_NAME_KEY = "acme"
@@ -37,40 +39,6 @@ COLLISION_ATTRIBUTES_JSON = (
 MEMBER_A: LocalKey = ("doc-a", "e")
 MEMBER_B: LocalKey = ("doc-b", "e")
 MEMBER_C: LocalKey = ("doc-c", "e")
-
-
-class FakeChunkBindingVerifier:
-    """In-memory ``ChunkBindingVerifier`` mapping ``(set_id, document_id, revision, seq)`` to exact text."""
-
-    def __init__(self, *, chunks: dict[tuple[str, str, str, int], str]) -> None:
-        self._chunks = chunks
-        self.calls: list[tuple[str, str, str, int, str | None]] = []
-
-    def prove_chunk(
-        self,
-        *,
-        grant: SetGrant,
-        document_id: str,
-        source_revision: str,
-        chunk_sequence_number: int,
-        graph_text: str | None,
-        deadline: CallDeadline,
-    ) -> tuple[SourceGrant, str] | None:
-        self.calls.append((grant.set_id, document_id, source_revision, chunk_sequence_number, graph_text))
-        if (
-            deadline.expired()
-            or not graph_text
-            or grant.acl_state not in (ACL_PROTECTED, ACL_UNPROTECTED)
-            or grant.documents.get(document_id) != source_revision
-        ):
-            return None
-        expected = self._chunks.get((grant.set_id, document_id, source_revision, chunk_sequence_number))
-        if expected is None or expected != graph_text:
-            return None
-        return (
-            SourceGrant(set_id=grant.set_id, document_id=document_id, source_revision=source_revision),
-            expected,
-        )
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -88,11 +56,20 @@ class SupportPairFixture:
 
 
 @dataclass(frozen=True, kw_only=True)
+class SupportPairCase:
+    """Frozen input data for two support pairs and their attachment chunk text."""
+
+    scope: ReadScope
+    attachment_texts: Mapping[tuple[str, int], str]
+    pairs: tuple[SupportPairFixture, ...]
+
+
+@dataclass(frozen=True, kw_only=True)
 class ChargedProofFailureFixture:
     """Input and expected outcomes for a fetched row that fails chunk binding proof."""
 
     grant: SetGrant
-    verifier: FakeChunkBindingVerifier
+    attachment_texts: Mapping[tuple[str, int], str]
     document_id: str
     source_revision: str
     chunk_sequence_number: int
@@ -179,7 +156,7 @@ def abc_clique_pairs() -> tuple[tuple[LocalKey, LocalKey], ...]:
     return ((MEMBER_A, MEMBER_B), (MEMBER_B, MEMBER_C), (MEMBER_A, MEMBER_C))
 
 
-def support_pair_with_failing_chunk_fixture() -> tuple[ReadScope, FakeChunkBindingVerifier, list[SupportPairFixture]]:
+def support_pair_with_failing_chunk_fixture() -> SupportPairCase:
     """Two pairs linking (doc-a, e) and (doc-b, e): pair 1 fails chunk_b proof, pair 2 passes both."""
     rev_a = "content:rev-a"
     rev_b = "content:rev-b"
@@ -191,15 +168,15 @@ def support_pair_with_failing_chunk_fixture() -> tuple[ReadScope, FakeChunkBindi
         namespace=DEFAULT_NAMESPACE,
         grants=(grant_open, grant_protected),
     )
-    verifier = FakeChunkBindingVerifier(
-        chunks={
-            ("set-open", "doc-a", rev_a, 0): "chunk a0",
-            ("set-prot", "doc-b", rev_b, 0): "chunk b0 attachment",
-            ("set-open", "doc-a", rev_a, 1): "chunk a1",
-            ("set-prot", "doc-b", rev_b, 1): "chunk b1",
+    attachment_texts = MappingProxyType(
+        {
+            ("doc-a", 0): "chunk a0",
+            ("doc-b", 0): "chunk b0 attachment",
+            ("doc-a", 1): "chunk a1",
+            ("doc-b", 1): "chunk b1",
         }
     )
-    pairs = [
+    pairs = (
         SupportPairFixture(
             left=MEMBER_A,
             left_revision=rev_a,
@@ -220,18 +197,17 @@ def support_pair_with_failing_chunk_fixture() -> tuple[ReadScope, FakeChunkBindi
             right_chunk=1,
             right_text="chunk b1",
         ),
-    ]
-    return scope, verifier, pairs
+    )
+    return SupportPairCase(scope=scope, attachment_texts=attachment_texts, pairs=pairs)
 
 
 def charged_row_failing_proof_fixture() -> ChargedProofFailureFixture:
     """One fetched row at the 1,000-unit boundary whose graph text fails attachment proof."""
     rev = "content:h1"
     grant = SetGrant(set_id="set-a", acl_state=ACL_UNPROTECTED, documents={"doc-a": rev})
-    verifier = FakeChunkBindingVerifier(chunks={("set-a", "doc-a", rev, 0): "attachment text"})
     return ChargedProofFailureFixture(
         grant=grant,
-        verifier=verifier,
+        attachment_texts=MappingProxyType({("doc-a", 0): "attachment text"}),
         document_id="doc-a",
         source_revision=rev,
         chunk_sequence_number=0,
