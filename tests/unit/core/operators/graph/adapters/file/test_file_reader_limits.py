@@ -4,8 +4,8 @@
 """Record budget, deadline, backend failure and cancellation, run through every tool."""
 
 import threading
-from collections.abc import Callable
 from pathlib import Path
+from typing import Protocol
 
 import duckdb
 import pytest
@@ -38,7 +38,12 @@ from tests.unit.core.operators.graph.adapters.read_fixtures import (
 from tests.unit.core.operators.graph.domain.boundary_fixtures import charged_row_failing_proof_fixture
 
 WORLD = single_set_world(chain_document(ALPHA_BETA, BETA_GAMMA))
-ToolCall = Callable[[FileGraphReader, World, CallDeadline, RecordBudget], ReadEnvelope]
+
+
+class ToolCall(Protocol):
+    def __call__(
+        self, *, reader: FileGraphReader, world: World, deadline: CallDeadline, budget: RecordBudget
+    ) -> ReadEnvelope: ...
 
 
 def _lookup(*, reader: FileGraphReader, world: World, deadline: CallDeadline, budget: RecordBudget) -> ReadEnvelope:

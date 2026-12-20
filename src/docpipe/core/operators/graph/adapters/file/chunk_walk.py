@@ -91,6 +91,7 @@ class ChunkWalk:
         return found
 
     def _item(self, *, document_id: str, sequence: int, seed: bool) -> ChunkItem | None:
+        """Build the item of one visited chunk, or None when it adds nothing new."""
         facts = self._new_facts(document_id=document_id, sequence=sequence)
         entity_ids = self._new_entity_ids(document_id=document_id, sequence=sequence)
         if not facts and not entity_ids:
@@ -104,6 +105,7 @@ class ChunkWalk:
         )
 
     def _new_facts(self, *, document_id: str, sequence: int) -> list[GraphFact]:
+        """List the chunk's facts not yet listed, up to the call-wide fact cap."""
         room = MAX_CHUNK_CONTEXT_FACTS - len(self._listed_facts)
         rows = self._session.fetch(
             body=facts_in_chunk(document_id=document_id, sequence=sequence),
@@ -116,6 +118,7 @@ class ChunkWalk:
         return facts
 
     def _new_entity_ids(self, *, document_id: str, sequence: int) -> list[str]:
+        """List the projected IDs of entities mentioned in the chunk and not yet listed."""
         mentioned: set[str] = set()
         for row in self._session.fetch(body=mentions_in_chunk(document_id=document_id, sequence=sequence)):
             view = self._identity.view(name_key=row["name_key"])

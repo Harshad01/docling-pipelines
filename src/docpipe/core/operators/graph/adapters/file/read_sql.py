@@ -42,7 +42,7 @@ def scope_clause(*, scope: ReadScope, exact_revision: bool) -> Query:
     ]
     revision_match = " AND s.revision = d.source_revision" if exact_revision else ""
     sql = (
-        "WITH scope AS (SELECT unnest(?::VARCHAR[]) AS document_id, unnest(?::VARCHAR[]) AS revision), "
+        "WITH scope AS (SELECT unnest(?::VARCHAR[]) AS document_id, unnest(?::VARCHAR[]) AS revision), "  # nosec B608
         "visible AS (SELECT DISTINCT d.namespace, d.document_id FROM kg_documents d "
         f"JOIN scope s ON s.document_id = d.document_id{revision_match} "
         "WHERE d.namespace = ? AND d.completed_at IS NOT NULL) "
@@ -68,7 +68,7 @@ def any_visible_document() -> Query:
 def documents_by_id(*, document_ids: list[str]) -> Query:
     """Authorized document rows by ID, whatever revision they hold."""
     return Query(
-        sql="SELECT d.document_id, d.name, d.source_revision FROM kg_documents d "
+        sql="SELECT d.document_id, d.name, d.source_revision FROM kg_documents d "  # nosec B608
         f"{_visible('d')} WHERE d.document_id IN (SELECT unnest(?::VARCHAR[])) ORDER BY d.document_id",
         params=(document_ids,),
     )
@@ -77,7 +77,7 @@ def documents_by_id(*, document_ids: list[str]) -> Query:
 def chunk_by_key(*, document_id: str, sequence: int) -> Query:
     """One stored chunk of a visible document."""
     return Query(
-        sql="SELECT c.document_id, c.sequence, c.text, c.structure_json FROM kg_chunks c "
+        sql="SELECT c.document_id, c.sequence, c.text, c.structure_json FROM kg_chunks c "  # nosec B608
         f"{_visible('c')} WHERE c.document_id = ? AND c.sequence = ? ORDER BY c.sequence",
         params=(document_id, sequence),
     )
@@ -86,7 +86,7 @@ def chunk_by_key(*, document_id: str, sequence: int) -> Query:
 def local_entities_named(*, name_key: str) -> Query:
     """The visible local entities that share a normalized name."""
     return Query(
-        sql="SELECT e.document_id, e.local_id, e.name, e.entity_type FROM kg_local_entities e "
+        sql="SELECT e.document_id, e.local_id, e.name, e.entity_type FROM kg_local_entities e "  # nosec B608
         f"{_visible('e')} WHERE e.name_key = ? ORDER BY e.document_id, e.local_id",
         params=(name_key,),
     )
@@ -95,7 +95,7 @@ def local_entities_named(*, name_key: str) -> Query:
 def located_mentions_named(*, name_key: str) -> Query:
     """The located mentions of the visible local entities that share a normalized name."""
     return Query(
-        sql="SELECT m.document_id, m.local_id, m.chunk_sequence, m.quote, m.quote_start, m.quote_end, "
+        sql="SELECT m.document_id, m.local_id, m.chunk_sequence, m.quote, m.quote_start, m.quote_end, "  # nosec B608
         "m.source_refs_json FROM kg_mentions m "
         "JOIN kg_local_entities e ON e.namespace = m.namespace AND e.document_id = m.document_id "
         f"AND e.local_id = m.local_id {_visible('m')} "
@@ -123,7 +123,7 @@ def entity_by_projected_id(*, entity_id: str) -> Query:
     rows into Python. The hash matches `canonical_entity_id`.
     """
     return Query(
-        sql="SELECT DISTINCT e.name_key FROM kg_local_entities e "
+        sql="SELECT DISTINCT e.name_key FROM kg_local_entities e "  # nosec B608
         f"{_visible('e')} WHERE substr(sha256(concat_ws(chr(31), e.namespace, e.name_key, e.document_id, "
         "e.local_id)), 1, 32) = ? ORDER BY e.name_key",
         params=(entity_id,),
@@ -133,11 +133,11 @@ def entity_by_projected_id(*, entity_id: str) -> Query:
 def name_keys_matching(*, needle: str) -> Query:
     """Normalized names of visible entities whose name or linked alias contains `needle`."""
     alias_match = (
-        "EXISTS (SELECT 1 FROM kg_aliases a WHERE a.namespace = e.namespace AND a.document_id = e.document_id "
+        "EXISTS (SELECT 1 FROM kg_aliases a WHERE a.namespace = e.namespace AND a.document_id = e.document_id "  # nosec B608
         f"AND a.local_id = e.local_id AND a.status = 'linked' AND {_alias_contains()})"
     )
     return Query(
-        sql="SELECT DISTINCT e.name_key FROM kg_local_entities e "
+        sql="SELECT DISTINCT e.name_key FROM kg_local_entities e "  # nosec B608
         f"{_visible('e')} WHERE (contains(e.name_key, ?) OR {alias_match}) ORDER BY e.name_key",
         params=(needle, needle, needle),
     )
@@ -146,7 +146,7 @@ def name_keys_matching(*, needle: str) -> Query:
 def aliases_matching(*, name_key: str, needle: str) -> Query:
     """Linked aliases of the visible entities of one name that contain `needle`."""
     return Query(
-        sql="SELECT a.document_id, a.local_id, a.short_name, a.full_name, a.chunk_sequence, a.quote, a.quote_start, "
+        sql="SELECT a.document_id, a.local_id, a.short_name, a.full_name, a.chunk_sequence, a.quote, a.quote_start, "  # nosec B608
         "a.quote_end, a.source_refs_json FROM kg_aliases a "
         "JOIN kg_local_entities e ON e.namespace = a.namespace AND e.document_id = a.document_id "
         f"AND e.local_id = a.local_id {_visible('a')} "
@@ -168,7 +168,7 @@ _USABLE_FACT = f"f.disposition = '{DISPOSITION_ACCEPTED}' AND {_GROUNDED}"
 def facts_by_ids(*, fact_ids: list[str]) -> Query:
     """Accepted grounded facts of visible documents with these fact IDs."""
     return Query(
-        sql=f"SELECT {_FACT_COLUMNS} FROM kg_facts f {_visible('f')} "
+        sql=f"SELECT {_FACT_COLUMNS} FROM kg_facts f {_visible('f')} "  # nosec B608
         f"WHERE f.fact_id IN (SELECT unnest(?::VARCHAR[])) AND {_USABLE_FACT} ORDER BY f.fact_id, f.document_id",
         params=(fact_ids,),
     )
@@ -177,7 +177,7 @@ def facts_by_ids(*, fact_ids: list[str]) -> Query:
 def facts_of_document(*, document_id: str) -> Query:
     """Accepted grounded facts owned by one visible document."""
     return Query(
-        sql=f"SELECT {_FACT_COLUMNS} FROM kg_facts f {_visible('f')} "
+        sql=f"SELECT {_FACT_COLUMNS} FROM kg_facts f {_visible('f')} "  # nosec B608
         f"WHERE f.document_id = ? AND {_USABLE_FACT} ORDER BY f.fact_id",
         params=(document_id,),
     )
@@ -188,7 +188,7 @@ def facts_of_members(*, members: list[LocalKey], relation: str | None) -> Query:
     pairs = "SELECT unnest(?::VARCHAR[]) AS document_id, unnest(?::VARCHAR[]) AS local_id"
     predicate = "" if relation is None else " AND f.predicate = ?"
     return Query(
-        sql=f"SELECT {_FACT_COLUMNS} FROM kg_facts f {_visible('f')} "
+        sql=f"SELECT {_FACT_COLUMNS} FROM kg_facts f {_visible('f')} "  # nosec B608
         f"WHERE {_USABLE_FACT}{predicate} AND ("
         f"EXISTS (SELECT 1 FROM kg_roles r JOIN ({pairs}) m ON m.document_id = r.document_id AND m.local_id = r.local_id "
         "WHERE r.namespace = f.namespace AND r.document_id = f.document_id AND r.fact_id = f.fact_id) "
@@ -201,7 +201,7 @@ def facts_of_members(*, members: list[LocalKey], relation: str | None) -> Query:
 def roles_of_fact(*, document_id: str, fact_id: str) -> Query:
     """Ordered roles of a fact with the normalized name of each role's entity."""
     return Query(
-        sql="SELECT r.position, r.role, r.local_id, e.name_key FROM kg_roles r "
+        sql="SELECT r.position, r.role, r.local_id, e.name_key FROM kg_roles r "  # nosec B608
         "JOIN kg_local_entities e ON e.namespace = r.namespace AND e.document_id = r.document_id "
         f"AND e.local_id = r.local_id {_visible('r')} "
         "WHERE r.document_id = ? AND r.fact_id = ? ORDER BY r.position",
@@ -212,7 +212,7 @@ def roles_of_fact(*, document_id: str, fact_id: str) -> Query:
 def groundings_of_fact(*, document_id: str, fact_id: str) -> Query:
     """Located evidence of a fact in the order the writer stores it: by chunk, then insertion."""
     return Query(
-        sql="SELECT g.chunk_sequence, g.quote, g.quote_start, g.quote_end, g.source_refs_json FROM kg_groundings g "
+        sql="SELECT g.chunk_sequence, g.quote, g.quote_start, g.quote_end, g.source_refs_json FROM kg_groundings g "  # nosec B608
         f"{_visible('g')} WHERE g.document_id = ? AND g.fact_id = ? "
         "AND g.quote_start IS NOT NULL AND g.quote_end IS NOT NULL ORDER BY g.chunk_sequence, g.rowid",
         params=(document_id, fact_id),
@@ -222,7 +222,7 @@ def groundings_of_fact(*, document_id: str, fact_id: str) -> Query:
 def local_entity_name(*, document_id: str, local_id: str) -> Query:
     """Normalized name of one visible local entity."""
     return Query(
-        sql=f"SELECT e.name_key FROM kg_local_entities e {_visible('e')} WHERE e.document_id = ? AND e.local_id = ?",
+        sql=f"SELECT e.name_key FROM kg_local_entities e {_visible('e')} WHERE e.document_id = ? AND e.local_id = ?",  # nosec B608
         params=(document_id, local_id),
     )
 
@@ -231,7 +231,7 @@ def neighbour_chunks(*, document_id: str, sequence: int, count: int, after: bool
     """The `count` nearest stored chunks of one document on one side of `sequence`, with its stored revision."""
     comparison, direction = (">", "ASC") if after else ("<", "DESC")
     return Query(
-        sql="SELECT c.sequence, d.source_revision FROM kg_chunks c "
+        sql="SELECT c.sequence, d.source_revision FROM kg_chunks c "  # nosec B608
         "JOIN kg_documents d ON d.namespace = c.namespace AND d.document_id = c.document_id "
         f"{_visible('c')} WHERE c.document_id = ? AND c.sequence {comparison} ? "
         f"ORDER BY c.sequence {direction}",
@@ -242,7 +242,7 @@ def neighbour_chunks(*, document_id: str, sequence: int, count: int, after: bool
 def facts_in_chunk(*, document_id: str, sequence: int) -> Query:
     """Accepted facts of a visible document that are grounded in one chunk."""
     return Query(
-        sql=f"SELECT {_FACT_COLUMNS} FROM kg_facts f {_visible('f')} WHERE f.document_id = ? AND {_USABLE_FACT} "
+        sql=f"SELECT {_FACT_COLUMNS} FROM kg_facts f {_visible('f')} WHERE f.document_id = ? AND {_USABLE_FACT} "  # nosec B608
         "AND EXISTS (SELECT 1 FROM kg_groundings g WHERE g.namespace = f.namespace AND g.document_id = f.document_id "
         "AND g.fact_id = f.fact_id AND g.chunk_sequence = ? AND g.quote_start IS NOT NULL AND g.quote_end IS NOT NULL) "
         "ORDER BY f.fact_id",
@@ -253,7 +253,7 @@ def facts_in_chunk(*, document_id: str, sequence: int) -> Query:
 def mentions_in_chunk(*, document_id: str, sequence: int) -> Query:
     """Located mentions in one chunk, with the normalized name of each mentioned entity."""
     return Query(
-        sql="SELECT DISTINCT m.local_id, e.name_key FROM kg_mentions m "
+        sql="SELECT DISTINCT m.local_id, e.name_key FROM kg_mentions m "  # nosec B608
         "JOIN kg_local_entities e ON e.namespace = m.namespace AND e.document_id = m.document_id "
         f"AND e.local_id = m.local_id {_visible('m')} "
         "WHERE m.document_id = ? AND m.chunk_sequence = ? AND m.quote_start IS NOT NULL AND m.quote_end IS NOT NULL "
@@ -273,4 +273,5 @@ def _visible(alias: str) -> str:
 
 
 def _alias_contains() -> str:
+    """SQL condition that matches either alias name against one needle."""
     return f"(contains({NORMALIZE_FUNCTION}(a.short_name), ?) OR contains({NORMALIZE_FUNCTION}(a.full_name), ?))"

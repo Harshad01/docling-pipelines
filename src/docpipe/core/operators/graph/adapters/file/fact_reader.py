@@ -23,7 +23,7 @@ class RoleLink:
 
     role: str
     entity_id: EntityId
-    name_key: str
+    normalized_name: str
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -78,6 +78,7 @@ class FactReader:
         return self._links[key]
 
     def _assemble(self, *, row: Row) -> GraphFact | None:
+        """Build the fact from its links and evidence."""
         links = self.links(row=row)
         evidence = None if links is None else self._evidence(row=row)
         if links is None or evidence is None:
@@ -97,6 +98,7 @@ class FactReader:
         )
 
     def _resolve_links(self, *, row: Row) -> FactLinks | None:
+        """Project the IDs of every role and entity anchor of a fact."""
         roles = self._session.fetch(body=roles_of_fact(document_id=row["document_id"], fact_id=row["fact_id"]))
         required: list[LocalKey] = [(row["document_id"], role["local_id"]) for role in roles]
         name_keys = {role["name_key"] for role in roles}
@@ -116,7 +118,7 @@ class FactReader:
         anchor_id = entity_ids[len(roles)] if row["anchor_kind"] == "entity" else row["anchor_id"]
         return FactLinks(
             roles=tuple(
-                RoleLink(role=role["role"], entity_id=EntityId(entity_id), name_key=role["name_key"])
+                RoleLink(role=role["role"], entity_id=EntityId(entity_id), normalized_name=role["name_key"])
                 for role, entity_id in zip(roles, entity_ids, strict=False)
             ),
             anchor_id=anchor_id,

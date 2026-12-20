@@ -30,7 +30,7 @@ def lookup_entities(
     for row in session.fetch(body=name_keys_matching(needle=needle)):
         view = identity.view(name_key=row["name_key"])
         aliases = _matched_aliases(session=session, sources=sources, view=view, needle=needle)
-        name_matches = needle in view.name_key
+        name_matches = needle in view.normalized_name
         for entity_id, members in view.groups.items():
             first = view.entities[members[0]]
             matched = tuple(alias for member in members for alias in aliases.get(member, ()))
@@ -52,8 +52,9 @@ def lookup_entities(
 def _matched_aliases(
     *, session: ReadSession, sources: SourceReader, view: NameView, needle: str
 ) -> dict[LocalKey, tuple[EntityAlias, ...]]:
+    """Group the matching aliases of one name by the local entity they belong to."""
     matched: dict[LocalKey, list[EntityAlias]] = {}
-    for row in session.fetch(body=aliases_matching(name_key=view.name_key, needle=needle)):
+    for row in session.fetch(body=aliases_matching(name_key=view.normalized_name, needle=needle)):
         if sources.proven_chunk(document_id=row["document_id"], sequence=row["chunk_sequence"]) is None:
             continue
         matched.setdefault((row["document_id"], row["local_id"]), []).append(_alias_of(row=row))
@@ -61,6 +62,7 @@ def _matched_aliases(
 
 
 def _alias_of(*, row: Row) -> EntityAlias:
+    """Build the public alias reference of a stored alias row."""
     return EntityAlias(
         short_name=row["short_name"],
         full_name=row["full_name"],
@@ -74,6 +76,7 @@ def _alias_of(*, row: Row) -> EntityAlias:
 
 
 def _source_refs(*, view: NameView, members: tuple[LocalKey, ...]) -> tuple[EntitySourceRef, ...]:
+    """List the proved mentions of a group as source references."""
     return tuple(
         EntitySourceRef(
             document_id=row["document_id"],

@@ -33,6 +33,7 @@ class _Hop:
 
     @property
     def key(self) -> FactKey:
+        """The fact this hop crosses, as (document ID, fact ID)."""
         return (self.row["document_id"], self.row["fact_id"])
 
 
@@ -103,7 +104,8 @@ class PathSearch:
         middle: RoleLink,
         end_id: EntityId,
     ) -> None:
-        members = self._identity.view(name_key=middle.name_key).groups[middle.entity_id]
+        """Add every second fact that joins the middle entity to the end."""
+        members = self._identity.view(name_key=middle.normalized_name).groups[middle.entity_id]
         for second_row, second_links in self._incident(members=members):
             roles = _first_role_by_entity(links=second_links)
             if (second_row["document_id"], second_row["fact_id"]) == first.key:
@@ -124,6 +126,7 @@ class PathSearch:
         return self._incident_cache[members]
 
     def _read_incident(self, *, members: tuple[LocalKey, ...]) -> list[tuple[Row, FactLinks]]:
+        """Read and resolve the facts of a group once."""
         rows = self._session.fetch(
             body=facts_of_members(members=list(members), relation=None), limit=MAX_EXPANSION_FANOUT + 1
         )

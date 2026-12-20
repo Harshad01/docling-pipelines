@@ -77,6 +77,7 @@ class SourceReader:
         return self._proofs[key]
 
     def _prove(self, *, document_id: str, sequence: int) -> ProvenChunk | None:
+        """Try each grant serving the stored revision until one proves the chunk."""
         document = self.documents(document_ids=[document_id])[document_id]
         row = self.chunk_row(document_id=document_id, sequence=sequence) if document and document.grants else None
         if document is None or row is None:
@@ -102,6 +103,7 @@ class SourceReader:
         return None
 
     def _document_info(self, *, row: Row) -> DocumentInfo:
+        """Attach the grants that serve exactly the stored revision."""
         grants = tuple(
             sorted(
                 (

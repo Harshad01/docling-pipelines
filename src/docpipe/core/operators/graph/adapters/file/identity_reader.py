@@ -35,7 +35,7 @@ class NameView:
     `mentions` holds only located mentions whose chunk passed the binding proof.
     """
 
-    name_key: str
+    normalized_name: str
     projection: IdentityProjection
     entities: Mapping[LocalKey, Row]
     mentions: Mapping[LocalKey, tuple[Row, ...]]
@@ -76,6 +76,7 @@ class IdentityReader:
         return None
 
     def _project(self, *, name_key: str) -> NameView:
+        """Read members, mentions and support, then project the visible groups."""
         entities = {
             (row["document_id"], row["local_id"]): row
             for row in self._session.fetch(body=local_entities_named(name_key=name_key))
@@ -112,9 +113,10 @@ class IdentityReader:
         )
         for reason in projection.reasons:
             self._session.note(reason)
-        return NameView(name_key=name_key, projection=projection, entities=entities, mentions=mentions)
+        return NameView(normalized_name=name_key, projection=projection, entities=entities, mentions=mentions)
 
     def _proved_mentions(self, *, name_key: str) -> dict[LocalKey, tuple[Row, ...]]:
+        """Located mentions of one name whose chunk passed the binding proof."""
         proved: dict[LocalKey, list[Row]] = defaultdict(list)
         for row in self._session.fetch(body=located_mentions_named(name_key=name_key)):
             if self._sources.proven_chunk(document_id=row["document_id"], sequence=row["chunk_sequence"]) is not None:
@@ -123,6 +125,7 @@ class IdentityReader:
 
     @staticmethod
     def _endpoint(*, row: Row, side: str) -> SupportEndpoint:
+        """Build one side of a stored support row."""
         return SupportEndpoint(
             member=(row[f"document_{side}"], row[f"local_{side}"]),
             revision=row[f"revision_{side}"],

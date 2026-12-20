@@ -12,6 +12,7 @@ from docpipe.core.operators.graph.domain.read_contract import (
     ChunkRef,
     DocumentId,
     EntityId,
+    ReadEnvelope,
     projected_entity_id,
 )
 from tests.unit.core.operators.graph.adapters.file.file_world import fresh_call, open_reader, publish_world, republish
@@ -74,7 +75,7 @@ def _build(*, tmp_path: Path, world: World, order: tuple[str, ...], bridge_state
     return path
 
 
-def _every_tool(*, path: Path, world: World, verifier=None) -> dict[str, object]:
+def _every_tool(*, path: Path, world: World, verifier=None) -> dict[str, ReadEnvelope]:
     """Run each tool against the identity documents and keep the full results."""
     group_a = _id(MEMBER_A)
     group_c = group_a if world.threshold == CLIQUE_THRESHOLD else _id(MEMBER_C)
@@ -93,7 +94,7 @@ def _every_tool(*, path: Path, world: World, verifier=None) -> dict[str, object]
     if group_a != group_c:  # one clique group has no path to itself
         calls["path"] = ("find_path", {"start_entity_id": group_a, "end_entity_id": group_c})
     common = {"graph_id": GRAPH_ID, "scope": world.scope(), "verifier": verifier or world.verifier()}
-    results: dict[str, object] = {}
+    results: dict[str, ReadEnvelope] = {}
     with open_reader(path=path) as reader:
         for label, (method, arguments) in calls.items():
             deadline, budget = fresh_call()
@@ -101,11 +102,11 @@ def _every_tool(*, path: Path, world: World, verifier=None) -> dict[str, object]
     return results
 
 
-def _acme_ids(results: dict[str, object]) -> set[str]:
+def _acme_ids(results: dict[str, ReadEnvelope]) -> set[str]:
     return {item.entity_id for item in results["lookup"].items}
 
 
-def _carrier_ids(results: dict[str, object]) -> dict[str, str]:
+def _carrier_ids(results: dict[str, ReadEnvelope]) -> dict[str, str]:
     """The entity ID filling the carrier role of each document's shipment fact."""
     return {
         fact.document_id: next(role.entity_id for role in fact.roles if role.role == "carrier")

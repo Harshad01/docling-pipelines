@@ -97,6 +97,7 @@ class FileGraphReader(GraphReadPort):
         readers = self._readers(graph_id=graph_id, scope=scope, verifier=verifier, deadline=deadline, budget=budget)
 
         def work(items: list[EntityItem]) -> None:
+            """Look up entities and cap the sorted result."""
             found = lookup_entities(
                 session=readers.session,
                 sources=readers.sources,
@@ -127,6 +128,7 @@ class FileGraphReader(GraphReadPort):
         readers = self._readers(graph_id=graph_id, scope=scope, verifier=verifier, deadline=deadline, budget=budget)
 
         def work(items: list[GraphFact]) -> None:
+            """Resolve the entity, then collect its facts within the fan-out cap."""
             group = readers.identity.group_of(entity_id=entity_id)
             if group is None:
                 readers.session.note("unavailable")
@@ -159,6 +161,7 @@ class FileGraphReader(GraphReadPort):
         readers = self._readers(graph_id=graph_id, scope=scope, verifier=verifier, deadline=deadline, budget=budget)
 
         def work(items: list[PathItem]) -> None:
+            """Search paths within the path cap."""
             readers.paths.find(
                 start_id=start_entity_id, end_id=end_entity_id, limit=min(limit, MAX_FIND_PATH_LIMIT), out=items
             )
@@ -179,6 +182,7 @@ class FileGraphReader(GraphReadPort):
         readers = self._readers(graph_id=graph_id, scope=scope, verifier=verifier, deadline=deadline, budget=budget)
 
         def work(items: list[GraphFact]) -> None:
+            """Select facts by ID or by owning document."""
             if isinstance(selector, FactIds):
                 rows = readers.session.fetch(
                     body=facts_by_ids(fact_ids=list(selector.fact_ids)), limit=MAX_GET_FACTS_LIMIT + 1
@@ -206,6 +210,7 @@ class FileGraphReader(GraphReadPort):
         readers = self._readers(graph_id=graph_id, scope=scope, verifier=verifier, deadline=deadline, budget=budget)
 
         def work(items: list[ChunkItem]) -> None:
+            """Walk the seed chunks and their neighbours."""
             readers.chunks.read(refs=chunks, neighbors=neighbors, out=items)
 
         return self._collect(session=readers.session, work=work)
@@ -237,6 +242,7 @@ class FileGraphReader(GraphReadPort):
         deadline: CallDeadline,
         budget: RecordBudget,
     ) -> CallReaders:
+        """Start the readers of one call on a fresh cursor."""
         return CallReaders.open(
             cursor=self._connection.cursor(),
             graph_id=graph_id,
