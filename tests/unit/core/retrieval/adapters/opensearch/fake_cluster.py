@@ -45,8 +45,10 @@ class FakeCluster:
         self.requests: list[RecordedRequest] = []
         self.failure: str | None = None
 
-    def client(self) -> OpenSearch:
+    def client(self, **transport_options: Any) -> OpenSearch:
+        """A client that never retries, unless a test overrides the transport options."""
         cluster = self
+        options: dict[str, Any] = {"max_retries": 0, "retry_on_status": (), **transport_options}
 
         class _Connection(Connection):
             def perform_request(
@@ -61,7 +63,7 @@ class FakeCluster:
             ) -> Any:
                 return cluster.answer(method=method, url=url, body=body, timeout=timeout)
 
-        return OpenSearch(hosts=[{"host": "fake-host", "port": 9200}], connection_class=_Connection)
+        return OpenSearch(hosts=[{"host": "fake-host", "port": 9200}], connection_class=_Connection, **options)
 
     def answer(self, *, method: str, url: str, body: Any, timeout: Any) -> tuple[int, dict[str, str], str]:
         parsed = json.loads(body) if body else {}

@@ -12,6 +12,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from opensearchpy import OpenSearch
 
 from docpipe.core.assets.derivatives.domain.models.derivative import ColumnMapping, VectorStoreDerivative
 from docpipe.core.operators.graph.domain.projection import ACL_PROTECTED, ACL_UNPROTECTED, SetGrant
@@ -66,7 +67,7 @@ def _row(
     revision: str = REVISION,
     set_id: str = "open",
     text: str,
-    allowed_users: list[str] | None = None,
+    allowed_users: str | list[str] | None = None,
 ) -> dict[str, Any]:
     row: dict[str, Any] = {
         "document_id": document_id,
@@ -105,7 +106,7 @@ def _request(
     )
 
 
-def _read(cluster: FakeCluster, request: ExactChunkRequest, *, deadline: CallDeadline | None = None) -> str | None:
+def _read(*, cluster: FakeCluster, request: ExactChunkRequest, deadline: CallDeadline | None = None) -> str | None:
     reader = OpenSearchChunkReader(client=cluster.client())
     return reader.read_exact_chunk(request=request, deadline=deadline or CallDeadline.start())
 
@@ -114,7 +115,7 @@ class TestMappedFields:
     def test_the_read_is_one_filter_only_query_on_every_identity_field(self) -> None:
         cluster = _cluster(_row(text="zero"))
 
-        _read(cluster, _request())
+        _read(cluster=cluster, request=_request())
 
         (sent,) = cluster.requests
         assert (sent.method, sent.url) == ("POST", f"/{INDEX}/_search")
@@ -133,7 +134,7 @@ class TestMappedFields:
     def test_the_read_carries_the_remaining_deadline_as_its_timeout(self) -> None:
         cluster = _cluster(_row(text="zero"))
 
-        _read(cluster, _request())
+        _read(cluster=cluster, request=_request())
 
         (sent,) = cluster.requests
         assert sent.timeout is not None
@@ -149,8 +150,8 @@ class TestMappedFields:
             _row(document_id="doc-2", sequence=0, text="other document"),
         )
 
-        assert _read(cluster, _request(sequence=0)) == "zero"
-        assert _read(cluster, _request(sequence=1)) == "one"
+        assert _read(cluster=cluster, request=_request(sequence=0)) == "zero"
+        assert _read(cluster=cluster, request=_request(sequence=1)) == "one"
 
     @pytest.mark.parametrize(
         "request_kwargs",
@@ -167,20 +168,20 @@ class TestMappedFields:
     ) -> None:
         cluster = _cluster(_row(text="zero"), _row(sequence=1, text="one"))
 
-        assert _read(cluster, _request(**request_kwargs)) is None
+        assert _read(cluster=cluster, request=_request(**request_kwargs)) is None
         assert len(cluster.requests) == 1
 
     def test_a_field_missing_from_the_index_mapping_matches_nothing(self) -> None:
         mapping = {name: kind for name, kind in MAPPING.items() if name != "set_id"}
         cluster = _cluster(_row(text="zero"), mapping=mapping)
 
-        assert _read(cluster, _request()) is None
+        assert _read(cluster=cluster, request=_request()) is None
 
     def test_a_row_without_text_gives_no_text(self) -> None:
         row = _row(text="zero")
         del row["text"]
 
-        assert _read(_cluster(row), _request()) is None
+        assert _read(cluster=_cluster(row), request=_request()) is None
 
 
 class TestProtectedFiltering:
@@ -189,7 +190,7 @@ class TestProtectedFiltering:
     def test_the_acl_clause_is_inside_the_same_query(self) -> None:
         cluster = _cluster(_row(text="zero", allowed_users=[CALLER, "someone"]))
 
-        text = _read(cluster, _request(acl=self.ACL))
+        text = _read(cluster=cluster, request=_request(acl=self.ACL))
 
         (sent,) = cluster.requests
         assert text == "zero"
@@ -203,13 +204,13 @@ class TestProtectedFiltering:
     def test_a_row_that_does_not_list_the_caller_is_never_returned(self, allowed_users: list[str] | None) -> None:
         cluster = _cluster(_row(text="zero", allowed_users=allowed_users))
 
-        assert _read(cluster, _request(acl=self.ACL)) is None
+        assert _read(cluster=cluster, request=_request(acl=self.ACL)) is None
         assert len(cluster.requests) == 1
 
     def test_an_unprotected_read_has_no_acl_clause(self) -> None:
         cluster = _cluster(_row(text="zero"))
 
-        _read(cluster, _request(acl=None))
+        _read(cluster=cluster, request=_request(acl=None))
 
         filters = cluster.requests[0].body["query"]["bool"]["filter"]
         assert all("allowed_users" not in clause["term"] for clause in filters)
@@ -217,13 +218,40 @@ class TestProtectedFiltering:
     def test_the_reader_declares_that_it_can_filter_by_acl(self) -> None:
         assert OpenSearchChunkReader.supports_acl_filter is True
 
+    def test_the_acl_field_is_read_back_so_the_stored_value_can_be_checked(self) -> None:
+        cluster = _cluster(_row(text="zero", allowed_users=[CALLER]))
+
+        _read(cluster=cluster, request=_request(acl=self.ACL))
+
+        assert cluster.requests[0].body["_source"][-1] == "allowed_users"
+
+    @pytest.mark.parametrize(
+        "stored",
+        ["alice-admin", ["alice-admin"], ["alice-admin", "bob"], "alice bob"],
+        ids=["text", "list-of-one", "list-of-two", "joined-words"],
+    )
+    def test_an_analyzed_acl_field_fails_instead_of_matching_a_near_user(self, stored: str | list[str]) -> None:
+        cluster = _cluster(
+            _row(text="zero", allowed_users=stored),
+            mapping={**MAPPING, "allowed_users": "text"},
+        )
+
+        with pytest.raises(VectorReadError):
+            _read(cluster=cluster, request=_request(acl=AclFilter(field="allowed_users", user="alice")))
+
+    @pytest.mark.parametrize("stored", ["alice", ["alice"], ["bob", "alice"]], ids=["scalar", "list", "among-others"])
+    def test_an_exact_acl_value_is_accepted(self, stored: str | list[str]) -> None:
+        cluster = _cluster(_row(text="zero", allowed_users=stored))
+
+        assert _read(cluster=cluster, request=_request(acl=AclFilter(field="allowed_users", user="alice"))) == "zero"
+
 
 class TestFailClosed:
     def test_two_rows_for_one_identity_are_ambiguous(self) -> None:
         cluster = _cluster(_row(text="zero"), _row(text="zero again"))
 
         with pytest.raises(VectorReadError):
-            _read(cluster, _request())
+            _read(cluster=cluster, request=_request())
 
     @pytest.mark.parametrize(
         ("analyzed_field", "stored", "requested"),
@@ -240,18 +268,36 @@ class TestFailClosed:
         cluster = _cluster(_row(text="not alpha", **stored), mapping={**MAPPING, analyzed_field: "text"})
 
         with pytest.raises(VectorReadError):
-            _read(cluster, _request(**requested))
+            _read(cluster=cluster, request=_request(**requested))
 
     def test_an_unreachable_cluster_raises_without_driver_text(self) -> None:
         cluster = _cluster(_row(text="zero"))
         cluster.failure = "refused by host-with-password"
 
         with pytest.raises(VectorReadError) as raised:
-            _read(cluster, _request())
+            _read(cluster=cluster, request=_request())
 
         assert "password" not in str(raised.value)
         assert raised.value.__cause__ is None
         assert raised.value.__suppress_context__
+        assert len(cluster.requests) == 1
+
+    @pytest.mark.parametrize(
+        "transport_options",
+        [{"max_retries": 3}, {"retry_on_timeout": True}, {"retry_on_status": (502, 503, 504)}],
+        ids=["max-retries", "retry-on-timeout", "retry-on-status"],
+    )
+    def test_a_client_that_retries_is_rejected_without_a_request(self, transport_options: dict[str, Any]) -> None:
+        cluster = _cluster(_row(text="zero"))
+
+        with pytest.raises(ValueError, match="retries"):
+            OpenSearchChunkReader(client=cluster.client(**transport_options))
+
+        assert cluster.requests == []
+
+    def test_a_client_with_the_library_defaults_is_rejected(self) -> None:
+        with pytest.raises(ValueError, match="retries"):
+            OpenSearchChunkReader(client=OpenSearch(hosts=[{"host": "fake-host", "port": 9200}]))
 
     def test_an_expired_deadline_sends_nothing(self) -> None:
         cluster = _cluster(_row(text="zero"))
@@ -259,7 +305,7 @@ class TestFailClosed:
         expire_now(deadline=deadline)
 
         with pytest.raises(VectorReadError):
-            _read(cluster, _request(), deadline=deadline)
+            _read(cluster=cluster, request=_request(), deadline=deadline)
 
         assert cluster.requests == []
 

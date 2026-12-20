@@ -18,6 +18,7 @@ from opensearchpy.exceptions import OpenSearchException
 
 from docpipe.core.operators.graph.domain.read_contract import CallDeadline
 from docpipe.core.retrieval.domain.ports.vector_chunk_read import (
+    AclFilter,
     ExactChunkRequest,
     VectorChunkReadPort,
     VectorReadError,
@@ -36,12 +37,19 @@ class OpenSearchChunkReader(VectorChunkReadPort):
     supports_acl_filter: ClassVar[bool] = True
 
     def __init__(self, *, client: OpenSearch) -> None:
+        """Take a client that makes one attempt per call; the whole read must fit in one deadline."""
+        transport = client.transport
+        if transport.max_retries != 0 or transport.retry_on_timeout or transport.retry_on_status:
+            raise ValueError(
+                "The OpenSearch client retries requests; create it with max_retries=0, "
+                "retry_on_timeout=False and retry_on_status=()"
+            )
         self._client = client
 
     def read_exact_chunk(self, *, request: ExactChunkRequest, deadline: CallDeadline) -> str | None:
         """Run the one filter query within the remaining deadline and return the text of the single exact row."""
         remaining_seconds = deadline.remaining()
-        if deadline.expired():
+        if remaining_seconds <= 0.0:
             raise VectorReadError("The deadline was reached before the vector index was read")
         try:
             response = self._client.search(
@@ -65,18 +73,20 @@ class OpenSearchChunkReader(VectorChunkReadPort):
             {"term": {fields.revision: request.source_revision}},
             {"term": {fields.set_scope: request.set_id}},
         ]
+        source_fields = [
+            fields.document_id,
+            fields.chunk_sequence_number,
+            fields.revision,
+            fields.set_scope,
+            fields.text,
+        ]
         if request.acl is not None:
             filters.append({"term": {request.acl.field: request.acl.user}})
+            source_fields.append(request.acl.field)
         return {
             "size": _MAX_ROWS,
             "timeout": f"{max(1, int(timeout_seconds * 1000))}ms",
-            "_source": [
-                fields.document_id,
-                fields.chunk_sequence_number,
-                fields.revision,
-                fields.set_scope,
-                fields.text,
-            ],
+            "_source": source_fields,
             "query": {"bool": {"filter": filters}},
         }
 
@@ -105,4 +115,11 @@ class OpenSearchChunkReader(VectorChunkReadPort):
             and sequence == request.chunk_sequence_number
             and source.get(fields.revision) == request.source_revision
             and source.get(fields.set_scope) == request.set_id
+            and (request.acl is None or OpenSearchChunkReader._lists_user(source=source, acl=request.acl))
         )
+
+    @staticmethod
+    def _lists_user(*, source: dict[str, Any], acl: AclFilter) -> bool:
+        """True when the stored ACL value is the user or a list holding the user, word for word."""
+        stored = source.get(acl.field)
+        return stored == acl.user or (isinstance(stored, list) and acl.user in stored)
