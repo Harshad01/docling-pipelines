@@ -57,6 +57,7 @@ class FakeSourceStore(LibraryMembershipPort, SourceChunkReadPort):
     def __init__(self) -> None:
         self.sets: dict[str, dict[str, FakeDocument]] = {}
         self.broken_sets: set[str] = set()
+        self.unlistable_sets: set[str] = set()
         self.unreadable_rows: set[tuple[str, str]] = set()
         self.inventory_calls: list[str] = []
         self.count_calls: list[str] = []
@@ -74,6 +75,8 @@ class FakeSourceStore(LibraryMembershipPort, SourceChunkReadPort):
         self.inventory_calls.append(set_id)
         self.users_requested[set_id] = include_allowed_users
         documents = self._readable_set(set_id=set_id)
+        if set_id in self.unlistable_sets:
+            raise MembershipUnavailableError("revisions cannot be listed")
         if len(documents) > max_documents:
             raise MembershipLimitExceededError("too many documents")
         return {

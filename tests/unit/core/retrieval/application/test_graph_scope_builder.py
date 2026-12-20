@@ -44,11 +44,13 @@ class _Resolver(DerivativeResolverPort):
         self._derivatives = derivatives
         self._error = error
         self._delay = delay
+        self.calls = 0
 
     def get_for_document_set(self, *, document_set_id: str) -> DocumentSetDerivative:
         raise NotImplementedError
 
     def list_for_library(self, *, library_id: str) -> list[DocumentSetDerivative]:
+        self.calls += 1
         time.sleep(self._delay)
         if self._error is not None:
             raise self._error
@@ -218,7 +220,7 @@ class TestTargets:
 
 
 class TestIncompleteInventory:
-    def test_unreadable_member_makes_its_whole_target_unavailable(self) -> None:
+    def test_unreadable_member_makes_the_whole_library_unavailable(self) -> None:
         store = _store(a={"d1": "h1"}, b={"d2": "h2"})
         store.broken_sets.add("b")
 
@@ -228,14 +230,52 @@ class TestIncompleteInventory:
         assert envelope.incomplete
         assert envelope.reasons == ("unavailable",)
 
-    def test_other_targets_stay_available_when_one_target_is_incomplete(self) -> None:
+    def test_an_unreadable_member_hides_the_targets_it_does_not_contribute_to_as_well(self) -> None:
         store = _store(a={"d1": "h1"}, b={"d2": "h2"})
         store.broken_sets.add("b")
 
         envelope = _build(store, _derivative("a"), _derivative("b", stores=[_graph(namespace="other-ns")]))
 
+        assert envelope.items == ()
+        assert envelope.reasons == ("unavailable",)
+
+    @pytest.mark.parametrize("acl", [AclState.UNPROTECTED, AclState.UNKNOWN])
+    def test_an_uncountable_member_without_graph_makes_the_whole_library_unavailable(self, acl: AclState) -> None:
+        store = _store(graph={"g0": "h"})
+        derivatives = [_derivative("missing", acl=acl, stores=[]), _derivative("graph")]
+
+        envelope = _build(store, *derivatives)
+
+        assert envelope.items == ()
+        assert envelope.reasons == ("unavailable",)
+
+    def test_an_uncountable_unknown_acl_member_of_the_same_graph_makes_the_library_unavailable(self) -> None:
+        store = _store(graph={"g0": "h"})
+
+        envelope = _build(store, _derivative("graph"), _derivative("missing", acl=AclState.UNKNOWN))
+
+        assert envelope.items == ()
+        assert envelope.reasons == ("unavailable",)
+
+    def test_a_set_whose_revisions_cannot_be_listed_only_withholds_its_own_targets(self) -> None:
+        store = _store(a={"d1": "h1"}, b={"d2": "h2"})
+        store.unlistable_sets.add("b")
+
+        envelope = _build(store, _derivative("a"), _derivative("b", stores=[_graph(namespace="other-ns")]))
+
         assert [item.scope.namespace for item in envelope.items] == [NAMESPACE]
         assert envelope.incomplete
+        assert envelope.reasons == ("unavailable",)
+        assert store.count_calls == ["b"]
+
+    def test_the_count_of_an_unlistable_set_is_charged_to_the_library_bound(self) -> None:
+        sets = {"big": {f"b{m}": f"h{m}" for m in range(MAX_LIBRARY_DOCUMENTS)}, "graph": {"g0": "h"}}
+        store = _store(**sets)
+        store.unlistable_sets.add("big")
+
+        envelope = _build(store, _derivative("big", stores=[_graph(namespace="other-ns")]), _derivative("graph"))
+
+        assert envelope.items == ()
         assert envelope.reasons == ("unavailable",)
 
     def test_set_without_an_attachment_is_unavailable(self) -> None:
@@ -336,14 +376,28 @@ class TestLibrarySizeBound:
         assert not envelope.incomplete
         assert set(_only_scope(envelope).grants[0].documents) == {"g0"}
 
-    def test_an_unreadable_member_without_graph_does_not_hide_the_graph_target(self) -> None:
-        store = _store(graph={"g0": "h"})
-        derivatives = [_derivative("missing", stores=[]), _derivative("graph")]
 
-        envelope = _build(store, *derivatives)
+class TestDeadlineBeforeReads:
+    def test_expired_deadline_never_reaches_the_resolver(self) -> None:
+        resolver = _Resolver(derivatives=[_derivative("a")])
+        builder = _builder(resolver=resolver, membership=_store(a={"d1": "h1"}))
 
-        assert not envelope.incomplete
-        assert store.count_calls == ["missing"]
+        envelope = builder.build(library_id=LIBRARY, caller=CALLER, deadline=CallDeadline.start(remaining_seconds=0))
+
+        assert envelope.items == ()
+        assert envelope.reasons == ("unavailable",)
+        assert resolver.calls == 0
+
+    def test_deadline_that_expires_during_one_inventory_stops_the_next_one_from_starting(self) -> None:
+        store = _store(a={"d1": "h1"}, b={"d2": "h2"})
+        deadline = CallDeadline.start()
+        store.on_read = lambda: expire_now(deadline=deadline)
+
+        envelope = _build(store, _derivative("a"), _derivative("b"), deadline=deadline)
+
+        assert store.inventory_calls == ["a"]
+        assert envelope.items == ()
+        assert envelope.reasons == ("unavailable",)
 
 
 class TestDeadlineDuringReads:

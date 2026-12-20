@@ -52,9 +52,10 @@ class GraphScopeBuilder:
     """Resolves a library's graph targets and attaches each contributing set's ACL state and revisions.
 
     The scope is prefiltered for the caller: a protected set lists only the documents whose current
-    attachment names the caller. The size bound counts every document of every member set, graph or not.
-    An incomplete inventory of any contributing set removes that whole target, and a library over the
-    bound or past the deadline removes every target. A partial inventory is never used.
+    attachment names the caller. Every member set is counted against one library-wide document bound,
+    graph or not. A library whose member count is unknown, that is over the bound, or that runs past the
+    deadline loses every target. A set that is counted but whose revisions cannot be listed loses only
+    the targets it contributes to. A partial inventory is never used.
     """
 
     def __init__(
@@ -70,6 +71,8 @@ class GraphScopeBuilder:
 
     def build(self, *, library_id: str, caller: str, deadline: CallDeadline) -> ReadEnvelope[GraphTargetScope]:
         """Return the available targets; ``unavailable`` marks the result incomplete when any target is withheld."""
+        if deadline.expired():
+            return self._unavailable()
         try:
             derivatives = self._resolver.list_for_library(library_id=library_id)
         except DocpipeException:
@@ -80,17 +83,17 @@ class GraphScopeBuilder:
             raise ValueError("resolver returned a derivative without a document set id")
         targets = self._group_targets(derivatives=derivatives)
         try:
-            documents, failed_sets = self._read_inventories(
+            documents, unlisted_sets = self._read_inventories(
                 derivatives=derivatives, targets=targets, caller=caller, deadline=deadline
             )
-        except MembershipLimitExceededError:
+        except (MembershipLimitExceededError, MembershipUnavailableError):
             return self._unavailable()
         if deadline.expired():
             return self._unavailable()
         available = [
             self._target_scope(key=key, members=members, documents=documents, library_id=library_id, caller=caller)
             for key, members in targets.items()
-            if not failed_sets.intersection(self._set_ids(members=members))
+            if not unlisted_sets.intersection(self._set_ids(members=members))
         ]
         if len(available) == len(targets):
             return ReadEnvelope(items=tuple(available), incomplete=False)
@@ -104,38 +107,51 @@ class GraphScopeBuilder:
         caller: str,
         deadline: CallDeadline,
     ) -> tuple[dict[str, dict[str, str | None]], set[str]]:
-        """Walk every member set once against one document budget for the whole library.
+        """Count every member set against one library-wide budget and list the sets that grant documents.
 
-        Sets that grant documents are listed; all others (no graph, unknown ACL) are only counted.
+        Returns the visible documents of the listed sets and the IDs of sets that could not be listed.
+        An unknown count or an exhausted budget raises, because the library size is then not established.
         """
         contributing = {set_id for members in targets.values() for set_id in self._set_ids(members=members)}
-        documents: dict[str, dict[str, str | None]] = {}
-        failed: set[str] = set()
-        remaining = MAX_LIBRARY_DOCUMENTS
+        derivative_by_set: dict[str, DocumentSetDerivative] = {}
         for derivative in derivatives:
-            set_id = str(derivative.document_set_id)
-            if set_id in documents or set_id in failed:
-                continue
-            lists_documents = set_id in contributing and derivative.acl_state in _KNOWN_ACL_STATES
-            try:
-                if lists_documents:
-                    members = self._membership.list_revisions(
-                        set_id=set_id,
-                        max_documents=remaining,
-                        include_allowed_users=derivative.acl_state == AclState.PROTECTED,
-                        deadline=deadline,
-                    )
-                    documents[set_id] = self._visible(members=members, derivative=derivative, caller=caller)
-                    remaining -= len(members)
+            derivative_by_set.setdefault(str(derivative.document_set_id), derivative)
+        documents: dict[str, dict[str, str | None]] = {}
+        unlisted: set[str] = set()
+        remaining = MAX_LIBRARY_DOCUMENTS
+        for set_id, derivative in derivative_by_set.items():
+            if deadline.expired():
+                raise MembershipUnavailableError("deadline reached")
+            if set_id not in contributing or derivative.acl_state not in _KNOWN_ACL_STATES:
+                remaining -= self._membership.count_documents(set_id=set_id, deadline=deadline)
+            else:
+                visible, count = self._list_visible(
+                    derivative=derivative, max_documents=remaining, caller=caller, deadline=deadline
+                )
+                remaining -= count
+                if visible is None:
+                    unlisted.add(set_id)
                 else:
-                    remaining -= self._membership.count_documents(set_id=set_id, deadline=deadline)
-            except MembershipUnavailableError:
-                if lists_documents:
-                    failed.add(set_id)
-                continue
+                    documents[set_id] = visible
             if remaining < 0:
                 raise MembershipLimitExceededError("library holds more documents than the interim bound")
-        return documents, failed
+        return documents, unlisted
+
+    def _list_visible(
+        self, *, derivative: DocumentSetDerivative, max_documents: int, caller: str, deadline: CallDeadline
+    ) -> tuple[dict[str, str | None] | None, int]:
+        """List one set's visible documents with its count; when listing fails, only the count is returned."""
+        set_id = str(derivative.document_set_id)
+        try:
+            members = self._membership.list_revisions(
+                set_id=set_id,
+                max_documents=max_documents,
+                include_allowed_users=derivative.acl_state == AclState.PROTECTED,
+                deadline=deadline,
+            )
+        except MembershipUnavailableError:
+            return None, self._membership.count_documents(set_id=set_id, deadline=deadline)
+        return self._visible(members=members, derivative=derivative, caller=caller), len(members)
 
     def _visible(
         self, *, members: dict[str, MemberDocument], derivative: DocumentSetDerivative, caller: str

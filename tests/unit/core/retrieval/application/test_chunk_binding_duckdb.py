@@ -20,8 +20,8 @@ from docpipe.core.assets.derivatives.domain.models.derivative import (
 )
 from docpipe.core.assets.derivatives.domain.ports.derivative_resolver import DerivativeResolverPort
 from docpipe.core.assets.document_sets.adapters.duckdb.source_reader import DuckDBSourceReader
-from docpipe.core.operators.graph.domain.projection import ACL_PROTECTED, SetGrant
-from docpipe.core.operators.graph.domain.read_contract import CallDeadline
+from docpipe.core.operators.graph.domain.projection import SetGrant
+from docpipe.core.operators.graph.domain.read_contract import CallDeadline, SourceGrant
 from docpipe.core.retrieval.application.chunk_binding import AttachmentChunkBinding
 from docpipe.core.retrieval.application.graph_scope_builder import GraphScopeBuilder
 from docpipe.storage import StorageFactory
@@ -34,15 +34,35 @@ TEXT = "chunk zero"
 RESERVED = frozenset({LOCAL_PRINCIPAL})
 
 
-class _OneSetResolver(DerivativeResolverPort):
+class _Resolver(DerivativeResolverPort):
+    def __init__(self, *, derivatives: list[DocumentSetDerivative]) -> None:
+        self._derivatives = derivatives
+
     def get_for_document_set(self, *, document_set_id: str) -> DocumentSetDerivative:
         raise NotImplementedError
 
     def list_for_library(self, *, library_id: str) -> list[DocumentSetDerivative]:
-        store = GraphStoreDerivative(
-            backend="neo4j", namespace=NAMESPACE, resolution=GraphResolutionSpec(strategy="lexical", merge_above=0.9)
-        )
-        return [DocumentSetDerivative(document_set_id=SET_ID, acl_state=AclState.PROTECTED, graph_stores=[store])]
+        return self._derivatives
+
+
+def _derivative(*, set_id: str, acl: AclState) -> DocumentSetDerivative:
+    store = GraphStoreDerivative(
+        backend="neo4j", namespace=NAMESPACE, resolution=GraphResolutionSpec(strategy="lexical", merge_above=0.9)
+    )
+    return DocumentSetDerivative(document_set_id=set_id, acl_state=acl, graph_stores=[store])
+
+
+def _builder(*, reader: DuckDBSourceReader, derivatives: list[DocumentSetDerivative]) -> GraphScopeBuilder:
+    return GraphScopeBuilder(
+        resolver=_Resolver(derivatives=derivatives), membership=reader, reserved_principals=RESERVED
+    )
+
+
+def _protected_grant(*, reader: DuckDBSourceReader) -> SetGrant:
+    """The grant the scope builder really issues for the protected set, as the proof will receive it."""
+    builder = _builder(reader=reader, derivatives=[_derivative(set_id=SET_ID, acl=AclState.PROTECTED)])
+    envelope = builder.build(library_id="library-1", caller=CALLER, deadline=CallDeadline.start())
+    return envelope.items[0].scope.grants[0]
 
 
 @pytest.fixture
@@ -73,8 +93,9 @@ def _replace_row(*, storage: Any, doc_hash: str, users: list[str] | None) -> Non
     storage.upsert_data(table_name=TABLE, data=_table(doc_hash=doc_hash, users=users))
 
 
-def _prove(*, reader: DuckDBSourceReader, revision: str = "content:h1") -> object:
-    grant = SetGrant(set_id=SET_ID, acl_state=ACL_PROTECTED, documents={DOC: revision})
+def _prove(
+    *, reader: DuckDBSourceReader, grant: SetGrant, revision: str = "content:h1"
+) -> tuple[SourceGrant, str] | None:
     binding = AttachmentChunkBinding(caller=CALLER, reader=reader, reserved_principals=RESERVED)
     return binding.prove_chunk(
         grant=grant,
@@ -86,52 +107,66 @@ def _prove(*, reader: DuckDBSourceReader, revision: str = "content:h1") -> objec
     )
 
 
-def test_unchanged_row_is_proved(storage: Any, reader: DuckDBSourceReader) -> None:
+def test_unchanged_row_is_proved(*, storage: Any, reader: DuckDBSourceReader) -> None:
     _replace_row(storage=storage, doc_hash="h1", users=[CALLER])
+    grant = _protected_grant(reader=reader)
 
-    assert _prove(reader=reader) is not None
+    proved = _prove(reader=reader, grant=grant)
+
+    assert proved is not None
+    assert proved[1] == TEXT
 
 
 def test_row_replaced_with_another_revision_and_acl_but_the_same_text_is_denied(
-    storage: Any, reader: DuckDBSourceReader
+    *, storage: Any, reader: DuckDBSourceReader
 ) -> None:
+    _replace_row(storage=storage, doc_hash="h1", users=[CALLER])
+    grant = _protected_grant(reader=reader)
+
     _replace_row(storage=storage, doc_hash="h2", users=["someone-else"])
 
-    assert _prove(reader=reader) is None
+    assert _prove(reader=reader, grant=grant) is None
 
 
 def test_row_replaced_with_another_revision_that_still_lists_the_caller_is_denied(
-    storage: Any, reader: DuckDBSourceReader
+    *, storage: Any, reader: DuckDBSourceReader
 ) -> None:
+    _replace_row(storage=storage, doc_hash="h1", users=[CALLER])
+    grant = _protected_grant(reader=reader)
+
     _replace_row(storage=storage, doc_hash="h2", users=[CALLER])
 
-    assert _prove(reader=reader) is None
+    assert _prove(reader=reader, grant=grant) is None
 
 
-def test_acl_only_revocation_with_the_same_revision_and_text_is_denied(
-    storage: Any, reader: DuckDBSourceReader
-) -> None:
-    _replace_row(storage=storage, doc_hash="h1", users=["someone-else"])
-
-    assert _prove(reader=reader) is None
-
-
-def test_acl_revoked_between_scope_build_and_proof_is_denied(storage: Any, reader: DuckDBSourceReader) -> None:
+def test_acl_revoked_between_scope_build_and_proof_is_denied(*, storage: Any, reader: DuckDBSourceReader) -> None:
     _replace_row(storage=storage, doc_hash="h1", users=[CALLER])
-    builder = GraphScopeBuilder(resolver=_OneSetResolver(), membership=reader, reserved_principals=RESERVED)
-    envelope = builder.build(library_id="library-1", caller=CALLER, deadline=CallDeadline.start())
-    grant = envelope.items[0].scope.grants[0]
+    grant = _protected_grant(reader=reader)
     assert dict(grant.documents) == {DOC: "content:h1"}
 
     _replace_row(storage=storage, doc_hash="h1", users=["someone-else"])
 
-    assert _prove(reader=reader) is None
+    assert _prove(reader=reader, grant=grant) is None
 
 
-def test_scope_for_a_caller_not_listed_holds_no_document(storage: Any, reader: DuckDBSourceReader) -> None:
+def test_scope_for_a_caller_not_listed_holds_no_document(*, storage: Any, reader: DuckDBSourceReader) -> None:
     _replace_row(storage=storage, doc_hash="h1", users=["someone-else"])
-    builder = GraphScopeBuilder(resolver=_OneSetResolver(), membership=reader, reserved_principals=RESERVED)
 
-    envelope = builder.build(library_id="library-1", caller=CALLER, deadline=CallDeadline.start())
+    assert dict(_protected_grant(reader=reader).documents) == {}
 
-    assert dict(envelope.items[0].scope.grants[0].documents) == {}
+
+def test_an_uncountable_unknown_acl_member_of_the_same_graph_makes_the_library_unavailable(
+    *, storage: Any, reader: DuckDBSourceReader
+) -> None:
+    _replace_row(storage=storage, doc_hash="h1", users=[CALLER])
+    derivatives = [
+        _derivative(set_id=SET_ID, acl=AclState.PROTECTED),
+        _derivative(set_id="set-without-attachment", acl=AclState.UNKNOWN),
+    ]
+
+    envelope = _builder(reader=reader, derivatives=derivatives).build(
+        library_id="library-1", caller=CALLER, deadline=CallDeadline.start()
+    )
+
+    assert envelope.items == ()
+    assert envelope.reasons == ("unavailable",)
