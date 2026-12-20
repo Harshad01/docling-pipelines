@@ -9,7 +9,6 @@ import pyarrow as pa
 import pytest
 
 from docpipe.core.assets.common.domain.models.attachment_ref import AttachmentRef
-from docpipe.core.assets.common.domain.ports.attachment_repository import AttachmentRepository
 from docpipe.core.assets.document_sets.adapters.duckdb.source_reader import DuckDBSourceReader
 from docpipe.core.operators.graph.domain.ports.library_membership import (
     MembershipLimitExceededError,
@@ -20,26 +19,10 @@ from docpipe.core.operators.graph.domain.read_contract import CallDeadline
 from docpipe.storage import StorageFactory
 from docpipe.storage.exceptions import StorageException
 from docpipe.utils.core.memmap_file_utils import write_chunks_to_file
+from tests.unit.core.retrieval.application.fakes import InMemoryAttachments
 
 SET_ID = "set-1"
 TABLE = "docs_one"
-
-
-class _Attachments(AttachmentRepository):
-    def __init__(self, *, refs: dict[str, AttachmentRef]) -> None:
-        self._refs = refs
-
-    def save(self, *, asset_id: str, data: AttachmentRef) -> None:
-        self._refs[asset_id] = data
-
-    def get(self, *, asset_id: str) -> AttachmentRef | None:
-        return self._refs.get(asset_id)
-
-    def delete(self, *, asset_id: str) -> bool:
-        return self._refs.pop(asset_id, None) is not None
-
-    def exists(self, *, asset_id: str) -> bool:
-        return asset_id in self._refs
 
 
 class _RecordingStorage:
@@ -91,7 +74,7 @@ def _store(*, storage: Any, rows: list[dict[str, Any]], schema: pa.Schema | None
 
 
 def _reader(*, storage: Any, refs: dict[str, AttachmentRef] | None = None) -> DuckDBSourceReader:
-    attachments = _Attachments(refs={SET_ID: _ref()} if refs is None else refs)
+    attachments = InMemoryAttachments(refs={SET_ID: _ref()} if refs is None else refs)
     return DuckDBSourceReader(table_storage=storage, attachment_repository=attachments)
 
 
