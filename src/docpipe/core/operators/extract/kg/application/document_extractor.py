@@ -17,6 +17,7 @@ from docpipe.core.operators.extract.kg.application.evidence import build_evidenc
 from docpipe.core.operators.extract.kg.application.facts import FactSet, build_facts
 from docpipe.core.operators.extract.kg.application.model_calls import ModelCaller
 from docpipe.core.operators.extract.kg.application.semantic_source import SemanticSource
+from docpipe.core.operators.extract.kg.application.source_identity import find_identity_problem
 from docpipe.core.operators.extract.kg.application.structure_source import propose_structure
 from docpipe.core.operators.extract.kg.application.table_shape import TableShapes, classify_tables
 from docpipe.core.operators.extract.kg.application.text_matching import locate_quote
@@ -162,7 +163,10 @@ class DocumentExtractor:
         result.card = card.card
         result.call_counts["card"] = card.calls
         result.warnings += card.warnings
-        return result
+        problem = find_identity_problem(
+            document_id=document.document_id, sequences={chunk.sequence for chunk in document.chunks}, result=result
+        )
+        return DocumentResult.failed(reason=problem, chunks=document.chunks) if problem else result
 
     def _class_fields(self, *, document_type: str | None) -> tuple[ClassField, ...]:
         """Return the fields of the document's class. No document type means open extraction.
