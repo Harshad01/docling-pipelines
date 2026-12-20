@@ -34,6 +34,7 @@ def _results(asserted: str, quote: str) -> list[str]:
         ("1.234,56", "1,234.56", PASSED),
         ("1.2.3", "1.2.3", UNCHECKABLE),
         ("12", "no number here", NOT_IN_QUOTE),
+        ("Model M08 2024", "Model M08 2024", PASSED),
     ],
 )
 def test_numbers_compare_by_exact_decimal_value(asserted, quote, expected):

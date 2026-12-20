@@ -223,7 +223,8 @@ def _localized_date_pattern() -> re.Pattern[str]:
         name.casefold()
         for locale in locale_identifiers()
         if "_" not in locale
-        for name in get_month_names(locale=locale).values()
+        for month, name in get_month_names(locale=locale).items()
+        if name != f"M{month:02d}"
     } - _MONTHS.keys()
     names = "|".join(re.escape(name) for name in sorted(months, key=lambda name: (-len(name), name)))
     return re.compile(rf"(?<!\w)(?P<unsupported>(?:{names}) +(?:[0-9]{{1,2}},? +)?[0-9]{{4}})(?!\w)", re.I)
