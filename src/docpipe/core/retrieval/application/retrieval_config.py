@@ -16,13 +16,15 @@ from docpipe.utils.infrastructure.config_utils import DocpipeConfigLoader
 
 @dataclass(frozen=True)
 class RetrievalConfig:
-    """The ``retrieval.graph_stores`` and ``retrieval.embeddings`` blocks, empty when unset or not a mapping.
+    """The ``retrieval`` blocks that reads need, each empty when unset or not a mapping.
 
     The blocks hold credentials, so they are kept out of ``repr``.
     """
 
     graph_stores: Mapping[str, Any] = field(repr=False)
     embeddings: Mapping[str, Any] = field(repr=False)
+    vector_stores: Mapping[str, Any] = field(default_factory=dict, repr=False)
+    llm: Mapping[str, Any] = field(default_factory=dict, repr=False)
 
     @classmethod
     def load(cls) -> "RetrievalConfig":
@@ -31,4 +33,6 @@ class RetrievalConfig:
         return cls(
             graph_stores=mapping_section(value=retrieval.get("graph_stores"), name="retrieval.graph_stores"),
             embeddings=mapping_section(value=retrieval.get("embeddings"), name="retrieval.embeddings"),
+            vector_stores=mapping_section(value=retrieval.get("vector_stores"), name="retrieval.vector_stores"),
+            llm=mapping_section(value=retrieval.get("llm"), name="retrieval.llm"),
         )

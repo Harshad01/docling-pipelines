@@ -78,3 +78,17 @@ def test_the_repr_hides_the_raw_settings():
     }
 
     assert "bolt://db:7687" not in repr(RetrievalConfig.load())
+
+
+def test_vector_stores_and_llm_blocks_are_read_and_default_to_empty():
+    DocpipeConfigLoader._config = {
+        "retrieval": {"vector_stores": {"opensearch": {"host": "h"}}, "llm": {"provider": "litellm"}}
+    }
+
+    config = RetrievalConfig.load()
+
+    assert config.vector_stores == {"opensearch": {"host": "h"}}
+    assert config.llm == {"provider": "litellm"}
+
+    DocpipeConfigLoader._config = {}
+    assert (RetrievalConfig.load().vector_stores, RetrievalConfig.load().llm) == ({}, {})
