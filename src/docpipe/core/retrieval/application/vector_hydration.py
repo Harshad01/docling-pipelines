@@ -117,6 +117,8 @@ class VectorChunkHydration:
             vector_text = target.reader.read_exact_chunk(request=request, deadline=deadline)
         except VectorReadError:
             return self._withheld(reason="deadline" if deadline.expired() else "unavailable")
+        if deadline.expired():
+            return self._withheld(reason="deadline")
         if vector_text != attachment_text:
             return self._withheld(reason="source_unavailable")
         return ReadEnvelope(items=(HydratedChunk(grant=source_grant, text=vector_text),), incomplete=False)
@@ -128,33 +130,47 @@ class VectorChunkHydration:
         reader = self._readers.get(store.provider)
         if reader is None:
             return None
-        fields = self._documented_fields(store=store, identity=identity)
+        acl_field = self._named(store.column_mapping.allowed_users)
+        fields = self._documented_fields(store=store, identity=identity, acl_field=acl_field)
         if fields is None:
             return None
-        acl_field = self._named(store.column_mapping.allowed_users)
         if protected and (not reader.supports_acl_filter or acl_field is None):
             return None
         return _ExactTarget(reader=reader, fields=fields, acl_field=acl_field)
 
     @staticmethod
-    def _documented_fields(*, store: VectorStoreDerivative, identity: ChunkIdentityFields) -> ExactChunkFields | None:
+    def _documented_fields(
+        *, store: VectorStoreDerivative, identity: ChunkIdentityFields, acl_field: str | None
+    ) -> ExactChunkFields | None:
         """Combine the store's column mapping with the documented identity fields.
 
-        Only the document key and the text field have upstream defaults. The document key is a document key,
-        never a chunk primary key, so the chunk sequence number, revision and set scope must each be
-        documented, and no two fields may share a name.
+        Only the document key and the text field have upstream defaults, and only when no name is mapped at
+        all: a blank mapped name fails closed. The document key is a document key, never a chunk primary
+        key, so the chunk sequence number, revision and set scope must each be documented, and no two fields,
+        the ACL field included, may share a name.
         """
         column_mapping = store.column_mapping
-        names = (
-            VectorChunkHydration._named(column_mapping.document_id)
-            or OperatorConstants.VectorDB.DEFAULT_DOCUMENT_ID_FIELD,
-            VectorChunkHydration._named(identity.chunk_sequence_number),
-            VectorChunkHydration._named(identity.revision),
-            VectorChunkHydration._named(identity.set_scope),
-            VectorChunkHydration._named(column_mapping.text) or OperatorConstants.VectorDB.DEFAULT_TEXT_FIELD_NAME,
+        document_id = VectorChunkHydration._mapped_or_default(
+            name=column_mapping.document_id, default=OperatorConstants.VectorDB.DEFAULT_DOCUMENT_ID_FIELD
         )
-        document_id, chunk_sequence_number, revision, set_scope, text = names
-        if chunk_sequence_number is None or revision is None or set_scope is None or len(set(names)) != len(names):
+        text = VectorChunkHydration._mapped_or_default(
+            name=column_mapping.text, default=OperatorConstants.VectorDB.DEFAULT_TEXT_FIELD_NAME
+        )
+        chunk_sequence_number = VectorChunkHydration._named(identity.chunk_sequence_number)
+        revision = VectorChunkHydration._named(identity.revision)
+        set_scope = VectorChunkHydration._named(identity.set_scope)
+        if (
+            document_id is None
+            or chunk_sequence_number is None
+            or revision is None
+            or set_scope is None
+            or text is None
+        ):
+            return None
+        names = [document_id, chunk_sequence_number, revision, set_scope, text]
+        if acl_field is not None:
+            names.append(acl_field)
+        if len(set(names)) != len(names):
             return None
         return ExactChunkFields(
             document_id=document_id,
@@ -165,9 +181,14 @@ class VectorChunkHydration:
         )
 
     @staticmethod
+    def _mapped_or_default(*, name: str | None, default: str) -> str | None:
+        """The default when nothing is mapped; the trimmed name when mapped; None when the mapped name is blank."""
+        return default if name is None else VectorChunkHydration._named(name)
+
+    @staticmethod
     def _named(field_name: str | None) -> str | None:
-        """Return the field name, or None when it is missing or blank."""
-        return field_name if field_name and field_name.strip() else None
+        """Return the trimmed field name, or None when it is missing or blank."""
+        return (field_name or "").strip() or None
 
     @staticmethod
     def _withheld(*, reason: ReasonCode) -> ReadEnvelope[HydratedChunk]:

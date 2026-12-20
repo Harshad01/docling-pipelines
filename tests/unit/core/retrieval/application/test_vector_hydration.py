@@ -195,6 +195,19 @@ class TestUnmappedIdentity:
         _assert_withheld(result, reason="unavailable")
         assert reader.requests == []
 
+    @pytest.mark.parametrize("acl_field", ["document_id", "chunk_seq", "source_revision", "set_id", "text", " text "])
+    def test_an_acl_field_sharing_a_name_with_an_identity_field_cannot_prove_anything(self, acl_field: str) -> None:
+        reader = FakeVectorReader()
+
+        result = _hydrate(
+            hydration=_hydration(source=_attachments(set_id="prot"), readers={"opensearch": reader}),
+            grant=_protected_grant(),
+            store=_store(column_mapping=ColumnMapping(allowed_users=acl_field)),
+        )
+
+        _assert_withheld(result, reason="unavailable")
+        assert reader.requests == []
+
     def test_a_target_without_a_registered_reader_is_withheld(self) -> None:
         source = _attachments(set_id="open")
 
@@ -356,6 +369,19 @@ class TestIndexAnswer:
 
     def test_upstream_defaults_apply_to_the_document_key_and_text_only(self) -> None:
         reader = FakeVectorReader()
+        store = _store(column_mapping=ColumnMapping(document_id=None, text=None))
+
+        _hydrate(
+            hydration=_hydration(source=_attachments(set_id="open"), readers={"opensearch": reader}),
+            grant=_open_grant(),
+            store=store,
+        )
+
+        fields = reader.requests[0].fields
+        assert (fields.document_id, fields.text) == ("document_id", "text")
+
+    def test_mapped_names_are_used_instead_of_the_defaults(self) -> None:
+        reader = FakeVectorReader()
         store = _store(column_mapping=ColumnMapping(document_id="doc_key", text="body"))
 
         _hydrate(
@@ -366,6 +392,42 @@ class TestIndexAnswer:
 
         fields = reader.requests[0].fields
         assert (fields.document_id, fields.text) == ("doc_key", "body")
+
+    def test_mapped_names_are_trimmed_before_they_reach_the_reader(self) -> None:
+        reader = FakeVectorReader()
+
+        _hydrate(
+            hydration=_hydration(source=_attachments(set_id="open"), readers={"opensearch": reader}),
+            grant=_open_grant(),
+            store=_store(column_mapping=ColumnMapping(document_id=" doc_key ", text="body\n")),
+            identity=ChunkIdentityFields(
+                chunk_sequence_number=" chunk_seq", revision="source_revision ", set_scope="set_id"
+            ),
+        )
+
+        fields = reader.requests[0].fields
+        assert (fields.document_id, fields.chunk_sequence_number, fields.revision, fields.text) == (
+            "doc_key",
+            "chunk_seq",
+            "source_revision",
+            "body",
+        )
+
+    @pytest.mark.parametrize("blank", ["", "   "], ids=["empty", "spaces"])
+    @pytest.mark.parametrize("mapped", ["document_id", "text"])
+    def test_a_blank_document_or_text_mapping_withholds_instead_of_using_the_default(
+        self, mapped: str, blank: str
+    ) -> None:
+        reader = FakeVectorReader()
+
+        result = _hydrate(
+            hydration=_hydration(source=_attachments(set_id="open"), readers={"opensearch": reader}),
+            grant=_open_grant(),
+            store=_store(column_mapping=ColumnMapping(**{mapped: blank})),
+        )
+
+        _assert_withheld(result, reason="unavailable")
+        assert reader.requests == []
 
     def test_no_matching_row_is_withheld_after_one_read_without_a_fallback(self) -> None:
         reader = FakeVectorReader(text=None)
@@ -397,6 +459,16 @@ class TestIndexAnswer:
         )
 
         _assert_withheld(result, reason="unavailable")
+
+    def test_a_read_that_returns_after_the_deadline_reports_the_deadline(self) -> None:
+        reader = FakeVectorReader(expire_on_read=True)
+
+        result = _hydrate(
+            hydration=_hydration(source=_attachments(set_id="open"), readers={"opensearch": reader}),
+            grant=_open_grant(),
+        )
+
+        _assert_withheld(result, reason="deadline")
 
     def test_an_index_failure_at_the_deadline_reports_the_deadline(self) -> None:
         reader = FakeVectorReader(error=VectorReadError("timed out"), expire_on_read=True)
