@@ -45,7 +45,7 @@ def split_records(*, text: str, specs: Mapping[str, RecordSpec]) -> list[Record]
     Raises:
         ResponseError: On an unknown tag, a wrong field count, an empty required field, stray prose or a missing END.
     """
-    records = []
+    records: list[Record] = []
     for raw_line in text.splitlines():
         line = raw_line.strip()
         if not line:

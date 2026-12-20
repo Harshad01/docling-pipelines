@@ -324,8 +324,8 @@ def _unit_near(*, text: str, start: int, end: int) -> Unit | None:
 def _date_candidates(*, groups: dict[str, str | None]) -> tuple[DateValue, ...]:
     """Return the valid readings of a matched date; the order of day and month can be ambiguous in numeric dates."""
     if groups.get("month"):
-        year = int(groups["year"]) if groups.get("year") else None
-        day = int(groups["day"]) if groups.get("day") else None
+        year = int(str(groups["year"])) if groups.get("year") else None
+        day = int(str(groups["day"])) if groups.get("day") else None
         values = [DateValue(year, _MONTHS[str(groups["month"]).lower()], day)]
     elif groups.get("iso_month"):
         values = [DateValue(int(str(groups["iso_year"])), int(str(groups["iso_month"])), int(str(groups["iso_day"])))]

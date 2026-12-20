@@ -10,6 +10,8 @@ from docpipe.core.operators.graph.domain.models import Evidence, SourceChunk
 SOURCE_STRUCTURE = "structure"
 SOURCE_OPEN = "open_llm"
 SOURCE_SCHEMA = "schema_llm"
+# Names found by matching the upstream entity hints in chunk text. Never listed as a fact source.
+SOURCE_HINT = "hint"
 
 STATUS_EXTRACTED = "extracted"
 STATUS_EMPTY = "empty"

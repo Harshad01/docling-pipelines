@@ -9,6 +9,7 @@ from typing import Any
 from docling_core.types.doc import DoclingDocument, RefItem
 
 from docpipe.core.operators.extract.kg.application.prompts import RegionLine
+from docpipe.core.operators.extract.kg.application.text_matching import contains_folded
 from docpipe.core.operators.extract.kg.domain.models import DocumentInput
 from docpipe.core.operators.graph.domain.models import SourceChunk
 
@@ -112,6 +113,16 @@ class DocumentStructure:
                 regions.setdefault(region_ref, []).append(_region_line(element=element, text=text, sizes=sizes))
         return list(regions.values())
 
+    def refs_in_quote(self, *, chunk: SourceChunk, quote: str) -> tuple[str, ...]:
+        """Return the refs of the region elements a quote contains, each followed by its region ref."""
+        refs: dict[str, None] = {}
+        for element in (chunk.structure or {}).get("elements") or []:
+            region_ref = element.get("region_ref")
+            if region_ref and contains_folded(text=quote, needle=self.element_text(ref=element["ref"])):
+                refs[element["ref"]] = None
+                refs[region_ref] = None
+        return tuple(refs)
+
     def tables(self) -> list[TableInfo]:
         """Return the distinct tables in document order. Cells sit on the first chunk that owns the table."""
         owners: dict[str, int] = {}
@@ -166,6 +177,8 @@ class DocumentStructure:
 
     def _resolve(self, *, ref: str, chunk: int) -> Any:
         """Return the item a ref points to."""
+        if self._document is None:
+            raise StructureError(code=CODE_JSON_MISSING)
         try:
             return RefItem(cref=ref).resolve(self._document)
         except (AttributeError, IndexError, ValueError, TypeError) as error:
