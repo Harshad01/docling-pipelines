@@ -35,7 +35,8 @@ def test_the_adapter_is_built_once_per_provider_and_model_with_expanded_credenti
 
     assert (first, second) == ([3.0], [4.0])
     assert [call["model_id"] for call in factory.created] == ["embed-1", "embed-2"]
-    assert factory.created[0]["provider_config"] == {"api_base": "http://llm.test", "api_key": "secret-from-env"}
+    expanded = {"api_base": "http://llm.test", "api_key": "secret-from-env"}  # pragma: allowlist secret
+    assert factory.created[0]["provider_config"] == expanded
 
 
 def test_an_unset_credential_reference_fails_instead_of_using_the_literal(monkeypatch):

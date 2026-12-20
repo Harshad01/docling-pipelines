@@ -28,6 +28,21 @@ def hit(document_id: str, score: float, text: str | None = None) -> VectorHit:
     return VectorHit(document_id=document_id, text=text or f"text {document_id}", score=score)
 
 
+class RescoringSearcher(FakeSearcher):
+    """Gives the best passage a new score on every search, as a real index does when the query changes."""
+
+    def __init__(self, *, first_scores: list[float], **kwargs) -> None:
+        super().__init__(**kwargs)
+        self._first_scores = iter(first_scores)
+
+    def search(self, **kwargs):
+        first_score = next(self._first_scores)
+        return [
+            VectorHit(h.document_id, h.text, first_score if h.document_id == "d1" else h.score)
+            for h in super().search(**kwargs)
+        ]
+
+
 def runner(llm, *, derivatives=None, searcher=None, extension=None, **limit_overrides):
     retriever = VectorRetriever(
         resolver=FakeResolver(*(derivatives or [derivative(vector_store(), set_id="set-1")])),
@@ -104,18 +119,9 @@ class TestBaselineRun:
             asks(call("vector_search", {"query": "b"}, call_id="2")),
             says("Done [doc:d1]."),
         )
-        searcher = FakeSearcher(hits={"index-1": [hit("d1", 0.4), hit("d2", 0.3), hit("d3", 0.2)]})
-        scores = iter([0.4, 0.8])
-        original = searcher.search
-
-        def rescored(**kwargs):
-            first_score = next(scores)
-            return [
-                VectorHit(h.document_id, h.text, first_score if h.document_id == "d1" else h.score)
-                for h in original(**kwargs)
-            ]
-
-        searcher.search = rescored
+        searcher = RescoringSearcher(
+            first_scores=[0.4, 0.8], hits={"index-1": [hit("d1", 0.4), hit("d2", 0.3), hit("d3", 0.2)]}
+        )
 
         result = run(runner(llm, searcher=searcher))
 

@@ -21,9 +21,8 @@ from docpipe.core.retrieval.domain.vector_search import VectorSearchPort, Vector
 
 CALLER = "alice"
 LOCAL_PRINCIPAL = "<local-principal>"
-OPENSEARCH_BLOCK = {
-    "opensearch": {"host": "search.internal", "port": 9200, "password": "pw-never-shown"}
-}  # pragma: allowlist secret
+PASSWORD = "pw-never-shown"  # pragma: allowlist secret
+OPENSEARCH_BLOCK = {"opensearch": {"host": "search.internal", "port": 9200, "password": PASSWORD}}
 
 
 def embedding(*, provider: str | None = "litellm", model_id: str | None = "embed-1", dimension: int | None = 4):

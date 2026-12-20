@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: The Docling-pipeline Contributors
+# SPDX-License-Identifier: MIT
+
 """Unified LiteLLM adapter for inference and embeddings.
 
 This adapter consolidates all LiteLLM capabilities into a single class,
