@@ -14,6 +14,7 @@ from docpipe.core.assets.document_sets.domain.models.data_card import (
     DataCardDerivativeStore,
     DataCardFlow,
     DataCardFlowDetails,
+    DataCardGraphResolution,
     DataCardJob,
     DataCardOperator,
     DataCardRun,
@@ -83,6 +84,17 @@ def test_list_for_unknown_library_raises_404() -> None:
 _TWO_TARGETS = (("neo4j", "lib-a", "ns_a"), ("neo4j", "lib-b", "ns_b"))
 
 
+def _card_with_default_spellings() -> DataCard:
+    """One namespace written with a null connection at 0.88, then with an explicit default at 0.90."""
+    card = card_with_graphs(("neo4j", None, "ns_a"))
+    newer = card_with_graphs(("neo4j", "default", "ns_a"))
+    newer_run = newer.flows[0].details.jobs[0].runs[0]
+    newer_run.executed_at = "2026-01-02T00:00:00Z"
+    newer_run.operators[0].derivative_store.resolution = DataCardGraphResolution(merge_above=0.9)
+    card.flows.append(newer.flows[0])
+    return card
+
+
 def _graph_service(*, card: DataCard, libraries: dict[str, list[str]]) -> DerivativeQueryService:
     source = FakeDataCardSource(cards={"set-s": card}, updated_at={"set-s": None}, libraries=libraries)
     return DerivativeQueryService(source=source)
@@ -130,14 +142,18 @@ class TestSharedSetGraphAmbiguity:
         assert [store.namespace for store in derivative.graph_stores] == ["ns_a"]
         assert derivative.conflicts == []
 
-    def test_default_connection_spellings_of_one_namespace_are_one_target(self) -> None:
-        card = card_with_graphs(("neo4j", None, "ns_a"), ("neo4j", "default", "ns_a"))
-        service = _graph_service(card=card, libraries={"lib-1": ["set-s"], "lib-2": ["set-s"]})
+    def test_default_connection_spellings_are_one_library_target_but_two_set_entries(self) -> None:
+        service = _graph_service(
+            card=_card_with_default_spellings(), libraries={"lib-1": ["set-s"], "lib-2": ["set-s"]}
+        )
 
-        (derivative,) = service.list_for_library(library_id="lib-1")
+        (library_view,) = service.list_for_library(library_id="lib-1")
+        set_view = service.get_for_document_set(document_set_id="set-s")
 
-        assert [store.namespace for store in derivative.graph_stores] == ["ns_a"]
-        assert derivative.conflicts == []
+        assert {s.connection: s.resolution.merge_above for s in library_view.graph_stores} == {"default": 0.9}
+        assert library_view.conflicts == [DerivativeConflict(provider="neo4j", kind="resolution_threshold")]
+        assert {s.connection: s.resolution.merge_above for s in set_view.graph_stores} == {None: 0.88, "default": 0.9}
+        assert set_view.conflicts == []
 
     def test_non_shared_set_with_two_targets_returns_both(self) -> None:
         service = _graph_service(card=card_with_graphs(*_TWO_TARGETS), libraries={"lib-1": ["set-s"], "lib-2": []})

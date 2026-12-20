@@ -707,42 +707,6 @@ class TestGraphStoreResolution:
 
         assert graph.resolution.merge_above == 0.9
 
-    @pytest.mark.parametrize(
-        ("older", "newer"),
-        [(None, "default"), ("default", None)],
-        ids=["null_then_explicit_default", "explicit_default_then_null"],
-    )
-    def test_null_and_explicit_default_connection_are_one_target_with_the_newest_settings(
-        self, *, older: str | None, newer: str | None
-    ) -> None:
-        card = DataCard(
-            flows=[
-                _flow(
-                    flow_id="f1",
-                    runs=[
-                        _run(
-                            executed_at="2026-01-01T00:00:00Z",
-                            operators=[_graph_store(connection=older, merge_above=0.8)],
-                        )
-                    ],
-                ),
-                _flow(
-                    flow_id="f2",
-                    runs=[
-                        _run(
-                            executed_at="2026-01-02T00:00:00Z",
-                            operators=[_graph_store(connection=newer, merge_above=0.9)],
-                        )
-                    ],
-                ),
-            ]
-        )
-
-        (graph,) = DerivativeResolution.resolve(card=card).graph_stores
-
-        assert graph.connection == newer
-        assert graph.resolution.merge_above == 0.9
-
     def test_null_and_named_connection_stay_distinct(self) -> None:
         card = DataCard(
             flows=[

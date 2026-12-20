@@ -19,10 +19,7 @@ class DerivativeQueryService(DerivativeResolverPort):
 
     def get_for_document_set(self, *, document_set_id: str) -> DocumentSetDerivative:
         """Resolve derivatives for one document set and attach its ID and ``updated_at``."""
-        card = self._source.get_card(document_set_id=document_set_id)
-        updated_at = self._source.get_updated_at(document_set_id=document_set_id)
-        resolved = DerivativeResolution.resolve(card=card)
-        return replace(resolved, document_set_id=document_set_id, updated_at=updated_at)
+        return self._resolve(document_set_id=document_set_id, merge_default_connection=False)
 
     def list_for_library(self, *, library_id: str) -> list[DocumentSetDerivative]:
         """Resolve derivatives for every set in a library, preserving ``document_set_ids`` order.
@@ -31,8 +28,16 @@ class DerivativeQueryService(DerivativeResolverPort):
         binding to this library. Its graph stores are withheld and reported as ambiguous instead of guessed.
         """
         document_set_ids = self._source.list_document_set_ids(library_id=library_id)
-        derivatives = [self.get_for_document_set(document_set_id=doc_set_id) for doc_set_id in document_set_ids]
+        derivatives = [
+            self._resolve(document_set_id=doc_set_id, merge_default_connection=True) for doc_set_id in document_set_ids
+        ]
         return [self._withhold_ambiguous_graphs(derivative=derivative) for derivative in derivatives]
+
+    def _resolve(self, *, document_set_id: str, merge_default_connection: bool) -> DocumentSetDerivative:
+        card = self._source.get_card(document_set_id=document_set_id)
+        updated_at = self._source.get_updated_at(document_set_id=document_set_id)
+        resolved = DerivativeResolution.resolve(card=card, merge_default_connection=merge_default_connection)
+        return replace(resolved, document_set_id=document_set_id, updated_at=updated_at)
 
     def _withhold_ambiguous_graphs(self, *, derivative: DocumentSetDerivative) -> DocumentSetDerivative:
         """Drop the graph stores of a shared set with two or more targets and add one conflict per backend."""

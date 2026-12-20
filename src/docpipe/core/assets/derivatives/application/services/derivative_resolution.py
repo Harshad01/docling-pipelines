@@ -46,8 +46,12 @@ class DerivativeResolution:
     _ACL_FEATURE = "allowed_users"
 
     @staticmethod
-    def resolve(*, card: DataCard | None) -> DocumentSetDerivative:
-        """Resolve vector and graph stores, ACL state, hints, and conflicts from a data card."""
+    def resolve(*, card: DataCard | None, merge_default_connection: bool = False) -> DocumentSetDerivative:
+        """Resolve vector and graph stores, ACL state, hints, and conflicts from a data card.
+
+        Graph stores keep their recorded connection, so a null and an explicit ``default`` stay two entries.
+        ``merge_default_connection`` makes them one, as they are for a library's graph target.
+        """
         if card is None:
             return DocumentSetDerivative()
 
@@ -65,7 +69,9 @@ class DerivativeResolution:
                 graph_candidates.append((executed_at, graph_store))
 
         vector_stores, conflicts = DerivativeResolution._deduplicate(candidates=candidates)
-        graph_stores, graph_conflicts = DerivativeResolution._deduplicate_graph(candidates=graph_candidates)
+        graph_stores, graph_conflicts = DerivativeResolution._deduplicate_graph(
+            candidates=graph_candidates, merge_default_connection=merge_default_connection
+        )
         return DocumentSetDerivative(
             vector_stores=vector_stores,
             graph_stores=graph_stores,
@@ -318,10 +324,11 @@ class DerivativeResolution:
     def _deduplicate_graph(
         *,
         candidates: list[tuple[datetime, GraphStoreDerivative]],
+        merge_default_connection: bool,
     ) -> tuple[list[GraphStoreDerivative], list[DerivativeConflict]]:
-        """Keep the newest entry per ``(backend, effective connection, namespace)`` and record setting conflicts.
+        """Keep the newest entry per ``(backend, connection, namespace)`` and record setting conflicts.
 
-        A null and an explicit ``default`` connection select the same server entry, so they are one target.
+        With ``merge_default_connection`` a null connection counts as ``default``, as on the server.
         """
         ordered = sorted(candidates, key=lambda item: item[0], reverse=True)
         winners: dict[_StoreKey, GraphStoreDerivative] = {}
@@ -329,7 +336,8 @@ class DerivativeResolution:
         conflicts: list[DerivativeConflict] = []
 
         for _, store in ordered:
-            key: _StoreKey = (store.backend, effective_graph_connection(store.connection), store.namespace)
+            connection = effective_graph_connection(store.connection) if merge_default_connection else store.connection
+            key: _StoreKey = (store.backend, connection, store.namespace)
             winner = winners.get(key)
             if winner is None:
                 winners[key] = store
