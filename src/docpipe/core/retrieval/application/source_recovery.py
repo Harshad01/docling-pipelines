@@ -5,15 +5,13 @@
 
 from __future__ import annotations
 
-import unicodedata
 from dataclasses import dataclass
 
-from docpipe.core.operators.graph.domain.ports.source_chunk_read import SourceChunkReadPort, SourceReadError, SourceRow
-from docpipe.core.operators.graph.domain.projection import ACL_PROTECTED, ACL_UNPROTECTED, SetGrant
+from docpipe.core.operators.graph.domain.ports.source_chunk_read import SourceChunkReadPort
+from docpipe.core.operators.graph.domain.projection import SetGrant
 from docpipe.core.operators.graph.domain.read_contract import CallDeadline, ChunkRef, ReasonCode, SourceGrant
-from docpipe.core.retrieval.application.caller_access import caller_is_listed
+from docpipe.core.retrieval.application.chunk_binding import AttachmentChunkBinding
 
-_KNOWN_ACL_STATES = (ACL_PROTECTED, ACL_UNPROTECTED)
 _UNAVAILABLE: ReasonCode = "source_unavailable"
 
 
@@ -57,12 +55,8 @@ class RecoveryResult[T]:
 
 
 def normalize_whitespace_only(*, text: str) -> str:
-    """Collapse Unicode spaces (category Zs) and whitespace runs into single ASCII spaces.
-
-    Preserves character case to match the extraction contract's whitespace-only quote check.
-    """
-    spaced = "".join(" " if char.isspace() or unicodedata.category(char) == "Zs" else char for char in text)
-    return " ".join(spaced.split())
+    """Collapse whitespace runs into single ASCII spaces while preserving case."""
+    return " ".join(text.split())
 
 
 class SourceRecoveryService:
@@ -73,9 +67,7 @@ class SourceRecoveryService:
     """
 
     def __init__(self, *, caller: str, reader: SourceChunkReadPort, reserved_principals: frozenset[str]) -> None:
-        self._caller = caller
-        self._reader = reader
-        self._reserved_principals = reserved_principals
+        self._binding = AttachmentChunkBinding(caller=caller, reader=reader, reserved_principals=reserved_principals)
 
     def recover_chunk(
         self,
@@ -87,28 +79,20 @@ class SourceRecoveryService:
         deadline: CallDeadline,
     ) -> RecoveryResult[RecoveredChunk]:
         """Prove the chunk binding and return exact attachment text with nullable provenance."""
-        if not graph_text or grant.acl_state not in _KNOWN_ACL_STATES:
+        proved = self._binding.prove_chunk_evidence(
+            grant=grant,
+            document_id=chunk.document_id,
+            source_revision=source_revision,
+            chunk_sequence_number=chunk.chunk_sequence_number,
+            graph_text=graph_text,
+            deadline=deadline,
+        )
+        if proved is None:
             return RecoveryResult(reason=_UNAVAILABLE)
-        if grant.documents.get(chunk.document_id) != source_revision or deadline.expired():
-            return RecoveryResult(reason=_UNAVAILABLE)
-        try:
-            evidence = self._reader.read_authorized_chunk_evidence(
-                set_id=grant.set_id,
-                document_id=chunk.document_id,
-                chunk_sequence_number=chunk.chunk_sequence_number,
-                is_authorized=lambda row: self._authorizes(
-                    row=row, acl_state=grant.acl_state, source_revision=source_revision
-                ),
-                deadline=deadline,
-            )
-        except SourceReadError:
-            return RecoveryResult(reason=_UNAVAILABLE)
-        if evidence is None or evidence.text != graph_text or deadline.expired():
-            return RecoveryResult(reason=_UNAVAILABLE)
-        proved = SourceGrant(set_id=grant.set_id, document_id=chunk.document_id, source_revision=source_revision)
+        proved_grant, evidence = proved
         return RecoveryResult(
             value=RecoveredChunk(
-                grant=proved,
+                grant=proved_grant,
                 chunk_sequence_number=chunk.chunk_sequence_number,
                 text=evidence.text,
                 pages=evidence.pages,
@@ -152,16 +136,6 @@ class SourceRecoveryService:
                 document_name=proved_chunk.document_name,
                 document_location=proved_chunk.document_location,
             )
-        )
-
-    def _authorizes(self, *, row: SourceRow, acl_state: str, source_revision: str) -> bool:
-        """The attachment row must hold the proved revision and, when protected, still list the caller."""
-        if row.revision != source_revision:
-            return False
-        if acl_state != ACL_PROTECTED:
-            return True
-        return caller_is_listed(
-            caller=self._caller, allowed_users=row.allowed_users, reserved_principals=self._reserved_principals
         )
 
     @staticmethod

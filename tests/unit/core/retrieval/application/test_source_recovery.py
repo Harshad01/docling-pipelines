@@ -22,7 +22,13 @@ from docpipe.core.operators.graph.domain.ports.source_chunk_read import (
 )
 from docpipe.core.operators.graph.domain.projection import ACL_PROTECTED, ACL_UNKNOWN, ACL_UNPROTECTED, SetGrant
 from docpipe.core.operators.graph.domain.read_contract import CallDeadline, ChunkRef, SourceGrant
-from docpipe.core.retrieval.application.source_recovery import SourceRecoveryService, normalize_whitespace_only
+from docpipe.core.retrieval.application.source_recovery import (
+    RecoveredChunk,
+    RecoveredEvidence,
+    RecoveryResult,
+    SourceRecoveryService,
+    normalize_whitespace_only,
+)
 from docpipe.storage import StorageFactory
 from tests.unit.core.retrieval.application.fakes import (
     CALLER,
@@ -38,6 +44,9 @@ DOC = "doc-1"
 REV = "content:h1"
 TEXT = "Acme\u00a0Corp supplies  Northwind\nLimited."
 QUOTE = "Acme Corp supplies Northwind Limited."
+SPAN = (0, len(TEXT))
+SHARED_QUOTE = "Acme supplies Northwind."
+SHARED_SPAN = (0, len(SHARED_QUOTE))
 RESERVED = frozenset({LOCAL_PRINCIPAL})
 
 
@@ -55,6 +64,47 @@ def _open_grant(*, set_id: str = "open", documents: dict[str, str | None] | None
 
 def _protected_grant(*, set_id: str = "prot", documents: dict[str, str | None] | None = None) -> SetGrant:
     return make_grant(set_id=set_id, acl_state=ACL_PROTECTED, documents=documents or {DOC: REV})
+
+
+def _recover_chunk(
+    service: SourceRecoveryService,
+    *,
+    grant: SetGrant | None = None,
+    chunk: ChunkRef | None = None,
+    revision: str = REV,
+    text: str | None = TEXT,
+    deadline: CallDeadline | None = None,
+) -> RecoveryResult[RecoveredChunk]:
+    return service.recover_chunk(
+        grant=grant or _open_grant(),
+        chunk=chunk or _chunk(),
+        source_revision=revision,
+        graph_text=text,
+        deadline=deadline or CallDeadline.start(),
+    )
+
+
+def _recover(
+    service: SourceRecoveryService,
+    *,
+    grant: SetGrant | None = None,
+    chunk: ChunkRef | None = None,
+    revision: str = REV,
+    text: str | None = TEXT,
+    quote: str = QUOTE,
+    span: tuple[Any, Any] = SPAN,
+    deadline: CallDeadline | None = None,
+) -> RecoveryResult[RecoveredEvidence]:
+    return service.recover_evidence(
+        grant=grant or _open_grant(),
+        chunk=chunk or _chunk(),
+        source_revision=revision,
+        graph_text=text,
+        quote=quote,
+        quote_start=span[0],
+        quote_end=span[1],
+        deadline=deadline or CallDeadline.start(),
+    )
 
 
 class _LeakingReader(SourceChunkReadPort):
@@ -96,13 +146,7 @@ class TestRecoverChunk:
             ),
         )
 
-        result = _service(reader=store).recover_chunk(
-            grant=_open_grant(),
-            chunk=_chunk(),
-            source_revision=REV,
-            graph_text=TEXT,
-            deadline=CallDeadline.start(),
-        )
+        result = _recover_chunk(_service(reader=store))
 
         assert result.reason is None
         assert result.value is not None
@@ -117,13 +161,7 @@ class TestRecoverChunk:
         store = FakeSourceStore()
         store.add(set_id="open", document_id=DOC, document=FakeDocument("h1", chunks=(TEXT,)))
 
-        result = _service(reader=store).recover_chunk(
-            grant=_open_grant(),
-            chunk=_chunk(),
-            source_revision=REV,
-            graph_text=TEXT,
-            deadline=CallDeadline.start(),
-        )
+        result = _recover_chunk(_service(reader=store))
 
         assert result.reason is None
         assert result.value is not None
@@ -138,13 +176,7 @@ class TestRecoverChunk:
         store = FakeSourceStore()
         store.add(set_id="open", document_id=DOC, document=FakeDocument("h1", chunks=(TEXT,)))
 
-        result = _service(reader=store).recover_chunk(
-            grant=_open_grant(),
-            chunk=_chunk(),
-            source_revision=REV,
-            graph_text=graph_text,
-            deadline=CallDeadline.start(),
-        )
+        result = _recover_chunk(_service(reader=store), text=graph_text)
 
         assert result.value is None
         assert result.reason == "source_unavailable"
@@ -154,13 +186,7 @@ class TestRecoverChunk:
         store = FakeSourceStore()
         store.add(set_id="open", document_id=DOC, document=FakeDocument("h1", chunks=(TEXT,)))
 
-        result = _service(reader=store).recover_chunk(
-            grant=_open_grant(),
-            chunk=_chunk(sequence=3),
-            source_revision=REV,
-            graph_text=TEXT,
-            deadline=CallDeadline.start(),
-        )
+        result = _recover_chunk(_service(reader=store), chunk=_chunk(sequence=3))
 
         assert result.value is None
         assert result.reason == "source_unavailable"
@@ -172,13 +198,7 @@ class TestRecoverChunk:
         store = FakeSourceStore()
         store.add(set_id="prot", document_id=DOC, document=FakeDocument("h1", users=users, chunks=(TEXT,)))
 
-        result = _service(reader=store).recover_chunk(
-            grant=_protected_grant(),
-            chunk=_chunk(),
-            source_revision=REV,
-            graph_text=TEXT,
-            deadline=CallDeadline.start(),
-        )
+        result = _recover_chunk(_service(reader=store), grant=_protected_grant())
 
         assert result.value is None
         assert result.reason == "source_unavailable"
@@ -188,26 +208,14 @@ class TestRecoverChunk:
         store = FakeSourceStore()
         store.add(set_id="prot", document_id=DOC, document=FakeDocument("h1", users=(LOCAL_PRINCIPAL,), chunks=(TEXT,)))
 
-        result = _service(reader=store, caller=LOCAL_PRINCIPAL).recover_chunk(
-            grant=_protected_grant(),
-            chunk=_chunk(),
-            source_revision=REV,
-            graph_text=TEXT,
-            deadline=CallDeadline.start(),
-        )
+        result = _recover_chunk(_service(reader=store, caller=LOCAL_PRINCIPAL), grant=_protected_grant())
 
         assert result.value is None
         assert result.reason == "source_unavailable"
         assert store.chunk_reads == []
 
     def test_reader_error_is_sanitized_to_source_unavailable(self) -> None:
-        result = _service(reader=_LeakingReader()).recover_chunk(
-            grant=_open_grant(),
-            chunk=_chunk(),
-            source_revision=REV,
-            graph_text=TEXT,
-            deadline=CallDeadline.start(),
-        )
+        result = _recover_chunk(_service(reader=_LeakingReader()))
 
         assert result.value is None
         assert result.reason == "source_unavailable"
@@ -218,13 +226,7 @@ class TestRecoverChunk:
         deadline = CallDeadline.start()
         store.on_read = lambda: expire_now(deadline=deadline)
 
-        result = _service(reader=store).recover_chunk(
-            grant=_open_grant(),
-            chunk=_chunk(),
-            source_revision=REV,
-            graph_text=TEXT,
-            deadline=deadline,
-        )
+        result = _recover_chunk(_service(reader=store), deadline=deadline)
 
         assert result.value is None
         assert result.reason == "source_unavailable"
@@ -243,16 +245,7 @@ class TestRecoverEvidenceQuoteValidation:
             document=FakeDocument("h1", chunks=(TEXT,), pages=((5,),), document_name="doc.pdf"),
         )
 
-        result = _service(reader=store).recover_evidence(
-            grant=_open_grant(),
-            chunk=_chunk(),
-            source_revision=REV,
-            graph_text=TEXT,
-            quote=QUOTE,
-            quote_start=0,
-            quote_end=len(TEXT),
-            deadline=CallDeadline.start(),
-        )
+        result = _recover(_service(reader=store))
 
         assert result.reason is None
         assert result.value is not None
@@ -267,16 +260,7 @@ class TestRecoverEvidenceQuoteValidation:
         store = FakeSourceStore()
         store.add(set_id="open", document_id=DOC, document=FakeDocument("h1", chunks=(TEXT,)))
 
-        result = _service(reader=store).recover_evidence(
-            grant=_open_grant(),
-            chunk=_chunk(),
-            source_revision=REV,
-            graph_text=TEXT,
-            quote=QUOTE.lower(),
-            quote_start=0,
-            quote_end=len(TEXT),
-            deadline=CallDeadline.start(),
-        )
+        result = _recover(_service(reader=store), quote=QUOTE.lower())
 
         assert result.value is None
         assert result.reason == "source_unavailable"
@@ -303,16 +287,7 @@ class TestRecoverEvidenceQuoteValidation:
         store = FakeSourceStore()
         store.add(set_id="open", document_id=DOC, document=FakeDocument("h1", chunks=(TEXT,)))
 
-        result = _service(reader=store).recover_evidence(
-            grant=_open_grant(),
-            chunk=_chunk(),
-            source_revision=REV,
-            graph_text=TEXT,
-            quote=quote,
-            quote_start=start,
-            quote_end=end,
-            deadline=CallDeadline.start(),
-        )
+        result = _recover(_service(reader=store), quote=quote, span=(start, end))
 
         assert result.value is None
         assert result.reason == "source_unavailable"
@@ -322,26 +297,8 @@ class TestRecoverEvidenceQuoteValidation:
         store.add(set_id="open", document_id=DOC, document=FakeDocument("h1", chunks=(TEXT,)))
         service = _service(reader=store)
 
-        present = service.recover_evidence(
-            grant=_open_grant(),
-            chunk=_chunk(),
-            source_revision=REV,
-            graph_text=TEXT,
-            quote="supplies Northwind",
-            quote_start=None,
-            quote_end=None,
-            deadline=CallDeadline.start(),
-        )
-        absent = service.recover_evidence(
-            grant=_open_grant(),
-            chunk=_chunk(),
-            source_revision=REV,
-            graph_text=TEXT,
-            quote="supplies Contoso",
-            quote_start=None,
-            quote_end=None,
-            deadline=CallDeadline.start(),
-        )
+        present = _recover(service, quote="supplies Northwind", span=(None, None))
+        absent = _recover(service, quote="supplies Contoso", span=(None, None))
 
         assert present.reason is None and present.value is not None
         assert present.value.quote_start is None and present.value.quote_end is None
@@ -362,16 +319,7 @@ class TestRecoverEvidenceQuoteValidation:
 
         monkeypatch.setattr(SourceRecoveryService, "_quote_matches_chunk", staticmethod(fail_if_called))
 
-        result = _service(reader=store).recover_evidence(
-            grant=_open_grant(),
-            chunk=_chunk(),
-            source_revision=REV,
-            graph_text=TEXT,
-            quote=QUOTE,
-            quote_start=0,
-            quote_end=len(TEXT),
-            deadline=CallDeadline.start(),
-        )
+        result = _recover(_service(reader=store))
 
         assert result.value is None
         assert result.reason == "source_unavailable"
@@ -382,16 +330,8 @@ class TestRecoverEvidenceQuoteValidation:
         store = FakeSourceStore()
         store.add(set_id="unk", document_id=DOC, document=FakeDocument("h1", chunks=(TEXT,)))
 
-        result = _service(reader=store).recover_evidence(
-            grant=make_grant(set_id="unk", acl_state=ACL_UNKNOWN, documents={DOC: REV}),
-            chunk=_chunk(),
-            source_revision=REV,
-            graph_text=TEXT,
-            quote=QUOTE,
-            quote_start=0,
-            quote_end=len(TEXT),
-            deadline=CallDeadline.start(),
-        )
+        unk_grant = make_grant(set_id="unk", acl_state=ACL_UNKNOWN, documents={DOC: REV})
+        result = _recover(_service(reader=store), grant=unk_grant)
 
         assert result.value is None
         assert result.reason == "source_unavailable"
@@ -438,10 +378,9 @@ class TestSourceRecoveryDuckDB:
     def test_same_id_open_and_protected_revisions_in_both_write_orders_denied_protected(
         self, *, tmp_path: Path, write_order: tuple[str, str]
     ) -> None:
-        shared_quote = "Acme supplies Northwind."
-        open_table = self._row_table(doc_hash="h-open", users=None, text=shared_quote, page_no=1, name="open.pdf")
+        open_table = self._row_table(doc_hash="h-open", users=None, text=SHARED_QUOTE, page_no=1, name="open.pdf")
         prot_table = self._row_table(
-            doc_hash="h-prot", users=["someone-else"], text=shared_quote, page_no=2, name="prot.pdf"
+            doc_hash="h-prot", users=["someone-else"], text=SHARED_QUOTE, page_no=2, name="prot.pdf"
         )
         available = {"open": open_table, "prot": prot_table}
         tables = {set_id: available[set_id] for set_id in write_order}
@@ -450,35 +389,29 @@ class TestSourceRecoveryDuckDB:
         open_grant = _open_grant(set_id="open", documents={DOC: "content:h-open"})
         prot_grant = _protected_grant(set_id="prot", documents={DOC: "content:h-prot"})
 
-        open_result = service.recover_evidence(
+        open_result = _recover(
+            service,
             grant=open_grant,
-            chunk=_chunk(),
-            source_revision="content:h-open",
-            graph_text=shared_quote,
-            quote=shared_quote,
-            quote_start=0,
-            quote_end=len(shared_quote),
-            deadline=CallDeadline.start(),
+            revision="content:h-open",
+            text=SHARED_QUOTE,
+            quote=SHARED_QUOTE,
+            span=SHARED_SPAN,
         )
-        prot_result = service.recover_evidence(
+        prot_result = _recover(
+            service,
             grant=prot_grant,
-            chunk=_chunk(),
-            source_revision="content:h-prot",
-            graph_text=shared_quote,
-            quote=shared_quote,
-            quote_start=0,
-            quote_end=len(shared_quote),
-            deadline=CallDeadline.start(),
+            revision="content:h-prot",
+            text=SHARED_QUOTE,
+            quote=SHARED_QUOTE,
+            span=SHARED_SPAN,
         )
-        cross_revision = service.recover_evidence(
+        cross_revision = _recover(
+            service,
             grant=open_grant,
-            chunk=_chunk(),
-            source_revision="content:h-prot",
-            graph_text=shared_quote,
-            quote=shared_quote,
-            quote_start=0,
-            quote_end=len(shared_quote),
-            deadline=CallDeadline.start(),
+            revision="content:h-prot",
+            text=SHARED_QUOTE,
+            quote=SHARED_QUOTE,
+            span=SHARED_SPAN,
         )
 
         assert open_result.reason is None and open_result.value is not None
@@ -492,9 +425,8 @@ class TestSourceRecoveryDuckDB:
     def test_same_id_open_and_authorized_protected_revisions_stay_bound_to_their_own_set(
         self, *, tmp_path: Path, write_order: tuple[str, str]
     ) -> None:
-        shared_quote = "Acme supplies Northwind."
-        open_table = self._row_table(doc_hash="h-open", users=None, text=shared_quote, page_no=1, name="open.pdf")
-        prot_table = self._row_table(doc_hash="h-prot", users=[CALLER], text=shared_quote, page_no=3, name="prot.pdf")
+        open_table = self._row_table(doc_hash="h-open", users=None, text=SHARED_QUOTE, page_no=1, name="open.pdf")
+        prot_table = self._row_table(doc_hash="h-prot", users=[CALLER], text=SHARED_QUOTE, page_no=3, name="prot.pdf")
         available = {"open": open_table, "prot": prot_table}
         tables = {set_id: available[set_id] for set_id in write_order}
         service = _service(reader=self._build_reader(tmp_path=tmp_path, tables=tables))
@@ -502,35 +434,29 @@ class TestSourceRecoveryDuckDB:
         open_grant = _open_grant(set_id="open", documents={DOC: "content:h-open"})
         prot_grant = _protected_grant(set_id="prot", documents={DOC: "content:h-prot"})
 
-        open_ok = service.recover_evidence(
+        open_ok = _recover(
+            service,
             grant=open_grant,
-            chunk=_chunk(),
-            source_revision="content:h-open",
-            graph_text=shared_quote,
-            quote=shared_quote,
-            quote_start=0,
-            quote_end=len(shared_quote),
-            deadline=CallDeadline.start(),
+            revision="content:h-open",
+            text=SHARED_QUOTE,
+            quote=SHARED_QUOTE,
+            span=SHARED_SPAN,
         )
-        prot_ok = service.recover_evidence(
+        prot_ok = _recover(
+            service,
             grant=prot_grant,
-            chunk=_chunk(),
-            source_revision="content:h-prot",
-            graph_text=shared_quote,
-            quote=shared_quote,
-            quote_start=0,
-            quote_end=len(shared_quote),
-            deadline=CallDeadline.start(),
+            revision="content:h-prot",
+            text=SHARED_QUOTE,
+            quote=SHARED_QUOTE,
+            span=SHARED_SPAN,
         )
-        swapped = service.recover_evidence(
+        swapped = _recover(
+            service,
             grant=prot_grant,
-            chunk=_chunk(),
-            source_revision="content:h-open",
-            graph_text=shared_quote,
-            quote=shared_quote,
-            quote_start=0,
-            quote_end=len(shared_quote),
-            deadline=CallDeadline.start(),
+            revision="content:h-open",
+            text=SHARED_QUOTE,
+            quote=SHARED_QUOTE,
+            span=SHARED_SPAN,
         )
 
         assert open_ok.reason is None and open_ok.value is not None and open_ok.value.pages == (1,)
@@ -540,8 +466,7 @@ class TestSourceRecoveryDuckDB:
     def test_failed_refresh_omits_broken_source_while_unrelated_open_document_remains_usable(
         self, *, tmp_path: Path
     ) -> None:
-        shared_quote = "Acme supplies Northwind."
-        open_table = self._row_table(doc_hash="h-open", users=None, text=shared_quote, page_no=2, name="open.pdf")
+        open_table = self._row_table(doc_hash="h-open", users=None, text=SHARED_QUOTE, page_no=2, name="open.pdf")
         broken_refresh_table = pa.table(
             {
                 "id": [DOC],
@@ -556,25 +481,21 @@ class TestSourceRecoveryDuckDB:
             reader=self._build_reader(tmp_path=tmp_path, tables={"open": open_table, "refresh": broken_refresh_table})
         )
 
-        failed = service.recover_evidence(
+        failed = _recover(
+            service,
             grant=_open_grant(set_id="refresh", documents={DOC: "content:h-broken"}),
-            chunk=_chunk(),
-            source_revision="content:h-broken",
-            graph_text=shared_quote,
-            quote=shared_quote,
-            quote_start=0,
-            quote_end=len(shared_quote),
-            deadline=CallDeadline.start(),
+            revision="content:h-broken",
+            text=SHARED_QUOTE,
+            quote=SHARED_QUOTE,
+            span=SHARED_SPAN,
         )
-        open_ok = service.recover_evidence(
+        open_ok = _recover(
+            service,
             grant=_open_grant(set_id="open", documents={DOC: "content:h-open"}),
-            chunk=_chunk(),
-            source_revision="content:h-open",
-            graph_text=shared_quote,
-            quote=shared_quote,
-            quote_start=0,
-            quote_end=len(shared_quote),
-            deadline=CallDeadline.start(),
+            revision="content:h-open",
+            text=SHARED_QUOTE,
+            quote=SHARED_QUOTE,
+            span=SHARED_SPAN,
         )
 
         assert failed.value is None and failed.reason == "source_unavailable"
