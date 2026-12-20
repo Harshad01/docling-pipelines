@@ -43,6 +43,7 @@ _CHUNKS_COLUMN = OperatorConstants.Columns.CHUNKED_CONTENT
 _NAME_COLUMN = OperatorConstants.Columns.NAME
 _PATH_COLUMN = OperatorConstants.Columns.PATH
 _STRUCTURE_COLUMN = OperatorConstants.Columns.STRUCTURE
+_MAX_INT32 = (1 << 31) - 1
 _TABLE_NAME = re.compile(r"^\w+$")
 
 
@@ -108,21 +109,14 @@ class DuckDBSourceReader(LibraryMembershipPort, SourceChunkReadPort):
         Storage gives no transaction across two selects, so the row that carries the chunks is judged
         again; a row that changed in between is refused and its text discarded.
         """
-        try:
-            selected = self._read_authorized_chunk_row(
-                set_id=set_id,
-                document_id=document_id,
-                chunk_sequence_number=chunk_sequence_number,
-                is_authorized=is_authorized,
-                include_metadata=False,
-                deadline=deadline,
-            )
-            if selected is None:
-                return None
-            _, text, _ = selected
-            return text
-        except (_AttachmentUnreadableError, OSError, ValueError) as error:
-            raise SourceReadError("attachment chunk cannot be read") from error
+        evidence = self.read_authorized_chunk_evidence(
+            set_id=set_id,
+            document_id=document_id,
+            chunk_sequence_number=chunk_sequence_number,
+            is_authorized=is_authorized,
+            deadline=deadline,
+        )
+        return None if evidence is None else evidence.text
 
     def read_authorized_chunk_evidence(
         self,
@@ -135,22 +129,12 @@ class DuckDBSourceReader(LibraryMembershipPort, SourceChunkReadPort):
     ) -> ChunkEvidence | None:
         """Return one chunk's text and nullable provenance, gating chunks and metadata on ``is_authorized``."""
         try:
-            selected = self._read_authorized_chunk_row(
+            return self._read_authorized_chunk_row(
                 set_id=set_id,
                 document_id=document_id,
                 chunk_sequence_number=chunk_sequence_number,
                 is_authorized=is_authorized,
-                include_metadata=True,
                 deadline=deadline,
-            )
-            if selected is None:
-                return None
-            chunk_row, text, pages = selected
-            return ChunkEvidence(
-                text=text,
-                pages=pages,
-                document_name=self._optional_text(value=chunk_row[_NAME_COLUMN]),
-                document_location=self._optional_text(value=chunk_row[_PATH_COLUMN]),
             )
         except (_AttachmentUnreadableError, OSError, ValueError) as error:
             raise SourceReadError("attachment chunk cannot be read") from error
@@ -162,31 +146,31 @@ class DuckDBSourceReader(LibraryMembershipPort, SourceChunkReadPort):
         document_id: str,
         chunk_sequence_number: int,
         is_authorized: Callable[[SourceRow], bool],
-        include_metadata: bool,
         deadline: CallDeadline,
-    ) -> tuple[dict[str, Any], str, tuple[int, ...] | None] | None:
-        """Run the two-step guard and return the accepted row, chunk text and optional native pages."""
+    ) -> ChunkEvidence | None:
+        """Run the two-step guard and return the accepted chunk's text and nullable provenance."""
         table, columns = self._open(set_id=set_id, deadline=deadline)
         access_row = self._read_access(table=table, columns=columns, document_id=document_id, deadline=deadline)
         if access_row is None or not is_authorized(self._source_row(row=access_row)):
             return None
         chunk_row = self._read_access_and_chunks(
-            table=table,
-            columns=columns,
-            document_id=document_id,
-            include_metadata=include_metadata,
-            deadline=deadline,
+            table=table, columns=columns, document_id=document_id, deadline=deadline
         )
         if chunk_row is None or not is_authorized(self._source_row(row=chunk_row)):
             return None
         chunks = self._chunks(value=chunk_row[_CHUNKS_COLUMN], deadline=deadline)
-        entry = self._chunk_entry(chunks=chunks, sequence=chunk_sequence_number, include_pages=include_metadata)
+        entry = self._chunk_entry(chunks=chunks, sequence=chunk_sequence_number)
         if deadline.expired():
             raise _AttachmentUnreadableError("deadline reached")
         if entry is None:
             return None
         text, pages = entry
-        return chunk_row, text, pages
+        return ChunkEvidence(
+            text=text,
+            pages=pages,
+            document_name=self._optional_text(value=chunk_row.get(_NAME_COLUMN)),
+            document_location=self._optional_text(value=chunk_row.get(_PATH_COLUMN)),
+        )
 
     def _open(self, *, set_id: str, deadline: CallDeadline) -> tuple[str, set[str]]:
         """Return the attachment's validated table name and its column names, which include ``id``."""
@@ -226,21 +210,19 @@ class DuckDBSourceReader(LibraryMembershipPort, SourceChunkReadPort):
         return self._single_row(rows=rows)
 
     def _read_access_and_chunks(
-        self, *, table: str, columns: set[str], document_id: str, include_metadata: bool, deadline: CallDeadline
+        self, *, table: str, columns: set[str], document_id: str, deadline: CallDeadline
     ) -> dict[str, Any] | None:
-        """Select revision, users and chunks together (plus name and path when requested) from one row."""
+        """Select revision, users, chunks, name and path together from one row."""
         hash_column = self._column_or_null(columns=columns, name=_HASH_COLUMN)
         users_column = self._column_or_null(columns=columns, name=_USERS_COLUMN)
         chunks_column = self._column_or_null(columns=columns, name=_CHUNKS_COLUMN)
-        metadata_select = ""
-        if include_metadata:
-            name_column = self._column_or_null(columns=columns, name=_NAME_COLUMN)
-            path_column = self._column_or_null(columns=columns, name=_PATH_COLUMN)
-            metadata_select = f", {name_column} AS name, {path_column} AS path"
+        name_column = self._column_or_null(columns=columns, name=_NAME_COLUMN)
+        path_column = self._column_or_null(columns=columns, name=_PATH_COLUMN)
         rows = self._query(
             query=(
                 f"SELECT {hash_column} AS doc_id_hash, {users_column} AS allowed_users, "  # nosec B608
-                f'{chunks_column} AS chunked_content{metadata_select} FROM "{table}" WHERE "id" = ? LIMIT 2'
+                f"{chunks_column} AS chunked_content, {name_column} AS name, {path_column} AS path "
+                f'FROM "{table}" WHERE "id" = ? LIMIT 2'
             ),
             params=[document_id],
             deadline=deadline,
@@ -373,16 +355,14 @@ class DuckDBSourceReader(LibraryMembershipPort, SourceChunkReadPort):
             if not isinstance(entry, dict):
                 return None
             page_no = entry.get("page_no")
-            if isinstance(page_no, bool) or not isinstance(page_no, int):
+            if isinstance(page_no, bool) or not isinstance(page_no, int) or not 1 <= page_no <= _MAX_INT32:
                 return None
             pages.setdefault(page_no, None)
         return tuple(pages)
 
     @staticmethod
-    def _chunk_entry(
-        *, chunks: Iterator[Any], sequence: int, include_pages: bool
-    ) -> tuple[str, tuple[int, ...] | None] | None:
-        """Return text (and native pages when requested) for ``sequence``; every chunk must be well-formed."""
+    def _chunk_entry(*, chunks: Iterator[Any], sequence: int) -> tuple[str, tuple[int, ...] | None] | None:
+        """Return text and native pages for ``sequence``; every chunk must be well-formed."""
         seen: set[int] = set()
         found: tuple[str, tuple[int, ...] | None] | None = None
         for chunk in chunks:
@@ -396,6 +376,5 @@ class DuckDBSourceReader(LibraryMembershipPort, SourceChunkReadPort):
                 raise ValueError("chunk sequence is not unique")
             seen.add(number)
             if number == sequence:
-                pages = DuckDBSourceReader._extract_pages(chunk=chunk) if include_pages else None
-                found = (text, pages)
+                found = (text, DuckDBSourceReader._extract_pages(chunk=chunk))
         return found
