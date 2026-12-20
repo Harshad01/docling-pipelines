@@ -95,6 +95,10 @@ def test_currency_unit_and_regional_formats(asserted, quote, expected):
         ("6 d'agost de 2024", "6 d'agost de 2024", UNCHECKABLE),
         ("La livraison est prévue en août 2024.", "La livraison est prévue en juin 2024.", UNCHECKABLE),
         ("agosto 6, 2024", "junio 6, 2024", UNCHECKABLE),
+        ("entrega en agosto de 2024", "entrega en junio de 2024", UNCHECKABLE),
+        ("outubro de 2024", "dezembro de 2024", UNCHECKABLE),
+        ("agosto del 2024", "junio del 2024", UNCHECKABLE),
+        ("agosto of 2024", "junio of 2024", UNCHECKABLE),
     ],
 )
 def test_dates_compare_at_their_stated_precision(asserted, quote, expected):

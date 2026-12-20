@@ -227,7 +227,9 @@ def _localized_date_pattern() -> re.Pattern[str]:
         if name != f"M{month:02d}"
     } - _MONTHS.keys()
     names = "|".join(re.escape(name) for name in sorted(months, key=lambda name: (-len(name), name)))
-    return re.compile(rf"(?<!\w)(?P<unsupported>(?:{names}) +(?:[0-9]{{1,2}},? +)?[0-9]{{4}})(?!\w)", re.I)
+    return re.compile(
+        rf"(?<!\w)(?P<unsupported>(?:{names}) +(?:[0-9]{{1,2}},? +|(?:de|del|of) +)?[0-9]{{4}})(?!\w)", re.I
+    )
 
 
 def _build_check(
