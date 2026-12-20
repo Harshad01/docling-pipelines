@@ -3,7 +3,7 @@
 
 """Builds the real run callback of the interim agent host from the ``retrieval`` configuration."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from docpipe.core.adapters.llm_adapter_factory import LLMAdapterFactory
@@ -48,15 +48,18 @@ class RetrievalAgentFactory:
             llm = RetrievalAgentFactory._create_llm(llm_block=config.llm)
             if llm is None:
                 return None
+            opensearch = OpenSearchVectorSearch(reserved_principals=reserved_principals)
+            # The map reads any ``<backend>.<connection>`` block, so it also resolves the vector stores.
+            vector_store_connections = GraphConnectionMap(graph_stores=config.vector_stores)
             retriever = VectorRetriever(
                 resolver=resolver_factory(),
-                connections=GraphConnectionMap(graph_stores=config.vector_stores),
+                connections=vector_store_connections,
                 allowlist=EmbeddingAllowlist.from_config(embeddings=config.embeddings),
                 embedder=QueryEmbedder(
                     providers=config.embeddings.get("providers"),
                     create_adapter=LLMAdapterFactory.create_embedding_adapter,
                 ),
-                searchers={"opensearch": OpenSearchVectorSearch(reserved_principals=reserved_principals)},
+                searchers={opensearch.provider: opensearch},
             )
             return RetrievalAgentRunner(llm=llm, retriever=retriever, limits=settings.limits, extension=extension)
         except Exception as exc:
@@ -64,7 +67,7 @@ class RetrievalAgentFactory:
             return None
 
     @staticmethod
-    def _create_llm(*, llm_block: Any) -> LLMToolCallingPort | None:
+    def _create_llm(*, llm_block: Mapping[str, Any]) -> LLMToolCallingPort | None:
         """Build the chat model of ``retrieval.llm``; None when it is not configured or cannot call tools."""
         provider, model_id = llm_block.get("provider"), llm_block.get("model_id")
         if not provider or not model_id:

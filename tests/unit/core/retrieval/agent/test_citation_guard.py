@@ -38,3 +38,15 @@ def test_nothing_is_retrieved_so_every_citation_goes():
     answer = CitationGuard.apply(text="Claim [doc:doc-1].", retrieved_document_ids=set())
 
     assert (answer.text, answer.rejected) == ("Claim.", 1)
+
+
+def test_a_combined_citation_is_kept_when_every_document_was_retrieved():
+    answer = guard("Both agree [doc:doc-1, doc:doc-2] and [doc: doc-1,doc-2 ].")
+
+    assert (answer.text, answer.rejected) == ("Both agree [doc:doc-1, doc:doc-2] and [doc: doc-1,doc-2 ].", 0)
+
+
+def test_a_combined_citation_with_an_invented_document_is_removed_whole():
+    answer = guard("Both agree [doc:doc-1, doc:invented].")
+
+    assert (answer.text, answer.rejected) == ("Both agree.", 1)

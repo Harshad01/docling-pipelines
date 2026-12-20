@@ -3,7 +3,7 @@
 
 """Settings of the interim retrieval agent host, read from the ``retrieval`` config block."""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from typing import Any
 
 from docpipe.utils.infrastructure.config_utils import DocpipeConfigLoader
@@ -23,6 +23,11 @@ class AgentLimits:
     max_tool_result_chars: int = 8_000
     max_synthesis_chars: int = 30_000
     synthesis_reserve_ms: int = 15_000
+
+    def __post_init__(self) -> None:
+        if self.synthesis_reserve_ms >= self.max_elapsed_ms:
+            msg = "synthesis_reserve_ms must be smaller than max_elapsed_ms, or the agent could never explore"
+            raise ValueError(msg)
 
 
 @dataclass(frozen=True)
@@ -80,7 +85,7 @@ class RetrievalAgentSettings:
         return AgentLimits(
             **{
                 name: cls._positive_int(value=agent.get(name), default=getattr(defaults, name))
-                for name in AgentLimits.__dataclass_fields__
+                for name in (limit.name for limit in fields(AgentLimits))
             }
         )
 

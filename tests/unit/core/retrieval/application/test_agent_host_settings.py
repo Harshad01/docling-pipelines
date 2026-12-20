@@ -122,3 +122,14 @@ class TestRunLimits:
     def test_a_budget_that_is_not_a_positive_integer_is_refused(self, key):
         with pytest.raises(ValueError):
             load_with(config={"retrieval": {"enabled": True, "agent": {"enabled": True, key: 0}}})
+
+    @pytest.mark.parametrize("reserve", [5_000, 6_000])
+    def test_a_reserve_that_leaves_no_time_to_explore_is_refused_with_a_clear_error(self, reserve):
+        with pytest.raises(ValueError, match="synthesis_reserve_ms must be smaller than max_elapsed_ms"):
+            AgentLimits(max_elapsed_ms=5_000, synthesis_reserve_ms=reserve)
+
+    def test_the_same_check_applies_to_configured_budgets(self):
+        agent = {"enabled": True, "max_elapsed_ms": 10_000}
+
+        with pytest.raises(ValueError, match="synthesis_reserve_ms must be smaller than max_elapsed_ms"):
+            load_with(config={"retrieval": {"enabled": True, "agent": agent}})
