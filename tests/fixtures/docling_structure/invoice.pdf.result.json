@@ -1,0 +1,1149 @@
+{
+ "document": {
+  "filename": "invoice.pdf",
+  "md_content": "## INVOICE\n\nInvoice No.\n\nInvoice Date INV-001\n\n2025-03-14\n\nCustomer Acme Trading Ltd\n\nDue Date\n\n2025-04-13\n\n### Line items\n\n| Item         |   Qty |   Unit price |   Amount |\n|--------------|-------|--------------|----------|\n| Consulting   |    10 |       120.00 |  1200.00 |\n| Support plan |     1 |       300.00 |   300.00 |\n| Total        |       |              |  1500.00 |\n\n#### Payment status\n\n- [x] Paid\n\n- [ ] Overdue",
+  "json_content": {
+   "schema_name": "DoclingDocument",
+   "version": "1.11.0",
+   "name": "invoice",
+   "origin": {
+    "mimetype": "application/pdf",
+    "binary_hash": 13569416536489559562,
+    "filename": "invoice.pdf",
+    "uri": null
+   },
+   "furniture": {
+    "self_ref": "#/furniture",
+    "parent": null,
+    "children": [],
+    "content_layer": "furniture",
+    "meta": null,
+    "name": "_root_",
+    "label": "unspecified"
+   },
+   "body": {
+    "self_ref": "#/body",
+    "parent": null,
+    "children": [
+     {
+      "$ref": "#/texts/0"
+     },
+     {
+      "$ref": "#/groups/0"
+     },
+     {
+      "$ref": "#/texts/7"
+     },
+     {
+      "$ref": "#/tables/0"
+     },
+     {
+      "$ref": "#/groups/1"
+     }
+    ],
+    "content_layer": "body",
+    "meta": null,
+    "name": "_root_",
+    "label": "unspecified"
+   },
+   "groups": [
+    {
+     "self_ref": "#/groups/0",
+     "parent": {
+      "$ref": "#/body"
+     },
+     "children": [
+      {
+       "$ref": "#/texts/1"
+      },
+      {
+       "$ref": "#/texts/2"
+      },
+      {
+       "$ref": "#/texts/3"
+      },
+      {
+       "$ref": "#/texts/4"
+      },
+      {
+       "$ref": "#/texts/5"
+      },
+      {
+       "$ref": "#/texts/6"
+      }
+     ],
+     "content_layer": "body",
+     "meta": null,
+     "name": "group",
+     "label": "key_value_area"
+    },
+    {
+     "self_ref": "#/groups/1",
+     "parent": {
+      "$ref": "#/body"
+     },
+     "children": [
+      {
+       "$ref": "#/texts/8"
+      },
+      {
+       "$ref": "#/texts/9"
+      },
+      {
+       "$ref": "#/texts/10"
+      }
+     ],
+     "content_layer": "body",
+     "meta": null,
+     "name": "group",
+     "label": "form_area"
+    }
+   ],
+   "texts": [
+    {
+     "self_ref": "#/texts/0",
+     "parent": {
+      "$ref": "#/body"
+     },
+     "children": [],
+     "content_layer": "body",
+     "meta": null,
+     "label": "section_header",
+     "prov": [
+      {
+       "page_no": 1,
+       "bbox": {
+        "l": 60.0,
+        "t": 795.796,
+        "r": 150.46400000000003,
+        "b": 775.446,
+        "coord_origin": "BOTTOMLEFT"
+       },
+       "charspan": [
+        0,
+        7
+       ]
+      }
+     ],
+     "orig": "INVOICE",
+     "text": "INVOICE",
+     "formatting": null,
+     "hyperlink": null,
+     "level": 1
+    },
+    {
+     "self_ref": "#/texts/1",
+     "parent": {
+      "$ref": "#/groups/0"
+     },
+     "children": [],
+     "content_layer": "body",
+     "meta": null,
+     "label": "text",
+     "prov": [
+      {
+       "page_no": 1,
+       "bbox": {
+        "l": 60.0,
+        "t": 747.898,
+        "r": 118.68500000000002,
+        "b": 737.723,
+        "coord_origin": "BOTTOMLEFT"
+       },
+       "charspan": [
+        0,
+        11
+       ]
+      }
+     ],
+     "orig": "Invoice No.",
+     "text": "Invoice No.",
+     "formatting": null,
+     "hyperlink": null
+    },
+    {
+     "self_ref": "#/texts/2",
+     "parent": {
+      "$ref": "#/groups/0"
+     },
+     "children": [],
+     "content_layer": "body",
+     "meta": null,
+     "label": "text",
+     "prov": [
+      {
+       "page_no": 1,
+       "bbox": {
+        "l": 60.0,
+        "t": 727.898,
+        "r": 124.801,
+        "b": 717.723,
+        "coord_origin": "BOTTOMLEFT"
+       },
+       "charspan": [
+        0,
+        12
+       ]
+      },
+      {
+       "page_no": 1,
+       "bbox": {
+        "l": 200.0,
+        "t": 747.898,
+        "r": 240.34800000000004,
+        "b": 737.723,
+        "coord_origin": "BOTTOMLEFT"
+       },
+       "charspan": [
+        13,
+        20
+       ]
+      }
+     ],
+     "orig": "Invoice Date INV-001",
+     "text": "Invoice Date INV-001",
+     "formatting": null,
+     "hyperlink": null
+    },
+    {
+     "self_ref": "#/texts/3",
+     "parent": {
+      "$ref": "#/groups/0"
+     },
+     "children": [],
+     "content_layer": "body",
+     "meta": null,
+     "label": "text",
+     "prov": [
+      {
+       "page_no": 1,
+       "bbox": {
+        "l": 200.0,
+        "t": 727.898,
+        "r": 256.25400000000013,
+        "b": 717.723,
+        "coord_origin": "BOTTOMLEFT"
+       },
+       "charspan": [
+        0,
+        10
+       ]
+      }
+     ],
+     "orig": "2025-03-14",
+     "text": "2025-03-14",
+     "formatting": null,
+     "hyperlink": null
+    },
+    {
+     "self_ref": "#/texts/4",
+     "parent": {
+      "$ref": "#/groups/0"
+     },
+     "children": [],
+     "content_layer": "body",
+     "meta": null,
+     "label": "text",
+     "prov": [
+      {
+       "page_no": 1,
+       "bbox": {
+        "l": 60.0,
+        "t": 707.898,
+        "r": 111.337,
+        "b": 697.723,
+        "coord_origin": "BOTTOMLEFT"
+       },
+       "charspan": [
+        0,
+        8
+       ]
+      },
+      {
+       "page_no": 1,
+       "bbox": {
+        "l": 200.0,
+        "t": 707.898,
+        "r": 286.81199999999995,
+        "b": 697.723,
+        "coord_origin": "BOTTOMLEFT"
+       },
+       "charspan": [
+        9,
+        25
+       ]
+      }
+     ],
+     "orig": "Customer Acme Trading Ltd",
+     "text": "Customer Acme Trading Ltd",
+     "formatting": null,
+     "hyperlink": null
+    },
+    {
+     "self_ref": "#/texts/5",
+     "parent": {
+      "$ref": "#/groups/0"
+     },
+     "children": [],
+     "content_layer": "body",
+     "meta": null,
+     "label": "text",
+     "prov": [
+      {
+       "page_no": 1,
+       "bbox": {
+        "l": 60.0,
+        "t": 687.898,
+        "r": 107.67400000000002,
+        "b": 677.723,
+        "coord_origin": "BOTTOMLEFT"
+       },
+       "charspan": [
+        0,
+        8
+       ]
+      }
+     ],
+     "orig": "Due Date",
+     "text": "Due Date",
+     "formatting": null,
+     "hyperlink": null
+    },
+    {
+     "self_ref": "#/texts/6",
+     "parent": {
+      "$ref": "#/groups/0"
+     },
+     "children": [],
+     "content_layer": "body",
+     "meta": null,
+     "label": "text",
+     "prov": [
+      {
+       "page_no": 1,
+       "bbox": {
+        "l": 200.0,
+        "t": 687.898,
+        "r": 256.25400000000013,
+        "b": 677.723,
+        "coord_origin": "BOTTOMLEFT"
+       },
+       "charspan": [
+        0,
+        10
+       ]
+      }
+     ],
+     "orig": "2025-04-13",
+     "text": "2025-04-13",
+     "formatting": null,
+     "hyperlink": null
+    },
+    {
+     "self_ref": "#/texts/7",
+     "parent": {
+      "$ref": "#/body"
+     },
+     "children": [],
+     "content_layer": "body",
+     "meta": null,
+     "label": "section_header",
+     "prov": [
+      {
+       "page_no": 1,
+       "bbox": {
+        "l": 60.0,
+        "t": 650.052,
+        "r": 129.244,
+        "b": 637.102,
+        "coord_origin": "BOTTOMLEFT"
+       },
+       "charspan": [
+        0,
+        10
+       ]
+      }
+     ],
+     "orig": "Line items",
+     "text": "Line items",
+     "formatting": null,
+     "hyperlink": null,
+     "level": 2
+    },
+    {
+     "self_ref": "#/texts/8",
+     "parent": {
+      "$ref": "#/groups/1"
+     },
+     "children": [],
+     "content_layer": "body",
+     "meta": null,
+     "label": "section_header",
+     "prov": [
+      {
+       "page_no": 1,
+       "bbox": {
+        "l": 60.0,
+        "t": 478.616,
+        "r": 148.69199999999998,
+        "b": 467.516,
+        "coord_origin": "BOTTOMLEFT"
+       },
+       "charspan": [
+        0,
+        14
+       ]
+      }
+     ],
+     "orig": "Payment status",
+     "text": "Payment status",
+     "formatting": null,
+     "hyperlink": null,
+     "level": 3
+    },
+    {
+     "self_ref": "#/texts/9",
+     "parent": {
+      "$ref": "#/groups/1"
+     },
+     "children": [],
+     "content_layer": "body",
+     "meta": null,
+     "label": "checkbox_selected",
+     "prov": [
+      {
+       "page_no": 1,
+       "bbox": {
+        "l": 58.63142776489258,
+        "t": 453.3625183105469,
+        "r": 102.01100000000001,
+        "b": 439.10791015625,
+        "coord_origin": "BOTTOMLEFT"
+       },
+       "charspan": [
+        0,
+        4
+       ]
+      }
+     ],
+     "orig": "Paid",
+     "text": "Paid",
+     "formatting": null,
+     "hyperlink": null
+    },
+    {
+     "self_ref": "#/texts/10",
+     "parent": {
+      "$ref": "#/groups/1"
+     },
+     "children": [],
+     "content_layer": "body",
+     "meta": null,
+     "label": "checkbox_unselected",
+     "prov": [
+      {
+       "page_no": 1,
+       "bbox": {
+        "l": 159.0215606689453,
+        "t": 453.0877380371094,
+        "r": 222.18500000000006,
+        "b": 439.1445617675781,
+        "coord_origin": "BOTTOMLEFT"
+       },
+       "charspan": [
+        0,
+        7
+       ]
+      }
+     ],
+     "orig": "Overdue",
+     "text": "Overdue",
+     "formatting": null,
+     "hyperlink": null
+    }
+   ],
+   "pictures": [],
+   "tables": [
+    {
+     "self_ref": "#/tables/0",
+     "parent": {
+      "$ref": "#/body"
+     },
+     "children": [],
+     "content_layer": "body",
+     "meta": null,
+     "label": "table",
+     "prov": [
+      {
+       "page_no": 1,
+       "bbox": {
+        "l": 58.80451583862305,
+        "t": 621.1414489746094,
+        "r": 540.546142578125,
+        "b": 523.4027099609375,
+        "coord_origin": "BOTTOMLEFT"
+       },
+       "charspan": [
+        0,
+        0
+       ]
+      }
+     ],
+     "captions": [],
+     "references": [],
+     "footnotes": [],
+     "image": null,
+     "data": {
+      "table_cells": [
+       {
+        "bbox": {
+         "l": 66.0,
+         "t": 230.10199999999998,
+         "r": 88.616,
+         "b": 240.27700000000004,
+         "coord_origin": "TOPLEFT"
+        },
+        "row_span": 1,
+        "col_span": 1,
+        "start_row_offset_idx": 0,
+        "end_row_offset_idx": 1,
+        "start_col_offset_idx": 0,
+        "end_col_offset_idx": 1,
+        "text": "Item",
+        "column_header": true,
+        "row_header": false,
+        "row_section": false,
+        "fillable": false
+       },
+       {
+        "bbox": {
+         "l": 266.0,
+         "t": 230.10199999999998,
+         "r": 284.337,
+         "b": 240.27700000000004,
+         "coord_origin": "TOPLEFT"
+        },
+        "row_span": 1,
+        "col_span": 1,
+        "start_row_offset_idx": 0,
+        "end_row_offset_idx": 1,
+        "start_col_offset_idx": 1,
+        "end_col_offset_idx": 2,
+        "text": "Qty",
+        "column_header": true,
+        "row_header": false,
+        "row_section": false,
+        "fillable": false
+       },
+       {
+        "bbox": {
+         "l": 346.0,
+         "t": 230.10199999999998,
+         "r": 396.73199999999997,
+         "b": 240.27700000000004,
+         "coord_origin": "TOPLEFT"
+        },
+        "row_span": 1,
+        "col_span": 1,
+        "start_row_offset_idx": 0,
+        "end_row_offset_idx": 1,
+        "start_col_offset_idx": 2,
+        "end_col_offset_idx": 3,
+        "text": "Unit price",
+        "column_header": true,
+        "row_header": false,
+        "row_section": false,
+        "fillable": false
+       },
+       {
+        "bbox": {
+         "l": 446.0,
+         "t": 230.10199999999998,
+         "r": 487.547,
+         "b": 240.27700000000004,
+         "coord_origin": "TOPLEFT"
+        },
+        "row_span": 1,
+        "col_span": 1,
+        "start_row_offset_idx": 0,
+        "end_row_offset_idx": 1,
+        "start_col_offset_idx": 3,
+        "end_col_offset_idx": 4,
+        "text": "Amount",
+        "column_header": true,
+        "row_header": false,
+        "row_section": false,
+        "fillable": false
+       },
+       {
+        "bbox": {
+         "l": 66.0,
+         "t": 254.10199999999998,
+         "r": 117.964,
+         "b": 264.27700000000004,
+         "coord_origin": "TOPLEFT"
+        },
+        "row_span": 1,
+        "col_span": 1,
+        "start_row_offset_idx": 1,
+        "end_row_offset_idx": 2,
+        "start_col_offset_idx": 0,
+        "end_col_offset_idx": 1,
+        "text": "Consulting",
+        "column_header": false,
+        "row_header": false,
+        "row_section": false,
+        "fillable": false
+       },
+       {
+        "bbox": {
+         "l": 266.0,
+         "t": 254.10199999999998,
+         "r": 278.23199999999997,
+         "b": 264.27700000000004,
+         "coord_origin": "TOPLEFT"
+        },
+        "row_span": 1,
+        "col_span": 1,
+        "start_row_offset_idx": 1,
+        "end_row_offset_idx": 2,
+        "start_col_offset_idx": 1,
+        "end_col_offset_idx": 2,
+        "text": "10",
+        "column_header": false,
+        "row_header": false,
+        "row_section": false,
+        "fillable": false
+       },
+       {
+        "bbox": {
+         "l": 346.0,
+         "t": 254.10199999999998,
+         "r": 379.6379999999999,
+         "b": 264.27700000000004,
+         "coord_origin": "TOPLEFT"
+        },
+        "row_span": 1,
+        "col_span": 1,
+        "start_row_offset_idx": 1,
+        "end_row_offset_idx": 2,
+        "start_col_offset_idx": 2,
+        "end_col_offset_idx": 3,
+        "text": "120.00",
+        "column_header": false,
+        "row_header": false,
+        "row_section": false,
+        "fillable": false
+       },
+       {
+        "bbox": {
+         "l": 446.0,
+         "t": 254.10199999999998,
+         "r": 485.7539999999999,
+         "b": 264.27700000000004,
+         "coord_origin": "TOPLEFT"
+        },
+        "row_span": 1,
+        "col_span": 1,
+        "start_row_offset_idx": 1,
+        "end_row_offset_idx": 2,
+        "start_col_offset_idx": 3,
+        "end_col_offset_idx": 4,
+        "text": "1200.00",
+        "column_header": false,
+        "row_header": false,
+        "row_section": false,
+        "fillable": false
+       },
+       {
+        "bbox": {
+         "l": 66.0,
+         "t": 278.102,
+         "r": 128.37,
+         "b": 288.27700000000004,
+         "coord_origin": "TOPLEFT"
+        },
+        "row_span": 1,
+        "col_span": 1,
+        "start_row_offset_idx": 2,
+        "end_row_offset_idx": 3,
+        "start_col_offset_idx": 0,
+        "end_col_offset_idx": 1,
+        "text": "Support plan",
+        "column_header": false,
+        "row_header": false,
+        "row_section": false,
+        "fillable": false
+       },
+       {
+        "bbox": {
+         "l": 266.0,
+         "t": 278.102,
+         "r": 272.116,
+         "b": 288.27700000000004,
+         "coord_origin": "TOPLEFT"
+        },
+        "row_span": 1,
+        "col_span": 1,
+        "start_row_offset_idx": 2,
+        "end_row_offset_idx": 3,
+        "start_col_offset_idx": 1,
+        "end_col_offset_idx": 2,
+        "text": "1",
+        "column_header": false,
+        "row_header": false,
+        "row_section": false,
+        "fillable": false
+       },
+       {
+        "bbox": {
+         "l": 346.0,
+         "t": 278.102,
+         "r": 379.6379999999999,
+         "b": 288.27700000000004,
+         "coord_origin": "TOPLEFT"
+        },
+        "row_span": 1,
+        "col_span": 1,
+        "start_row_offset_idx": 2,
+        "end_row_offset_idx": 3,
+        "start_col_offset_idx": 2,
+        "end_col_offset_idx": 3,
+        "text": "300.00",
+        "column_header": false,
+        "row_header": false,
+        "row_section": false,
+        "fillable": false
+       },
+       {
+        "bbox": {
+         "l": 446.0,
+         "t": 278.102,
+         "r": 479.6379999999999,
+         "b": 288.27700000000004,
+         "coord_origin": "TOPLEFT"
+        },
+        "row_span": 1,
+        "col_span": 1,
+        "start_row_offset_idx": 2,
+        "end_row_offset_idx": 3,
+        "start_col_offset_idx": 3,
+        "end_col_offset_idx": 4,
+        "text": "300.00",
+        "column_header": false,
+        "row_header": false,
+        "row_section": false,
+        "fillable": false
+       },
+       {
+        "bbox": {
+         "l": 66.0,
+         "t": 302.102,
+         "r": 92.27900000000001,
+         "b": 312.27700000000004,
+         "coord_origin": "TOPLEFT"
+        },
+        "row_span": 1,
+        "col_span": 1,
+        "start_row_offset_idx": 3,
+        "end_row_offset_idx": 4,
+        "start_col_offset_idx": 0,
+        "end_col_offset_idx": 1,
+        "text": "Total",
+        "column_header": false,
+        "row_header": false,
+        "row_section": false,
+        "fillable": false
+       },
+       {
+        "bbox": {
+         "l": 446.0,
+         "t": 302.102,
+         "r": 485.7539999999999,
+         "b": 312.27700000000004,
+         "coord_origin": "TOPLEFT"
+        },
+        "row_span": 1,
+        "col_span": 1,
+        "start_row_offset_idx": 3,
+        "end_row_offset_idx": 4,
+        "start_col_offset_idx": 3,
+        "end_col_offset_idx": 4,
+        "text": "1500.00",
+        "column_header": false,
+        "row_header": false,
+        "row_section": false,
+        "fillable": false
+       }
+      ],
+      "num_rows": 4,
+      "num_cols": 4,
+      "orientation": "rot_0",
+      "grid": [
+       [
+        {
+         "bbox": {
+          "l": 66.0,
+          "t": 230.10199999999998,
+          "r": 88.616,
+          "b": 240.27700000000004,
+          "coord_origin": "TOPLEFT"
+         },
+         "row_span": 1,
+         "col_span": 1,
+         "start_row_offset_idx": 0,
+         "end_row_offset_idx": 1,
+         "start_col_offset_idx": 0,
+         "end_col_offset_idx": 1,
+         "text": "Item",
+         "column_header": true,
+         "row_header": false,
+         "row_section": false,
+         "fillable": false
+        },
+        {
+         "bbox": {
+          "l": 266.0,
+          "t": 230.10199999999998,
+          "r": 284.337,
+          "b": 240.27700000000004,
+          "coord_origin": "TOPLEFT"
+         },
+         "row_span": 1,
+         "col_span": 1,
+         "start_row_offset_idx": 0,
+         "end_row_offset_idx": 1,
+         "start_col_offset_idx": 1,
+         "end_col_offset_idx": 2,
+         "text": "Qty",
+         "column_header": true,
+         "row_header": false,
+         "row_section": false,
+         "fillable": false
+        },
+        {
+         "bbox": {
+          "l": 346.0,
+          "t": 230.10199999999998,
+          "r": 396.73199999999997,
+          "b": 240.27700000000004,
+          "coord_origin": "TOPLEFT"
+         },
+         "row_span": 1,
+         "col_span": 1,
+         "start_row_offset_idx": 0,
+         "end_row_offset_idx": 1,
+         "start_col_offset_idx": 2,
+         "end_col_offset_idx": 3,
+         "text": "Unit price",
+         "column_header": true,
+         "row_header": false,
+         "row_section": false,
+         "fillable": false
+        },
+        {
+         "bbox": {
+          "l": 446.0,
+          "t": 230.10199999999998,
+          "r": 487.547,
+          "b": 240.27700000000004,
+          "coord_origin": "TOPLEFT"
+         },
+         "row_span": 1,
+         "col_span": 1,
+         "start_row_offset_idx": 0,
+         "end_row_offset_idx": 1,
+         "start_col_offset_idx": 3,
+         "end_col_offset_idx": 4,
+         "text": "Amount",
+         "column_header": true,
+         "row_header": false,
+         "row_section": false,
+         "fillable": false
+        }
+       ],
+       [
+        {
+         "bbox": {
+          "l": 66.0,
+          "t": 254.10199999999998,
+          "r": 117.964,
+          "b": 264.27700000000004,
+          "coord_origin": "TOPLEFT"
+         },
+         "row_span": 1,
+         "col_span": 1,
+         "start_row_offset_idx": 1,
+         "end_row_offset_idx": 2,
+         "start_col_offset_idx": 0,
+         "end_col_offset_idx": 1,
+         "text": "Consulting",
+         "column_header": false,
+         "row_header": false,
+         "row_section": false,
+         "fillable": false
+        },
+        {
+         "bbox": {
+          "l": 266.0,
+          "t": 254.10199999999998,
+          "r": 278.23199999999997,
+          "b": 264.27700000000004,
+          "coord_origin": "TOPLEFT"
+         },
+         "row_span": 1,
+         "col_span": 1,
+         "start_row_offset_idx": 1,
+         "end_row_offset_idx": 2,
+         "start_col_offset_idx": 1,
+         "end_col_offset_idx": 2,
+         "text": "10",
+         "column_header": false,
+         "row_header": false,
+         "row_section": false,
+         "fillable": false
+        },
+        {
+         "bbox": {
+          "l": 346.0,
+          "t": 254.10199999999998,
+          "r": 379.6379999999999,
+          "b": 264.27700000000004,
+          "coord_origin": "TOPLEFT"
+         },
+         "row_span": 1,
+         "col_span": 1,
+         "start_row_offset_idx": 1,
+         "end_row_offset_idx": 2,
+         "start_col_offset_idx": 2,
+         "end_col_offset_idx": 3,
+         "text": "120.00",
+         "column_header": false,
+         "row_header": false,
+         "row_section": false,
+         "fillable": false
+        },
+        {
+         "bbox": {
+          "l": 446.0,
+          "t": 254.10199999999998,
+          "r": 485.7539999999999,
+          "b": 264.27700000000004,
+          "coord_origin": "TOPLEFT"
+         },
+         "row_span": 1,
+         "col_span": 1,
+         "start_row_offset_idx": 1,
+         "end_row_offset_idx": 2,
+         "start_col_offset_idx": 3,
+         "end_col_offset_idx": 4,
+         "text": "1200.00",
+         "column_header": false,
+         "row_header": false,
+         "row_section": false,
+         "fillable": false
+        }
+       ],
+       [
+        {
+         "bbox": {
+          "l": 66.0,
+          "t": 278.102,
+          "r": 128.37,
+          "b": 288.27700000000004,
+          "coord_origin": "TOPLEFT"
+         },
+         "row_span": 1,
+         "col_span": 1,
+         "start_row_offset_idx": 2,
+         "end_row_offset_idx": 3,
+         "start_col_offset_idx": 0,
+         "end_col_offset_idx": 1,
+         "text": "Support plan",
+         "column_header": false,
+         "row_header": false,
+         "row_section": false,
+         "fillable": false
+        },
+        {
+         "bbox": {
+          "l": 266.0,
+          "t": 278.102,
+          "r": 272.116,
+          "b": 288.27700000000004,
+          "coord_origin": "TOPLEFT"
+         },
+         "row_span": 1,
+         "col_span": 1,
+         "start_row_offset_idx": 2,
+         "end_row_offset_idx": 3,
+         "start_col_offset_idx": 1,
+         "end_col_offset_idx": 2,
+         "text": "1",
+         "column_header": false,
+         "row_header": false,
+         "row_section": false,
+         "fillable": false
+        },
+        {
+         "bbox": {
+          "l": 346.0,
+          "t": 278.102,
+          "r": 379.6379999999999,
+          "b": 288.27700000000004,
+          "coord_origin": "TOPLEFT"
+         },
+         "row_span": 1,
+         "col_span": 1,
+         "start_row_offset_idx": 2,
+         "end_row_offset_idx": 3,
+         "start_col_offset_idx": 2,
+         "end_col_offset_idx": 3,
+         "text": "300.00",
+         "column_header": false,
+         "row_header": false,
+         "row_section": false,
+         "fillable": false
+        },
+        {
+         "bbox": {
+          "l": 446.0,
+          "t": 278.102,
+          "r": 479.6379999999999,
+          "b": 288.27700000000004,
+          "coord_origin": "TOPLEFT"
+         },
+         "row_span": 1,
+         "col_span": 1,
+         "start_row_offset_idx": 2,
+         "end_row_offset_idx": 3,
+         "start_col_offset_idx": 3,
+         "end_col_offset_idx": 4,
+         "text": "300.00",
+         "column_header": false,
+         "row_header": false,
+         "row_section": false,
+         "fillable": false
+        }
+       ],
+       [
+        {
+         "bbox": {
+          "l": 66.0,
+          "t": 302.102,
+          "r": 92.27900000000001,
+          "b": 312.27700000000004,
+          "coord_origin": "TOPLEFT"
+         },
+         "row_span": 1,
+         "col_span": 1,
+         "start_row_offset_idx": 3,
+         "end_row_offset_idx": 4,
+         "start_col_offset_idx": 0,
+         "end_col_offset_idx": 1,
+         "text": "Total",
+         "column_header": false,
+         "row_header": false,
+         "row_section": false,
+         "fillable": false
+        },
+        {
+         "bbox": null,
+         "row_span": 1,
+         "col_span": 1,
+         "start_row_offset_idx": 3,
+         "end_row_offset_idx": 4,
+         "start_col_offset_idx": 1,
+         "end_col_offset_idx": 2,
+         "text": "",
+         "column_header": false,
+         "row_header": false,
+         "row_section": false,
+         "fillable": false
+        },
+        {
+         "bbox": null,
+         "row_span": 1,
+         "col_span": 1,
+         "start_row_offset_idx": 3,
+         "end_row_offset_idx": 4,
+         "start_col_offset_idx": 2,
+         "end_col_offset_idx": 3,
+         "text": "",
+         "column_header": false,
+         "row_header": false,
+         "row_section": false,
+         "fillable": false
+        },
+        {
+         "bbox": {
+          "l": 446.0,
+          "t": 302.102,
+          "r": 485.7539999999999,
+          "b": 312.27700000000004,
+          "coord_origin": "TOPLEFT"
+         },
+         "row_span": 1,
+         "col_span": 1,
+         "start_row_offset_idx": 3,
+         "end_row_offset_idx": 4,
+         "start_col_offset_idx": 3,
+         "end_col_offset_idx": 4,
+         "text": "1500.00",
+         "column_header": false,
+         "row_header": false,
+         "row_section": false,
+         "fillable": false
+        }
+       ]
+      ]
+     },
+     "annotations": []
+    }
+   ],
+   "key_value_items": [],
+   "form_items": [],
+   "pages": {
+    "1": {
+     "size": {
+      "width": 595.0,
+      "height": 842.0
+     },
+     "image": null,
+     "page_no": 1
+    }
+   }
+  },
+  "html_content": null,
+  "text_content": null,
+  "doctags_content": null,
+  "doclang_content": "<doclang version=\"0.9\">\n  <heading level=\"2\">\n    <location value=\"52\"/>\n    <location value=\"28\"/>\n    <location value=\"129\"/>\n    <location value=\"40\"/>\n    INVOICE\n  </heading>\n  <text>\n    <location value=\"52\"/>\n    <location value=\"57\"/>\n    <location value=\"102\"/>\n    <location value=\"63\"/>\n    Invoice No.\n  </text>\n  <text>\n    <thread thread_id=\"1\"/>\n    <location value=\"52\"/>\n    <location value=\"69\"/>\n    <location value=\"107\"/>\n    <location value=\"76\"/>\n    Invoice Date\n  </text>\n  <text>\n    <thread thread_id=\"1\"/>\n    <location value=\"172\"/>\n    <location value=\"57\"/>\n    <location value=\"207\"/>\n    <location value=\"63\"/>\n    INV-001\n  </text>\n  <text>\n    <location value=\"172\"/>\n    <location value=\"69\"/>\n    <location value=\"221\"/>\n    <location value=\"76\"/>\n    2025-03-14\n  </text>\n  <text>\n    <thread thread_id=\"2\"/>\n    <location value=\"52\"/>\n    <location value=\"82\"/>\n    <location value=\"96\"/>\n    <location value=\"88\"/>\n    Customer\n  </text>\n  <text>\n    <thread thread_id=\"2\"/>\n    <location value=\"172\"/>\n    <location value=\"82\"/>\n    <location value=\"247\"/>\n    <location value=\"88\"/>\n    Acme Trading Ltd\n  </text>\n  <text>\n    <location value=\"52\"/>\n    <location value=\"94\"/>\n    <location value=\"93\"/>\n    <location value=\"100\"/>\n    Due Date\n  </text>\n  <text>\n    <location value=\"172\"/>\n    <location value=\"94\"/>\n    <location value=\"221\"/>\n    <location value=\"100\"/>\n    2025-04-13\n  </text>\n  <heading level=\"3\">\n    <location value=\"52\"/>\n    <location value=\"117\"/>\n    <location value=\"111\"/>\n    <location value=\"125\"/>\n    Line items\n  </heading>\n  <table>\n    <location value=\"51\"/>\n    <location value=\"134\"/>\n    <location value=\"465\"/>\n    <location value=\"194\"/>\n    <ched/>\n    Item\n    <ched/>\n    Qty\n    <ched/>\n    Unit price\n    <ched/>\n    Amount\n    <nl/>\n    <fcel/>\n    Consulting\n    <fcel/>\n    10\n    <fcel/>\n    120.00\n    <fcel/>\n    1200.00\n    <nl/>\n    <fcel/>\n    Support plan\n    <fcel/>\n    1\n    <fcel/>\n    300.00\n    <fcel/>\n    300.00\n    <nl/>\n    <fcel/>\n    Total\n    <ecel/>\n    <ecel/>\n    <fcel/>\n    1500.00\n    <nl/>\n  </table>\n  <heading level=\"4\">\n    <location value=\"52\"/>\n    <location value=\"221\"/>\n    <location value=\"128\"/>\n    <location value=\"228\"/>\n    Payment status\n  </heading>\n  <text>\n    <location value=\"50\"/>\n    <location value=\"236\"/>\n    <location value=\"88\"/>\n    <location value=\"245\"/>\n    <checkbox class=\"selected\"/>Paid\n  </text>\n  <text>\n    <location value=\"137\"/>\n    <location value=\"236\"/>\n    <location value=\"191\"/>\n    <location value=\"245\"/>\n    <checkbox class=\"unselected\"/>Overdue\n  </text>\n</doclang>"
+ },
+ "status": "success",
+ "errors": [],
+ "processing_time": 6.283977825078182,
+ "timings": {},
+ "confidence": {
+  "parse_score": 1.0,
+  "layout_score": 0.8246815279126167,
+  "table_score": null,
+  "ocr_score": null,
+  "mean_score": 0.9123407639563084,
+  "low_score": 0.8334474515169858,
+  "mean_grade": "excellent",
+  "low_grade": "good",
+  "pages": {
+   "1": {
+    "parse_score": 1.0,
+    "layout_score": 0.8246815279126167,
+    "table_score": null,
+    "ocr_score": null,
+    "mean_score": 0.9123407639563084,
+    "low_score": 0.8334474515169858,
+    "mean_grade": "excellent",
+    "low_grade": "good",
+    "pages": {}
+   }
+  }
+ }
+}

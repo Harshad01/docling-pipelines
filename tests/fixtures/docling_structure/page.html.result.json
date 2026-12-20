@@ -1,0 +1,339 @@
+{
+ "document": {
+  "filename": "page.html",
+  "md_content": "# Pricing plans\n\nChoose a plan.\n\n## Basic\n\n- One user\n- Email support\n\n| Plan   |   Price |\n|--------|---------|\n| Basic  |      10 |",
+  "json_content": {
+   "schema_name": "DoclingDocument",
+   "version": "1.11.0",
+   "name": "page",
+   "origin": {
+    "mimetype": "text/html",
+    "binary_hash": 3195622485519579254,
+    "filename": "page.html",
+    "uri": null
+   },
+   "furniture": {
+    "self_ref": "#/furniture",
+    "parent": null,
+    "children": [],
+    "content_layer": "furniture",
+    "meta": null,
+    "name": "_root_",
+    "label": "unspecified"
+   },
+   "body": {
+    "self_ref": "#/body",
+    "parent": null,
+    "children": [
+     {
+      "$ref": "#/texts/0"
+     },
+     {
+      "$ref": "#/texts/1"
+     }
+    ],
+    "content_layer": "body",
+    "meta": null,
+    "name": "_root_",
+    "label": "unspecified"
+   },
+   "groups": [
+    {
+     "self_ref": "#/groups/0",
+     "parent": {
+      "$ref": "#/texts/3"
+     },
+     "children": [
+      {
+       "$ref": "#/texts/4"
+      },
+      {
+       "$ref": "#/texts/5"
+      }
+     ],
+     "content_layer": "body",
+     "meta": null,
+     "name": "list",
+     "label": "list"
+    }
+   ],
+   "texts": [
+    {
+     "self_ref": "#/texts/0",
+     "parent": {
+      "$ref": "#/body"
+     },
+     "children": [],
+     "content_layer": "furniture",
+     "meta": null,
+     "label": "title",
+     "prov": [],
+     "orig": "Pricing",
+     "text": "Pricing",
+     "formatting": null,
+     "hyperlink": null
+    },
+    {
+     "self_ref": "#/texts/1",
+     "parent": {
+      "$ref": "#/body"
+     },
+     "children": [
+      {
+       "$ref": "#/texts/2"
+      },
+      {
+       "$ref": "#/texts/3"
+      }
+     ],
+     "content_layer": "body",
+     "meta": null,
+     "label": "title",
+     "prov": [],
+     "orig": "Pricing plans",
+     "text": "Pricing plans",
+     "formatting": null,
+     "hyperlink": null
+    },
+    {
+     "self_ref": "#/texts/2",
+     "parent": {
+      "$ref": "#/texts/1"
+     },
+     "children": [],
+     "content_layer": "body",
+     "meta": null,
+     "label": "text",
+     "prov": [],
+     "orig": "Choose a plan.",
+     "text": "Choose a plan.",
+     "formatting": null,
+     "hyperlink": null
+    },
+    {
+     "self_ref": "#/texts/3",
+     "parent": {
+      "$ref": "#/texts/1"
+     },
+     "children": [
+      {
+       "$ref": "#/groups/0"
+      },
+      {
+       "$ref": "#/tables/0"
+      }
+     ],
+     "content_layer": "body",
+     "meta": null,
+     "label": "section_header",
+     "prov": [],
+     "orig": "Basic",
+     "text": "Basic",
+     "formatting": null,
+     "hyperlink": null,
+     "level": 1
+    },
+    {
+     "self_ref": "#/texts/4",
+     "parent": {
+      "$ref": "#/groups/0"
+     },
+     "children": [],
+     "content_layer": "body",
+     "meta": null,
+     "label": "list_item",
+     "prov": [],
+     "orig": "One user",
+     "text": "One user",
+     "formatting": null,
+     "hyperlink": null,
+     "enumerated": false,
+     "marker": ""
+    },
+    {
+     "self_ref": "#/texts/5",
+     "parent": {
+      "$ref": "#/groups/0"
+     },
+     "children": [],
+     "content_layer": "body",
+     "meta": null,
+     "label": "list_item",
+     "prov": [],
+     "orig": "Email support",
+     "text": "Email support",
+     "formatting": null,
+     "hyperlink": null,
+     "enumerated": false,
+     "marker": ""
+    }
+   ],
+   "pictures": [],
+   "tables": [
+    {
+     "self_ref": "#/tables/0",
+     "parent": {
+      "$ref": "#/texts/3"
+     },
+     "children": [],
+     "content_layer": "body",
+     "meta": null,
+     "label": "table",
+     "prov": [],
+     "captions": [],
+     "references": [],
+     "footnotes": [],
+     "image": null,
+     "data": {
+      "table_cells": [
+       {
+        "bbox": null,
+        "row_span": 1,
+        "col_span": 1,
+        "start_row_offset_idx": 0,
+        "end_row_offset_idx": 1,
+        "start_col_offset_idx": 0,
+        "end_col_offset_idx": 1,
+        "text": "Plan",
+        "column_header": true,
+        "row_header": false,
+        "row_section": false,
+        "fillable": false
+       },
+       {
+        "bbox": null,
+        "row_span": 1,
+        "col_span": 1,
+        "start_row_offset_idx": 0,
+        "end_row_offset_idx": 1,
+        "start_col_offset_idx": 1,
+        "end_col_offset_idx": 2,
+        "text": "Price",
+        "column_header": true,
+        "row_header": false,
+        "row_section": false,
+        "fillable": false
+       },
+       {
+        "bbox": null,
+        "row_span": 1,
+        "col_span": 1,
+        "start_row_offset_idx": 1,
+        "end_row_offset_idx": 2,
+        "start_col_offset_idx": 0,
+        "end_col_offset_idx": 1,
+        "text": "Basic",
+        "column_header": false,
+        "row_header": false,
+        "row_section": false,
+        "fillable": false
+       },
+       {
+        "bbox": null,
+        "row_span": 1,
+        "col_span": 1,
+        "start_row_offset_idx": 1,
+        "end_row_offset_idx": 2,
+        "start_col_offset_idx": 1,
+        "end_col_offset_idx": 2,
+        "text": "10",
+        "column_header": false,
+        "row_header": false,
+        "row_section": false,
+        "fillable": false
+       }
+      ],
+      "num_rows": 2,
+      "num_cols": 2,
+      "orientation": "rot_0",
+      "grid": [
+       [
+        {
+         "bbox": null,
+         "row_span": 1,
+         "col_span": 1,
+         "start_row_offset_idx": 0,
+         "end_row_offset_idx": 1,
+         "start_col_offset_idx": 0,
+         "end_col_offset_idx": 1,
+         "text": "Plan",
+         "column_header": true,
+         "row_header": false,
+         "row_section": false,
+         "fillable": false
+        },
+        {
+         "bbox": null,
+         "row_span": 1,
+         "col_span": 1,
+         "start_row_offset_idx": 0,
+         "end_row_offset_idx": 1,
+         "start_col_offset_idx": 1,
+         "end_col_offset_idx": 2,
+         "text": "Price",
+         "column_header": true,
+         "row_header": false,
+         "row_section": false,
+         "fillable": false
+        }
+       ],
+       [
+        {
+         "bbox": null,
+         "row_span": 1,
+         "col_span": 1,
+         "start_row_offset_idx": 1,
+         "end_row_offset_idx": 2,
+         "start_col_offset_idx": 0,
+         "end_col_offset_idx": 1,
+         "text": "Basic",
+         "column_header": false,
+         "row_header": false,
+         "row_section": false,
+         "fillable": false
+        },
+        {
+         "bbox": null,
+         "row_span": 1,
+         "col_span": 1,
+         "start_row_offset_idx": 1,
+         "end_row_offset_idx": 2,
+         "start_col_offset_idx": 1,
+         "end_col_offset_idx": 2,
+         "text": "10",
+         "column_header": false,
+         "row_header": false,
+         "row_section": false,
+         "fillable": false
+        }
+       ]
+      ]
+     },
+     "annotations": []
+    }
+   ],
+   "key_value_items": [],
+   "form_items": [],
+   "pages": {}
+  },
+  "html_content": null,
+  "text_content": null,
+  "doctags_content": null,
+  "doclang_content": "<doclang version=\"0.9\">\n  <heading>\n    <layer value=\"furniture\"/>\n    Pricing\n  </heading>\n  <heading>Pricing plans</heading>\n  <text>Choose a plan.</text>\n  <heading level=\"2\">Basic</heading>\n  <list>\n    <ldiv/>\n    One user\n    <ldiv/>\n    Email support\n  </list>\n  <table>\n    <ched/>\n    Plan\n    <ched/>\n    Price\n    <nl/>\n    <fcel/>\n    Basic\n    <fcel/>\n    10\n    <nl/>\n  </table>\n</doclang>"
+ },
+ "status": "success",
+ "errors": [],
+ "processing_time": 0.037123805028386414,
+ "timings": {},
+ "confidence": {
+  "parse_score": null,
+  "layout_score": null,
+  "table_score": null,
+  "ocr_score": null,
+  "mean_score": null,
+  "low_score": null,
+  "mean_grade": "unspecified",
+  "low_grade": "unspecified",
+  "pages": {}
+ }
+}

@@ -1,0 +1,78 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [6 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>
+endobj
+5 0 obj
+<< /Length 1527 >>
+stream
+BT /F2 22 Tf 60 780 Td (INVOICE) Tj ET
+BT /F2 11 Tf 60 740 Td (Invoice No.) Tj ET
+BT /F1 11 Tf 200 740 Td (INV-001) Tj ET
+BT /F2 11 Tf 60 720 Td (Invoice Date) Tj ET
+BT /F1 11 Tf 200 720 Td (2025-03-14) Tj ET
+BT /F2 11 Tf 60 700 Td (Customer) Tj ET
+BT /F1 11 Tf 200 700 Td (Acme Trading Ltd) Tj ET
+BT /F2 11 Tf 60 680 Td (Due Date) Tj ET
+BT /F1 11 Tf 200 680 Td (2025-04-13) Tj ET
+BT /F2 14 Tf 60 640 Td (Line items) Tj ET
+0.8 w 60 620 m 540 620 l S
+BT /F2 11 Tf 66 604 Td (Item) Tj ET
+BT /F2 11 Tf 266 604 Td (Qty) Tj ET
+BT /F2 11 Tf 346 604 Td (Unit price) Tj ET
+BT /F2 11 Tf 446 604 Td (Amount) Tj ET
+0.8 w 60 596 m 540 596 l S
+BT /F1 11 Tf 66 580 Td (Consulting) Tj ET
+BT /F1 11 Tf 266 580 Td (10) Tj ET
+BT /F1 11 Tf 346 580 Td (120.00) Tj ET
+BT /F1 11 Tf 446 580 Td (1200.00) Tj ET
+0.8 w 60 572 m 540 572 l S
+BT /F1 11 Tf 66 556 Td (Support plan) Tj ET
+BT /F1 11 Tf 266 556 Td (1) Tj ET
+BT /F1 11 Tf 346 556 Td (300.00) Tj ET
+BT /F1 11 Tf 446 556 Td (300.00) Tj ET
+0.8 w 60 548 m 540 548 l S
+BT /F2 11 Tf 66 532 Td (Total) Tj ET
+BT /F2 11 Tf 266 532 Td () Tj ET
+BT /F2 11 Tf 346 532 Td () Tj ET
+BT /F2 11 Tf 446 532 Td (1500.00) Tj ET
+0.8 w 60 524 m 540 524 l S
+0.8 w 60 620 m 60 524 l S
+0.8 w 260 620 m 260 524 l S
+0.8 w 340 620 m 340 524 l S
+0.8 w 440 620 m 440 524 l S
+0.8 w 540 620 m 540 524 l S
+BT /F2 12 Tf 60 470 Td (Payment status) Tj ET
+0.8 w 60 440 12 12 re S
+1.5 w 60 440 m 72 452 l S
+1.5 w 60 452 m 72 440 l S
+BT /F1 11 Tf 80 442 Td (Paid) Tj ET
+0.8 w 160 440 12 12 re S
+BT /F1 11 Tf 180 442 Td (Overdue) Tj ET
+endstream
+endobj
+6 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 5 0 R /Resources << /Font << /F1 3 0 R /F2 4 0 R >> /XObject <<  >> >> >>
+endobj
+xref
+0 7
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000185 00000 n 
+0000000260 00000 n 
+0000001839 00000 n 
+trailer
+<< /Size 7 /Root 1 0 R >>
+startxref
+1991
+%%EOF

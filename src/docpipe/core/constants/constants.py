@@ -654,6 +654,12 @@ class Metrics:
         # Page type breakdown
         PAGE_TYPE_STATS = "page_type_stats"
 
+        # Docling structure metrics (extract and chunker operators)
+        LOW_QUALITY_DOCS = "low_quality_docs"
+        LOW_QUALITY_DOCUMENTS = "low_quality_documents"
+        STRUCTURE_DOCS = "structure_docs"
+        STRUCTURE_UNPARSED_DOCS = "structure_unparsed_docs"
+
     class Internal:
         """Internal."""
 

@@ -199,3 +199,10 @@ class DoclingServeConfig(BaseModel):
             "markdown column alongside the primary DocLang content column."
         ),
     )
+    heading_hierarchy: bool = Field(
+        default=False,
+        description=(
+            "Infer PDF heading levels (outline numbering, bookmarks, font style) so section headers get "
+            "levels deeper than 1. Off by default; other formats are not affected."
+        ),
+    )
