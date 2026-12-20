@@ -67,7 +67,7 @@ class _LeakingReader(SourceChunkReadPort):
         is_authorized: Callable[[SourceRow], bool],
         deadline: CallDeadline,
     ) -> str | None:
-        raise SourceReadError("secret-text allowed_users=alice postgres://user:pass@host/db")
+        raise SourceReadError("secret-text allowed_users=alice internal-connection-detail")
 
     def read_authorized_chunk_evidence(
         self,
@@ -78,7 +78,7 @@ class _LeakingReader(SourceChunkReadPort):
         is_authorized: Callable[[SourceRow], bool],
         deadline: CallDeadline,
     ) -> ChunkEvidence | None:
-        raise SourceReadError("secret-text allowed_users=alice postgres://user:pass@host/db")
+        raise SourceReadError("secret-text allowed_users=alice internal-connection-detail")
 
 
 class TestRecoverChunk:
