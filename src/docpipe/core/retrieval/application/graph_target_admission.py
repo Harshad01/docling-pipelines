@@ -11,18 +11,12 @@ reported as ``unavailable``.
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from docpipe.core.assets.derivatives.domain.models.derivative import (
-    DocumentSetDerivative,
-    GraphStoreDerivative,
-    effective_graph_connection,
-)
+from docpipe.core.assets.derivatives.domain.models.derivative import DocumentSetDerivative, GraphStoreDerivative
 from docpipe.core.operators.graph.domain.read_contract import ReasonCode
 from docpipe.core.retrieval.application.graph_connections import GraphConnection, GraphConnectionMap
 from docpipe.core.retrieval.domain.embedding_allowlist import EmbeddingAllowlist
 
 EMBEDDING_MODEL_NOT_ALLOWED = "embedding_model_not_allowed"
-
-_ConnectionCache = dict[tuple[str, str], GraphConnection | None]
 
 
 @dataclass(frozen=True)
@@ -54,6 +48,23 @@ class GraphAdmission:
         return bool(self.reasons)
 
 
+@dataclass(frozen=True)
+class _AdmittedStore:
+    """One graph store of one document set that passed every check."""
+
+    set_id: str
+    namespace: str
+    connection: GraphConnection
+
+
+@dataclass(frozen=True)
+class _StoreDecision:
+    """Outcome for one store: admitted, or withheld with a flag for an embedding rejection."""
+
+    admitted: _AdmittedStore | None = None
+    embedding_rejected: bool = False
+
+
 class GraphTargetAdmission:
     """Decides which graph derivatives of a library become targets."""
 
@@ -69,43 +80,50 @@ class GraphTargetAdmission:
         Sets that share a backend, connection name and namespace become one target. A set the library
         resolver withheld as an ambiguous shared target contributes none.
         """
-        connection_cache: _ConnectionCache = {}
-        members: dict[tuple[str, str, str], tuple[GraphConnection, list[str]]] = {}
-        withheld = False
-        embedding_rejected = False
-        for derivative in derivatives:
-            if derivative.document_set_id is None:
-                raise ValueError("Admission needs derivatives resolved for a library, each with a document set ID")
-            if any(conflict.kind == "ambiguous_library_target" for conflict in derivative.conflicts):
-                withheld = True
-                continue
-            for store in derivative.graph_stores:
-                if not store.retrievable:
-                    withheld = True
-                    continue
-                if not GraphTargetAdmission._embedding_allowed(store=store, allowlist=allowlist):
-                    withheld = embedding_rejected = True
-                    continue
-                connection = GraphTargetAdmission._connection_for(
-                    store=store, connections=connections, connection_cache=connection_cache
-                )
-                if connection is None:
-                    withheld = True
-                    continue
-                _, set_ids = members.setdefault(
-                    (connection.backend, connection.name, store.namespace), (connection, [])
-                )
-                set_ids.append(derivative.document_set_id)
-
-        targets = tuple(
-            AdmittedGraphTarget(namespace=namespace, connection=connection, member_set_ids=tuple(set_ids))
-            for (_, _, namespace), (connection, set_ids) in members.items()
-        )
+        decisions = [
+            decision
+            for derivative in derivatives
+            for decision in GraphTargetAdmission._decide_set(
+                derivative=derivative, connections=connections, allowlist=allowlist
+            )
+        ]
+        admitted = [decision.admitted for decision in decisions if decision.admitted is not None]
+        withheld = [decision for decision in decisions if decision.admitted is None]
         return GraphAdmission(
-            targets=targets,
+            targets=GraphTargetAdmission._group_into_targets(admitted=admitted),
             reasons=("unavailable",) if withheld else (),
-            notes=(EMBEDDING_MODEL_NOT_ALLOWED,) if embedding_rejected else (),
+            notes=(EMBEDDING_MODEL_NOT_ALLOWED,) if any(decision.embedding_rejected for decision in withheld) else (),
         )
+
+    @staticmethod
+    def _decide_set(
+        *, derivative: DocumentSetDerivative, connections: GraphConnectionMap, allowlist: EmbeddingAllowlist
+    ) -> list[_StoreDecision]:
+        """Decide every graph store of one set; an ambiguous shared set is one withheld decision."""
+        if derivative.document_set_id is None:
+            raise ValueError("Admission needs derivatives resolved for a library, each with a document set ID")
+        if any(conflict.kind == "ambiguous_library_target" for conflict in derivative.conflicts):
+            return [_StoreDecision()]
+        return [
+            GraphTargetAdmission._decide_store(
+                set_id=derivative.document_set_id, store=store, connections=connections, allowlist=allowlist
+            )
+            for store in derivative.graph_stores
+        ]
+
+    @staticmethod
+    def _decide_store(
+        *, set_id: str, store: GraphStoreDerivative, connections: GraphConnectionMap, allowlist: EmbeddingAllowlist
+    ) -> _StoreDecision:
+        """Check one store in order: retrievable, embedding model, mapped server connection."""
+        if not store.retrievable:
+            return _StoreDecision()
+        if not GraphTargetAdmission._embedding_allowed(store=store, allowlist=allowlist):
+            return _StoreDecision(embedding_rejected=True)
+        connection = connections.resolve(backend=store.backend, connection=store.connection)
+        if connection is None:
+            return _StoreDecision()
+        return _StoreDecision(admitted=_AdmittedStore(set_id=set_id, namespace=store.namespace, connection=connection))
 
     @staticmethod
     def _embedding_allowed(*, store: GraphStoreDerivative, allowlist: EmbeddingAllowlist) -> bool:
@@ -116,11 +134,17 @@ class GraphTargetAdmission:
         return allowlist.allows(provider=embedding.provider, model_id=embedding.model_id)
 
     @staticmethod
-    def _connection_for(
-        *, store: GraphStoreDerivative, connections: GraphConnectionMap, connection_cache: _ConnectionCache
-    ) -> GraphConnection | None:
-        """Return the store's server connection, resolving each backend and name once."""
-        cache_key = (store.backend, effective_graph_connection(store.connection))
-        if cache_key not in connection_cache:
-            connection_cache[cache_key] = connections.resolve(backend=store.backend, connection=store.connection)
-        return connection_cache[cache_key]
+    def _group_into_targets(*, admitted: Sequence[_AdmittedStore]) -> tuple[AdmittedGraphTarget, ...]:
+        """Merge stores sharing a backend, connection name and namespace into one target."""
+        stores_by_target: dict[tuple[str, str, str], list[_AdmittedStore]] = {}
+        for store in admitted:
+            target_key = (store.connection.backend, store.connection.name, store.namespace)
+            stores_by_target.setdefault(target_key, []).append(store)
+        return tuple(
+            AdmittedGraphTarget(
+                namespace=stores[0].namespace,
+                connection=stores[0].connection,
+                member_set_ids=tuple(store.set_id for store in stores),
+            )
+            for stores in stores_by_target.values()
+        )

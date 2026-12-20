@@ -8,7 +8,6 @@ Settings live under ``retrieval.graph_stores.<backend>.<connection>``. A flat ba
 comes from here and never leaves the server.
 """
 
-import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -20,10 +19,9 @@ from docpipe.core.assets.derivatives.domain.models.derivative import (
 from docpipe.core.operators.operator_utils import resolve_env_var
 from docpipe.core.retrieval.domain.config_section import mapping_section
 from docpipe.utils.infrastructure.logging import get_logger
+from docpipe.utils.operators.vectordb_utils import is_valid_connection_label
 
 logger = get_logger()
-
-_CONNECTION_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 
 
 @dataclass(frozen=True)
@@ -83,7 +81,7 @@ class GraphConnectionMap:
         is_mapping = [isinstance(value, Mapping) for value in block.values()]
         if not any(is_mapping):
             return {DEFAULT_GRAPH_CONNECTION: block}
-        names_valid = all(isinstance(name, str) and _CONNECTION_NAME.fullmatch(name) for name in block)
+        names_valid = all(is_valid_connection_label(name) for name in block)
         if not all(is_mapping) or not names_valid:
             logger.warning("Ignoring the graph store configuration of backend %s: it is not valid", backend)
             return {}
