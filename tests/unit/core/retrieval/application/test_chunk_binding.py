@@ -288,3 +288,58 @@ class TestGrantingSets:
 
         assert [grant.set_id for grant in granted] == ["a"]
         assert ("b", DOC) not in store.row_reads
+
+
+# (set ID, ACL state, {document ID: attachment row}) for the shared-namespace combinations.
+_COMBINATION_SETS = {
+    "open": (ACL_UNPROTECTED, {"x": FakeDocument("hx")}),
+    "prot": (
+        ACL_PROTECTED,
+        {
+            "y-authorized": FakeDocument("hy", users=(CALLER,)),
+            "z-denied": FakeDocument("hz", users=("bob",)),
+            "q-empty": FakeDocument("hq", users=()),
+        },
+    ),
+    "unk": (ACL_UNKNOWN, {"w": FakeDocument("hw")}),
+}
+
+
+def _granting_set_ids(*, set_ids: tuple[str, ...], document_id: str) -> list[str]:
+    store = FakeSourceStore()
+    grants = []
+    for set_id in set_ids:
+        acl_state, documents = _COMBINATION_SETS[set_id]
+        for doc_id, document in documents.items():
+            store.add(set_id, doc_id, document)
+        grants.append(make_grant(set_id, acl_state, **{doc: f"content:{d.doc_hash}" for doc, d in documents.items()}))
+    revision = next(
+        f"content:{documents[document_id].doc_hash}"
+        for _, documents in _COMBINATION_SETS.values()
+        if document_id in documents
+    )
+    granted = _binding(store).granting_sets(
+        scope=make_scope(*grants),
+        document_id=document_id,
+        source_revision=revision,
+        chunk_sequence_number=0,
+        graph_text="chunk zero",
+        deadline=CallDeadline.start(),
+    )
+    return [grant.set_id for grant in granted]
+
+
+@pytest.mark.parametrize(
+    ("set_ids", "expected"),
+    [
+        # Open plus protected with an authorized, a denied and an empty-ACL source.
+        (("open", "prot"), {"x": ["open"], "y-authorized": ["prot"], "z-denied": [], "q-empty": []}),
+        (("open", "unk"), {"x": ["open"], "w": []}),
+        (("prot", "unk"), {"y-authorized": ["prot"], "z-denied": [], "q-empty": [], "w": []}),
+    ],
+)
+def test_shared_namespace_combinations_let_each_set_decide_only_its_own_documents(
+    set_ids: tuple[str, ...], expected: dict[str, list[str]]
+) -> None:
+    for document_id, granting in expected.items():
+        assert _granting_set_ids(set_ids=set_ids, document_id=document_id) == granting
