@@ -5,7 +5,12 @@
 
 from __future__ import annotations
 
-from docpipe.core.operators.graph.domain.ports.source_chunk_read import SourceChunkReadPort, SourceReadError, SourceRow
+from docpipe.core.operators.graph.domain.ports.source_chunk_read import (
+    ChunkEvidence,
+    SourceChunkReadPort,
+    SourceReadError,
+    SourceRow,
+)
 from docpipe.core.operators.graph.domain.projection import ACL_PROTECTED, ACL_UNPROTECTED, SetGrant
 from docpipe.core.operators.graph.domain.read_contract import CallDeadline, ReadScope, SourceGrant
 from docpipe.core.retrieval.application.caller_access import caller_is_listed
@@ -26,6 +31,37 @@ class AttachmentChunkBinding:
         self._reader = reader
         self._reserved_principals = reserved_principals
 
+    def prove_chunk_evidence(
+        self,
+        *,
+        grant: SetGrant,
+        document_id: str,
+        source_revision: str,
+        chunk_sequence_number: int,
+        graph_text: str | None,
+        deadline: CallDeadline,
+    ) -> tuple[SourceGrant, ChunkEvidence] | None:
+        """Return the proved grant and attachment evidence, or None when this set does not prove the chunk."""
+        if not graph_text or grant.acl_state not in _KNOWN_ACL_STATES:
+            return None
+        if grant.documents.get(document_id) != source_revision or deadline.expired():
+            return None
+        try:
+            evidence = self._reader.read_authorized_chunk_evidence(
+                set_id=grant.set_id,
+                document_id=document_id,
+                chunk_sequence_number=chunk_sequence_number,
+                is_authorized=lambda row: self._authorizes(
+                    row=row, acl_state=grant.acl_state, source_revision=source_revision
+                ),
+                deadline=deadline,
+            )
+        except SourceReadError:
+            return None
+        if evidence is None or evidence.text != graph_text or deadline.expired():
+            return None
+        return SourceGrant(set_id=grant.set_id, document_id=document_id, source_revision=source_revision), evidence
+
     def prove_chunk(
         self,
         *,
@@ -37,25 +73,15 @@ class AttachmentChunkBinding:
         deadline: CallDeadline,
     ) -> tuple[SourceGrant, str] | None:
         """Return the proved grant and attachment text, or None when this set does not prove the chunk."""
-        if not graph_text or grant.acl_state not in _KNOWN_ACL_STATES:
-            return None
-        if grant.documents.get(document_id) != source_revision or deadline.expired():
-            return None
-        try:
-            text = self._reader.read_authorized_chunk(
-                set_id=grant.set_id,
-                document_id=document_id,
-                chunk_sequence_number=chunk_sequence_number,
-                is_authorized=lambda row: self._authorizes(
-                    row=row, acl_state=grant.acl_state, source_revision=source_revision
-                ),
-                deadline=deadline,
-            )
-        except SourceReadError:
-            return None
-        if text != graph_text or deadline.expired():
-            return None
-        return SourceGrant(set_id=grant.set_id, document_id=document_id, source_revision=source_revision), text
+        proved = self.prove_chunk_evidence(
+            grant=grant,
+            document_id=document_id,
+            source_revision=source_revision,
+            chunk_sequence_number=chunk_sequence_number,
+            graph_text=graph_text,
+            deadline=deadline,
+        )
+        return None if proved is None else (proved[0], proved[1].text)
 
     def granting_sets(
         self,
