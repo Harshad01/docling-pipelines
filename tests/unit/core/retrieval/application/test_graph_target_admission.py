@@ -5,16 +5,20 @@
 
 import logging
 from dataclasses import replace
+from datetime import datetime
 
 import pytest
 
+from docpipe.core.assets.derivatives.application.services.derivative_query_service import DerivativeQueryService
 from docpipe.core.assets.derivatives.application.services.derivative_resolution import DerivativeResolution
 from docpipe.core.assets.derivatives.domain.models.derivative import (
+    DerivativeConflict,
     DocumentSetDerivative,
     GraphResolutionEmbeddingSpec,
     GraphResolutionSpec,
     GraphStoreDerivative,
 )
+from docpipe.core.assets.derivatives.domain.ports.data_card_source import DataCardSourcePort
 from docpipe.core.assets.document_sets.domain.models.data_card import (
     DataCard,
     DataCardDerivativeStore,
@@ -343,3 +347,132 @@ class TestEmbeddingAllowlist:
         assert "org/private-model" not in exposed
         assert "huggingface" not in exposed
         assert "bolt://" not in exposed
+
+
+class FakeDataCardSource(DataCardSourcePort):
+    """Cards and library membership held in memory, so the real library listing runs."""
+
+    def __init__(self, *, cards: dict[str, DataCard], libraries: dict[str, list[str]]) -> None:
+        self._cards = cards
+        self._libraries = libraries
+
+    def get_card(self, *, document_set_id: str) -> DataCard | None:
+        return self._cards[document_set_id]
+
+    def get_updated_at(self, *, document_set_id: str) -> datetime | None:
+        return None
+
+    def list_document_set_ids(self, *, library_id: str) -> list[str]:
+        return list(self._libraries[library_id])
+
+    def is_shared_document_set(self, *, document_set_id: str) -> bool:
+        return sum(document_set_id in members for members in self._libraries.values()) >= 2
+
+
+def card_with_graph_stores(*targets: tuple[str, str]) -> DataCard:
+    """Card whose latest run writes one neo4j store per ``(connection, namespace)`` target."""
+    operators = [
+        DataCardOperator(
+            type="graph_store",
+            node_id=f"graph-{index}",
+            derivative_store=DataCardDerivativeStore(
+                name="neo4j",
+                path=namespace,
+                connection=connection,
+                resolution=DataCardGraphResolution(merge_above=0.88),
+                retrievable=True,
+            ),
+        )
+        for index, (connection, namespace) in enumerate(targets)
+    ]
+    run = DataCardRun(id="r1", executed_at="2026-01-01T00:00:00Z", operators=operators)
+    return DataCard(
+        propagate_source_acls=False,
+        flows=[
+            DataCardFlow(
+                type="docpipe_flow", details=DataCardFlowDetails(id="f1", jobs=[DataCardJob(id="j1", runs=[run])])
+            )
+        ],
+    )
+
+
+def admit_library(*, cards: dict[str, DataCard], libraries: dict[str, list[str]], library_id: str):
+    """List the library with the real resolver service, then admit its graph targets."""
+    service = DerivativeQueryService(source=FakeDataCardSource(cards=cards, libraries=libraries))
+    return GraphTargetAdmission.admit(
+        derivatives=service.list_for_library(library_id=library_id),
+        connections=GraphConnectionMap(graph_stores=SERVER_CONNECTIONS),
+        allowlist=EmbeddingAllowlist(),
+    )
+
+
+class TestAmbiguousLibraryTarget:
+    """A shared set whose graph target cannot be attributed to one library is withheld by the resolver."""
+
+    TWO_TARGETS = (("lib-a", "ns-a"), ("lib-b", "ns-b"))
+
+    def test_a_shared_set_with_two_targets_is_unavailable_and_issues_no_target(self):
+        admission = admit_library(
+            cards={"set-s": card_with_graph_stores(*self.TWO_TARGETS)},
+            libraries={"lib-1": ["set-s"], "lib-2": ["set-s"]},
+            library_id="lib-1",
+        )
+
+        assert admission.targets == ()
+        assert admission.reasons == ("unavailable",)
+        assert admission.notes == ()
+
+    def test_other_targets_of_the_library_continue(self):
+        admission = admit_library(
+            cards={
+                "set-s": card_with_graph_stores(*self.TWO_TARGETS),
+                "set-own": card_with_graph_stores(("lib-a", "own-ns")),
+            },
+            libraries={"lib-1": ["set-s", "set-own"], "lib-2": ["set-s"]},
+            library_id="lib-1",
+        )
+
+        assert [(t.namespace, t.member_set_ids) for t in admission.targets] == [("own-ns", ("set-own",))]
+        assert admission.reasons == ("unavailable",)
+
+    def test_the_withheld_targets_are_not_named_in_the_outcome(self):
+        admission = admit_library(
+            cards={"set-s": card_with_graph_stores(*self.TWO_TARGETS)},
+            libraries={"lib-1": ["set-s"], "lib-2": ["set-s"]},
+            library_id="lib-1",
+        )
+
+        assert "ns-a" not in repr(admission)
+        assert "ns-b" not in repr(admission)
+
+    def test_a_shared_set_with_one_target_is_admitted_normally(self):
+        admission = admit_library(
+            cards={"set-s": card_with_graph_stores(self.TWO_TARGETS[0])},
+            libraries={"lib-1": ["set-s"], "lib-2": ["set-s"]},
+            library_id="lib-1",
+        )
+
+        (target,) = admission.targets
+        assert (target.namespace, target.member_set_ids) == ("ns-a", ("set-s",))
+        assert not admission.incomplete
+
+    def test_a_non_shared_set_with_two_targets_is_admitted_normally(self):
+        admission = admit_library(
+            cards={"set-s": card_with_graph_stores(*self.TWO_TARGETS)},
+            libraries={"lib-1": ["set-s"], "lib-2": []},
+            library_id="lib-1",
+        )
+
+        assert sorted(t.namespace for t in admission.targets) == ["ns-a", "ns-b"]
+        assert not admission.incomplete
+
+    def test_the_conflict_alone_withholds_the_set_even_if_stores_were_attached(self):
+        ambiguous = replace(
+            derivative(graph_store(connection="lib-a"), set_id="set-s"),
+            conflicts=[DerivativeConflict(provider="neo4j", kind="ambiguous_library_target")],
+        )
+
+        admission = admit(ambiguous)
+
+        assert admission.targets == ()
+        assert admission.reasons == ("unavailable",)

@@ -62,7 +62,8 @@ class GraphTargetAdmission:
     ) -> GraphAdmission:
         """Admit each retrievable graph store with an allowed embedding model and a usable connection.
 
-        Sets that share a backend, connection name and namespace become one target.
+        Sets that share a backend, connection name and namespace become one target. A set the library
+        resolver withheld as an ambiguous shared target contributes none.
         """
         connection_cache: _ConnectionCache = {}
         members: dict[tuple[str, str, str], tuple[GraphConnection, list[str]]] = {}
@@ -71,6 +72,9 @@ class GraphTargetAdmission:
         for derivative in derivatives:
             if derivative.document_set_id is None:
                 raise ValueError("Admission needs derivatives resolved for a library, each with a document set ID")
+            if any(conflict.kind == "ambiguous_library_target" for conflict in derivative.conflicts):
+                withheld = True
+                continue
             for store in derivative.graph_stores:
                 if not store.retrievable:
                     withheld = True
