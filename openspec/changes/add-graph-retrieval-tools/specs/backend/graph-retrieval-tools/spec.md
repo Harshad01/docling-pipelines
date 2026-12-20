@@ -183,7 +183,7 @@ Access SHALL be evaluated per contributing document set, never per namespace. `p
 - **THEN** open-set evidence remains visible, protected-set evidence remains hidden, and no protected alias or fact can supply lookup matches or path connectivity
 
 ### Requirement: Source grants bind to the served revision
-Projection and hydration SHALL use the same trusted set, source document and exact served revision for each grant. Authorization for a different revision SHALL NOT widen that grant. Each chunk that supplies evidence or is visited SHALL have its binding proved by the set's single attachment row with the same `content:<doc_id_hash>` and exactly the graph chunk's text at the sequence; an unprovable binding SHALL be unavailable with incomplete coverage.
+Projection and hydration SHALL use the same trusted set, source document and exact served revision for each grant; a different revision SHALL NOT widen it. Each chunk that supplies evidence or is visited SHALL be proven only when its non-empty graph text exactly equals the chunk at that sequence read from the caller-authorised attachment row with the same `content:<doc_id_hash>`. Anything else SHALL be denied with `source_unavailable` and incomplete coverage.
 
 #### Scenario: Open and protected sets hold different revisions of the same document ID
 - **WHEN** an open set has one revision and a protected set has a denied revision of the same source ID, in either write order or after a failed refresh, even when they share a quote
@@ -199,7 +199,15 @@ Projection and hydration SHALL use the same trusted set, source document and exa
 
 #### Scenario: Graph chunk has no text to compare
 - **WHEN** a graph chunk's stored text is null or empty
-- **THEN** a positive result requires the evaluation manifest to declare one pinned chunking profile, the proof reduces to the hash match plus agreement of the recovered texts of the sets holding that ID, and differing or unreadable texts are denied with `source_unavailable`
+- **THEN** the binding is denied with `source_unavailable` and partial coverage whatever the attachments hold, and no attachment or vector text is used in its place
+
+#### Scenario: Sole eligible attachment
+- **WHEN** exactly one member set holds the document ID with the same `content:<doc_id_hash>`, the caller is authorised for it and its chunk text at the sequence exactly equals the non-empty graph chunk text
+- **THEN** the binding is proven for that set alone, each set grant is proven independently from its own authorised attachment, and no agreement between sets or other set's text is needed
+
+#### Scenario: Open attachment beside a denied one
+- **WHEN** an open set and a protected set that denies the caller hold the same document ID and `content:<doc_id_hash>`, and the open set's chunk text equals the graph chunk text
+- **THEN** the open set proves its own grant, the text of the denied or unreadable set is never read, and the denied set neither supplies nor blocks the proof
 
 #### Scenario: Source text stays the same after an ACL change
 - **WHEN** a protected source's current ACL revokes the caller while its document ID, text and quote span stay unchanged
@@ -290,7 +298,11 @@ Lookup, expansion, traversal and returned entity IDs (including fact roles and e
 
 #### Scenario: Support cannot be fully read
 - **WHEN** the record budget or deadline ends before all support rows of a candidate group's members are read
-- **THEN** the entities of that group are omitted rather than returned as singletons, facts anchored only on them are omitted, and the call reports `incomplete: true` with `candidate_limit` or `deadline`
+- **THEN** the entities of that group are omitted rather than returned as singletons, a grounded fact with a required role on an omitted entity is not returned as a fact item (never with a null or unstable role), and the call reports `incomplete: true` with `candidate_limit` or `deadline`
+
+#### Scenario: Scoring chunk of a support row fails the proof
+- **WHEN** a support row joins two visible mentions, which counts only when the current source proof holds for both of its recorded scoring chunks, but one of them fails the chunk binding proof
+- **THEN** that pair is unusable and joins nothing (no partial pair), another pair between the same entities whose two scoring chunks both pass the proof still connects them, coverage reports `source_unavailable`, and the result is the same in every input order
 
 ### Requirement: Facts retain citation identity
 `get_facts` SHALL return accepted facts with statement, predicate, roles, attributes and source text for citation. Evidence SHALL retain `document_id`, `chunk_sequence_number`, quote, quote offsets and `source_refs`; citation enrichment SHALL add known pages from source structure, with missing pages null. Names and locations SHALL appear only from authorized source metadata.
@@ -366,14 +378,18 @@ Every visited chunk SHALL pass the membership, revision-bound grant, current ACL
 
 #### Scenario: Deadline or cap during a chunk-seeded read
 - **WHEN** the call deadline, the candidate cap or the fact or entity result cap is reached before every window is visited
-- **THEN** complete items already obtained remain, no item, fact or citation is cut into a fragment, the result reports `incomplete: true` with `deadline`, `candidate_limit` or `result_limit`, and the coverage call entry names `get_chunk_context`
+- **THEN** complete items already obtained remain, no fact or citation is cut into a fragment (a chunk item keeps its first whole facts up to the fact cap, so a first chunk with 51 eligible facts returns that item with 50 whole facts and the 51st listed nowhere), the result reports `incomplete: true` with `deadline`, `candidate_limit` or `result_limit`, and the coverage call entry names `get_chunk_context`
 
 ### Requirement: Exact authorized source recovery
-When graph source text is absent, the tools SHALL recover text by exact chunk identity from an authorized chunk or vector store, using the same source grant as projection and current ACL checks. Vector recovery SHALL use documented index mappings for document ID, original chunk sequence, revision and set scope. Similarity search or matching quotes and spans SHALL NOT substitute for exact identity or revision proof. Unrecoverable sources SHALL be omitted from citations with incomplete coverage.
+Citation text SHALL be the attachment chunk whose binding is proven. A vector store MAY supply a chunk only by exact documented mapping, for a chunk whose binding is proven and under the same source grant and current ACL checks. Similarity search or matching quotes and spans SHALL NOT substitute for exact identity or revision proof. Unrecoverable sources SHALL be omitted from citations with incomplete coverage.
 
 #### Scenario: Exact vector source available
-- **WHEN** graph text is absent and a configured vector mapping resolves the exact document and chunk in the current revision
+- **WHEN** the binding of a chunk is proven and a configured vector mapping documenting document ID, original chunk sequence, revision and set scope resolves the exact document and chunk in the current revision
 - **THEN** recovery returns only that authorized source and validates the stored quote against it
+
+#### Scenario: Exactly mapped vector hit without attachment chunk
+- **WHEN** a vector mapping resolves the exact document and chunk but the authorised attachment has no chunk at that sequence
+- **THEN** the binding is unproven, the hit is not hydrated, the source is omitted from citations and coverage reports `source_unavailable` with partial status
 
 #### Scenario: Vector identity or ACL mapping unavailable
 - **WHEN** a protected vector store cannot filter `allowed_users` or no exact chunk mapping is known
@@ -391,12 +407,12 @@ When graph source text is absent, the tools SHALL recover text by exact chunk id
 Each tool SHALL cap results, visible fan-out, candidates examined, elapsed time and output characters within the agent's remaining budget. Its typed result SHALL include `items`, `incomplete` and bounded reason codes. Any cap, timeout, backend failure or unavailable evidence SHALL make coverage incomplete; a capped empty result SHALL NOT mean no match or no path.
 
 #### Scenario: Record budget is spent
-- **WHEN** a call needs more than 1,000 graph record rows (one unit per document, chunk, local-entity, mention, alias, fact, role, grounding or support row fetched from the store, after the scope predicates; the membership inventory, source hydration and serialization are not charged)
+- **WHEN** a call needs more than 1,000 graph record rows (one unit per document, chunk, local-entity, mention, alias, fact, role, grounding or support row fetched from the store, after the scope predicates, including a fetched row that then fails the source proof; rows the predicates hide are never fetched or charged; the membership inventory, source hydration and serialization are not charged)
 - **THEN** it stops reading, returns only items whose rows were all read, and reports `incomplete: true` with `candidate_limit` and never a complete-empty result, while a call that finishes within 1,000 units is complete
 
 #### Scenario: Item cap applies once per call and kind
 - **WHEN** a call produces more than 50 entity items, 50 fact items or 20 paths, or `get_chunk_context` reaches more than 50 chunk items, 50 distinct facts or 50 distinct entity IDs across all its items
-- **THEN** the combined result holds complete items up to the cap and reports `result_limit`
+- **THEN** the combined result holds complete items up to the cap and reports `result_limit`; a chunk item that would pass the fact cap keeps its first whole facts up to the cap (a first chunk with 51 eligible facts returns 50 whole facts and the 51st fact is listed in no item)
 
 #### Scenario: Fan-out cap before path discovery
 - **WHEN** path search reaches its visible-neighbor cap before exhausting the search
@@ -438,7 +454,7 @@ Graph calls SHALL use the existing bounded loop, paired tool-call results and sy
 - **THEN** `additional_info.agent_trace`, logs and metric labels exclude raw arguments, entity names, aliases, document text and connection details
 
 ### Requirement: Typed public graph evidence
-When graph tools run, `additional_info.graph_evidence` SHALL be a list of accepted facts with the fields below, unique by `(graph_id, fact_id)`. Every fact SHALL retain at least one current authorized evidence entry. All listed keys SHALL be present; nullable values SHALL serialize as null. These fields SHALL NOT introduce a new `ResultItem.source` value or require SQL/vector results for graph citations.
+In the graph arm, `additional_info.graph_evidence` SHALL be a list of accepted facts with the fields below, unique by `(graph_id, fact_id)`. Every fact SHALL retain at least one current authorized evidence entry. All listed keys SHALL be present; nullable values SHALL serialize as null. These fields SHALL NOT introduce a new `ResultItem.source` value or require SQL/vector results for graph citations.
 
 #### Scenario: Graph-only citation payload
 - **WHEN** a completed agent response has graph facts and no SQL/vector results
@@ -494,7 +510,7 @@ Original evidence order from extraction and storage and index semantics SHALL be
 - **THEN** the fact and every dependent path are omitted with partial coverage, while unaffected facts and their original evidence indices remain usable
 
 ### Requirement: Typed public graph coverage
-When graph tools run, `additional_info.graph_coverage` SHALL contain exactly `incomplete: boolean`, `reasons: list<reason>` and `calls: list<call>`. A reason SHALL be `result_limit`, `fanout_limit`, `candidate_limit`, `output_limit`, `deadline`, `unavailable` or `source_unavailable`. Each call SHALL contain exactly `graph_id`, `tool` (one of the five graph tool names), `incomplete` and `reasons`. Incomplete coverage SHALL set response status to `partial`.
+In the graph arm, `additional_info.graph_coverage` SHALL contain exactly `incomplete: boolean`, `reasons: list<reason>` and `calls: list<call>`. A reason SHALL be one of the seven codes `result_limit`, `fanout_limit`, `candidate_limit`, `output_limit`, `deadline`, `unavailable` or `source_unavailable`. Each call SHALL contain exactly `graph_id`, `tool` (one of the five graph tool names), `incomplete` and `reasons`. Incomplete coverage SHALL set response status to `partial`.
 
 #### Scenario: Partial graph-only response
 - **WHEN** a `find_path` call for a graph handle hits a fan-out cap and yields no usable facts
@@ -509,8 +525,12 @@ When graph tools run, `additional_info.graph_coverage` SHALL contain exactly `in
 - **THEN** coverage retains the ordered call entries, its top-level reasons are the de-duplicated union of initialization, call and final-delivery reasons in first-occurrence order, initialization failure uses `unavailable`, final-delivery removal uses `source_unavailable` or `output_limit`, and its incomplete flag cannot be cleared by a later successful call
 
 #### Scenario: No graph tool invoked
-- **WHEN** the agent runs without invoking any graph tool and without a graph availability failure
-- **THEN** both graph fields can be absent for compatibility; if emitted, they are `graph_evidence: []` and `graph_coverage: {"incomplete": false, "reasons": [], "calls": []}`
+- **WHEN** the graph arm runs without invoking any graph tool and without a graph availability failure
+- **THEN** both graph fields are present as `graph_evidence: []` and `graph_coverage: {"incomplete": false, "reasons": [], "calls": []}`
+
+#### Scenario: Baseline arm
+- **WHEN** a run finishes in the baseline arm, where server wiring registers no graph tool
+- **THEN** `additional_info` has no `graph_evidence` and no `graph_coverage` key (absent, not null) and still has `agent_trace` and `agent_budget`
 
 #### Scenario: No graph calls after failed initialization
 - **WHEN** every otherwise usable graph target fails its bounded availability check and no graph tool runs
@@ -538,7 +558,7 @@ Selectors, chunk items and path items SHALL have exactly the shapes below, share
 | `document_id` | string | Document of the visited chunk. |
 | `chunk_sequence_number` | integer | Stored sequence of the visited chunk. |
 | `seed` | boolean | True for a requested chunk reference, false for a neighbour. |
-| `facts` | list of fact objects | Accepted facts first reached at this chunk, in ascending fact ID order, each with its complete evidence list. |
+| `facts` | list of fact objects | Accepted facts first reached at this chunk, in ascending fact ID order, each with its complete evidence list; at most the remaining 50-fact cap, so a first chunk with 51 eligible facts lists its first 50 whole facts, the call reports `result_limit` and the 51st is listed in no item. |
 | `entity_ids` | list of strings | Projected IDs of entities with a visible located mention in this chunk, not listed by an earlier item, in ascending ID order. |
 
 #### Scenario: Path item
@@ -548,13 +568,17 @@ Selectors, chunk items and path items SHALL have exactly the shapes below, share
 ### Requirement: Interim agent submit and poll routes
 The interim evaluation host SHALL expose `POST /v2/retrieval/agent/search` and `GET /v2/retrieval/agent/search/result/{query_id}`, an interim addition because the proposed retrieval stack defines no agent routes. “As in retrieval-api” means `add-retrieval-service/specs/backend/retrieval-api/spec.md` and its job-queue design. Each route SHALL require the `viewer` role, and the graph arm SHALL be chosen only by server wiring.
 
+#### Scenario: Tool-call capability
+- **WHEN** the interim host runs the agent loop
+- **THEN** it uses a minimal native tool-call capability that the host itself provides as a stand-in seam in its own droppable commit, because the existing chat adapter returns message text only and the proposed stack defers the tool-calling port
+
 #### Scenario: Authentication
 - **WHEN** a client calls either route without a valid token while authentication is enabled, or authentication is disabled
-- **THEN** the first returns `401` and starts nothing, and the second processes the request with the reserved local principal, as in retrieval-api
+- **THEN** a missing or invalid token returns `401` with code `unauthorized` and starts nothing, and a disabled-authentication request is processed with the reserved local principal, as in retrieval-api
 
 #### Scenario: Request body
 - **WHEN** a client posts a request
-- **THEN** the body fields are as follows, unknown fields are ignored (as in retrieval-api), and a request that breaks a rule returns `400` with a generic body and starts no run:
+- **THEN** the body fields are as follows, unknown fields are ignored (as in retrieval-api), and a request that breaks a rule returns `400` with code `invalid_request` and a generic body and starts no run (a framework validation failure is mapped to that `400`):
 
 | Field | Type | Rule |
 |---|---|---|
@@ -577,19 +601,33 @@ The interim evaluation host SHALL expose `POST /v2/retrieval/agent/search` and `
 | `results` | list | Vector result items. |
 | `status` | `success`, `partial` or `error` | `partial` whenever graph coverage is incomplete. |
 | `execution_time` | integer | Whole milliseconds of the application run, excluding queue wait. |
-| `additional_info` | object | Generic note codes (as in retrieval-api) plus `graph_evidence`, `graph_coverage`, `agent_trace` and `agent_budget`. |
+| `additional_info` | object | Generic note codes (as in retrieval-api), always `agent_trace` and `agent_budget`, and `graph_evidence` and `graph_coverage` for the graph arm only; the baseline arm omits those two keys (absent, not null). |
 
 #### Scenario: Trace and budget fields
 - **WHEN** a run finishes
 - **THEN** `additional_info.agent_trace` is a list in call order whose entries have exactly `step` (integer from 1), `tool` (one of `describe_library`, `vector_search` and the five graph tool names), `item_count` (integer), `incomplete` (boolean) and `duration_ms` (integer), with no names, arguments or text, and `additional_info.agent_budget` has exactly `llm_calls`, `max_llm_calls`, `tool_calls`, `max_tool_calls`, `input_tokens`, `output_tokens`, `elapsed_ms` and `max_elapsed_ms`, all integers, where the maxima come from `retrieval.agent` settings with initial values of 8 LLM calls, 12 tool calls and 120,000 ms
 
-#### Scenario: Disabled, no model and queue full
-- **WHEN** `retrieval.enabled` or `retrieval.agent.enabled` is false, no agent model is configured, or 100 jobs are pending
-- **THEN** a disabled or no-model state returns `503` with error code `retrieval_disabled` and a generic message that names no model, provider or setting on both routes, and a full queue returns `503` and starts no run, as in retrieval-api
+#### Scenario: Error envelope
+- **WHEN** a route returns an error
+- **THEN** the body is the existing `ErrorResponse` of `api/dto/error_dto.py` with one `ErrorDetail` that carries the code below and a fixed generic message naming no model, provider, setting, host, path, credential or driver, and the host extends the existing `ErrorCode` list with `retrieval_disabled` and `queue_full` (`invalid_request`, `not_found`, `unauthorized` and `internal_error` already exist)
 
-#### Scenario: Ownership, expiry and failure
-- **WHEN** a client polls an unknown `query_id`, a `query_id` of another user, or one finished more than 900 seconds ago, or the run failed
-- **THEN** the first three return the same `404` with a generic body and a failed run returns `500` with a generic body that has no host, path, credential, driver or model text, as in retrieval-api, with at most 2,048 finished jobs retained and at most 4 runs executing at once (`retrieval.agent.max_concurrent_runs`) while further jobs stay pending
+#### Scenario: Error statuses
+- **WHEN** a request fails
+- **THEN** its status and code are exactly these, and queue saturation affects only submits, so a poll never returns `503` for that reason:
+
+| Case | Route | Status | Code |
+|---|---|---|---|
+| Missing or invalid token, authentication enabled | both | `401` | `unauthorized` |
+| Body breaks a rule | submit | `400` | `invalid_request` |
+| Unknown `document_library_id` | submit | `404` | `not_found` |
+| `retrieval.enabled` or `retrieval.agent.enabled` is false, or no agent model is configured | both | `503` | `retrieval_disabled` |
+| 100 jobs already pending | submit only | `503` | `queue_full` |
+| Unknown, expired (finished more than 900 seconds ago) or other-owner `query_id` | poll | `404` | `not_found`, one identical generic body |
+| Run failed or internal failure | poll | `500` | `internal_error`, generic body |
+
+#### Scenario: Retention and concurrency
+- **WHEN** jobs are submitted
+- **THEN** at most 2,048 finished jobs are retained and at most 4 runs execute at once (`retrieval.agent.max_concurrent_runs`) while further jobs stay pending, as in retrieval-api
 
 ### Requirement: Matched graph-tool evaluation
 Acceptance SHALL compare the same retrieval agent with graph tools disabled and enabled on the same repaired graph, documents, questions, model, embeddings, prompts and budgets. The comparison SHALL include hard multi-hop and unanswerable questions, answer/source correctness, limits, cost and latency, with three runs per arm and reported spread.
