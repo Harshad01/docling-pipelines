@@ -7,15 +7,15 @@ Let the retrieval agent discover entities and follow short, source-backed relati
 ## ADDED Requirements
 
 ### Requirement: Conditional graph tool availability
-Native tool mode SHALL add only `find_entities`, `expand_entity`, `find_path`, `get_facts` and `get_chunk_context` when a current library has a retrievable graph derivative that passes the target checks below, has known ACL state and has a mapped, reachable server connection whose namespace contains at least one completed document. Library description SHALL identify available graph targets without connection values. Existing modes, submit/poll routes and feature gates SHALL remain unchanged.
+Native tool mode SHALL add only `find_entities`, `expand_entity`, `find_path`, `get_facts` and `get_chunk_context` when a current library has a retrievable graph derivative passing target checks, known ACL state and a mapped reachable connection whose namespace has at least one completed document authorized for the caller. Library description SHALL identify available graph targets without connection values. Existing modes, submit/poll routes and feature gates SHALL remain unchanged.
 
 #### Scenario: Library contains an accessible graph
-- **WHEN** the resolver returns a retrievable graph derivative that passes the target checks for a member set with known ACL state and its `connection` resolves to a mapped, reachable server connection whose namespace has at least one completed document
+- **WHEN** the resolver returns a retrievable graph derivative that passes the target checks for a member set with known ACL state and its `connection` resolves to a mapped, reachable server connection whose namespace has at least one completed document authorized for the caller in the current scope
 - **THEN** library description includes a run-scoped graph handle and the five tool schemas are available in tool mode
 
 #### Scenario: Library contains no usable graph target
-- **WHEN** no member set has a graph or every graph is non-retrievable, has unknown ACL state, has an unmapped connection label, is unreachable or has no completed document in its target namespace
-- **THEN** no graph tool schema or hidden graph handle is exposed and the original seven tools remain available under their existing rules
+- **WHEN** no member set has a graph or every graph is non-retrievable, has unknown ACL state, has an unmapped connection label, is unreachable or has no completed document authorized for the caller in its target namespace
+- **THEN** no graph tool schema or hidden graph handle is exposed and the baseline tools (`describe_library` and `vector_search`, with SQL tools disabled) remain available under their existing rules
 
 #### Scenario: Existing route contract
 - **WHEN** a caller submits and polls a graph-assisted agent query
@@ -26,7 +26,7 @@ Native tool mode SHALL add only `find_entities`, `expand_entity`, `find_path`, `
 - **THEN** its existing behavior remains unchanged and the five native graph tools are not invoked
 
 ### Requirement: Reader resolves connection from server configuration
-Readers SHALL map each graph derivative's `backend` and `connection` to server configuration under `retrieval.graph_stores.<backend>.<connection>` with credentials expanded through the existing secret resolver. Omitted or null `connection` SHALL resolve to `default`. An unmapped label SHALL mark the target unavailable with partial coverage and SHALL NEVER fall back to `default`. Readers SHALL NOT read flow definitions or depend on flow repositories for connections.
+Readers SHALL map each graph derivative's `backend` and `connection` to server configuration under `retrieval.graph_stores.<backend>.<connection>` with credentials expanded through `resolve_env_var`. Omitted, null or explicit `"default"` `connection` SHALL resolve to `default`. An unmapped label SHALL mark the target unavailable with partial coverage and SHALL NEVER fall back to `default`. Readers SHALL NOT read flow definitions or depend on flow repositories for connections.
 
 #### Scenario: Two libraries with different connection labels
 - **WHEN** two libraries have graph derivatives configured with different connection labels for the same backend
@@ -36,8 +36,8 @@ Readers SHALL map each graph derivative's `backend` and `connection` to server c
 - **WHEN** a graph derivative specifies a `connection` label that has no mapping under `retrieval.graph_stores.<backend>` in server configuration
 - **THEN** that graph target is unavailable with bounded reason `unavailable`, graph coverage reports `incomplete: true` with reason `unavailable` and response status `partial`, and the query is never sent to `default`
 
-#### Scenario: Omitted or null connection resolves to default
-- **WHEN** a graph derivative omits `connection` or sets it to null
+#### Scenario: Omitted, null or explicit default connection resolves to default
+- **WHEN** a graph derivative omits `connection`, sets it to null or sets it to `"default"`
 - **THEN** the reader resolves the `default` connection entry for that backend in server configuration
 
 #### Scenario: Flat backend configuration block read as default
@@ -48,9 +48,9 @@ Readers SHALL map each graph derivative's `backend` and `connection` to server c
 - **WHEN** two document sets or libraries have graph derivatives with the same backend and namespace but different connection labels
 - **THEN** each target receives a distinct run-scoped graph handle and queries route only to its respective mapped connection
 
-#### Scenario: Secret resolution fails
-- **WHEN** a mapped server connection contains a secret reference that the existing secret resolver cannot resolve
-- **THEN** that target is unavailable with reason `unavailable`, without exposing the secret or falling back to another connection
+#### Scenario: Credential resolution fails
+- **WHEN** a mapped server connection contains a credential reference that `resolve_env_var` cannot resolve
+- **THEN** that target is unavailable with reason `unavailable`, without exposing credentials or falling back to another connection
 
 #### Scenario: Connection values stay private
 - **WHEN** graph tools resolve, query, trace or encounter errors against a server connection
@@ -83,18 +83,18 @@ When the library resolver reports `ambiguous_library_target`, the reader SHALL i
 - **THEN** the reader issues a handle and applies the usual membership and source ACL checks to graph queries
 
 ### Requirement: Persistence metadata is not live availability
-`retrievable` SHALL remain card-level persistence metadata. Within its deadline and without adding settings or changing the card flag, the agent SHALL verify live reachability and at least one completed document in the namespace before exposing handles. Unreachable or empty-namespace targets SHALL expose no handles or tool calls; standard retrieval and populated targets SHALL continue with `unavailable` coverage and `partial` status.
+`retrievable` SHALL remain card-level persistence metadata. Within its deadline and without adding settings or changing the card flag, the agent SHALL verify live reachability and at least one completed document authorized for the caller in the namespace before exposing handles. Unreachable or empty-namespace targets SHALL expose no handles or tool calls; standard retrieval and populated targets SHALL continue with `unavailable` coverage and `partial` status.
 
 #### Scenario: Persistent store unreachable at initialization
 - **WHEN** a derivative has `retrievable: true` but its mapped server connection fails the bounded initialization read
-- **THEN** it keeps `retrievable: true`, the agent exposes no handle for that target and makes no tool call on it, the existing seven tools continue under their existing rules, and the response reports incomplete graph coverage without claiming the graph contains no answer
+- **THEN** it keeps `retrievable: true`, the agent exposes no handle for that target and makes no tool call on it, the baseline tools (`describe_library` and `vector_search`, with SQL tools disabled) continue under their existing rules, and the response reports incomplete graph coverage without claiming the graph contains no answer
 
 #### Scenario: Empty namespace at initialization
-- **WHEN** a derivative has `retrievable: true` and its mapped server connection is reachable, but the bounded initialization read finds no completed document in the target namespace
+- **WHEN** a derivative has `retrievable: true` and its mapped server connection is reachable, but the bounded initialization read finds no completed document authorized for the caller in the target namespace
 - **THEN** it keeps `retrievable: true`, the agent marks that handle `unavailable` with bounded reason `unavailable`, exposes no handle and makes no tool call on it, standard retrieval and any other reachable populated targets continue, and graph coverage reports `incomplete: true` with reason `unavailable` and response status `partial`
 
 #### Scenario: Populated namespace at initialization
-- **WHEN** an otherwise eligible derivative has `retrievable: true`, known ACL state and a mapped reachable server connection whose bounded initialization read finds at least one completed document in the target namespace
+- **WHEN** an otherwise eligible derivative has `retrievable: true`, known ACL state and a mapped reachable server connection whose bounded initialization read finds at least one completed document authorized for the caller in the target namespace
 - **THEN** `describe_library` exposes a run-scoped graph handle for that target and the graph tools can query it under the existing access, evidence and flag rules
 
 #### Scenario: Foreign-only namespace occupancy at initialization
@@ -133,7 +133,7 @@ Every lookup, expansion, path hop and source recovery SHALL require exact namesp
 
 #### Scenario: Derivative resolution does not enumerate documents
 - **WHEN** retrieval resolves a library's graph derivatives
-- **THEN** `DerivativeResolverPort.list_for_library` supplies only contributing set identities, ACL states and graph metadata (unpaged), and `LibraryMembershipPort` separately enumerates current document IDs and revision identities (`id` and `content:<doc_id_hash>`) using current set attachments as the ACL authority before graph access
+- **THEN** `DerivativeResolverPort.list_for_library` supplies only contributing set identities, ACL states and graph metadata (unpaged), and `LibraryMembershipPort` separately enumerates current document IDs and revision identities (`id` and `content:<doc_id_hash>`, constructed from attachment `doc_id_hash` to match graph rows) using current set attachments as the ACL authority before graph access
 
 #### Scenario: Membership removed during the run
 - **WHEN** a document set is removed from the library after an earlier tool call
@@ -278,8 +278,8 @@ Lookup, expansion, traversal and returned entity IDs (including fact roles and e
 ### Requirement: Bounded fact selection by document or fact IDs
 `get_facts` SHALL accept exactly one selector: a nonempty bounded list of opaque fact IDs or one owning `document_id`. Both selectors SHALL use the same scope and work limits. Hidden and nonexistent document IDs SHALL share the same generic unavailable result.
 
-#### Scenario: Rent fact discovered from an authorized lease document ID
-- **WHEN** the agent is asked for the rent stated in a lease and starts with only its authorized document ID, and its accepted rent fact has a document anchor and no entity roles
+#### Scenario: Document-anchored fact discovered from an authorized document ID
+- **WHEN** the agent requests facts for an authorized document ID and an accepted fact has a document anchor and no entity roles
 - **THEN** `get_facts` can discover that fact and its exact citation under the existing caps without a preselected fact ID or entity
 
 #### Scenario: Document selector is hidden, missing or capped
@@ -298,8 +298,8 @@ Lookup, expansion, traversal and returned entity IDs (including fact roles and e
 - **THEN** the result has one item for that chunk with both facts and their citation-ready evidence, the entity's opaque ID that `expand_entity` and `find_path` accept, and `incomplete: false`
 
 #### Scenario: Neighbours within the cap
-- **WHEN** a visible seed is chunk 5 of a document with chunks 0 to 9 and `neighbors` is 2
-- **THEN** only chunks 3 to 7 of that document are visited, items appear in seed order then chunk order for those chunks that carry visible evidence, and a chunk or fact reached twice appears once, at its first position
+- **WHEN** a visible seed is chunk 5 of a document with chunks 0 to 9 (or with gapped sequences such as 1, 3, 5, 8) and `neighbors` is 2
+- **THEN** only the bounded preceding and succeeding chunks in stored sequence order of that document are visited, items appear in seed order then chunk order for those chunks that carry visible evidence, and a chunk or fact reached twice appears once, at its first position
 
 #### Scenario: Neighbours stop at a document edge
 - **WHEN** a visible seed is the first or last chunk of its document and `neighbors` is 2
