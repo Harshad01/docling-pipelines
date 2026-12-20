@@ -7,9 +7,11 @@ import math
 from collections.abc import Sequence
 from typing import Any, ClassVar
 
-from docpipe.core.operators.vectordb.adapters.outbound.opensearch.client import OpenSearchClient
+from opensearchpy import OpenSearch, RequestsHttpConnection
+
 from docpipe.core.retrieval.domain.agent_run import VectorHit
 from docpipe.core.retrieval.domain.vector_search import VectorSearchPort, VectorSearchTarget
+from docpipe.integrations.secrets.registry import register_secret
 
 _MATCH_NOTHING: dict[str, Any] = {"bool": {"must_not": [{"match_all": {}}]}}
 
@@ -48,7 +50,7 @@ class OpenSearchVectorSearch(VectorSearchPort):
         }
         client = self._open_client(target=target, timeout_seconds=timeout_seconds)
         try:
-            response = client.get_client().search(index=target.index_name, body=body, request_timeout=timeout_seconds)
+            response = client.search(index=target.index_name, body=body, request_timeout=timeout_seconds)
         finally:
             client.close()
         return self._to_hits(response=response, target=target)
@@ -60,16 +62,25 @@ class OpenSearchVectorSearch(VectorSearchPort):
         return {"term": {acl_field: caller}}
 
     @staticmethod
-    def _open_client(*, target: VectorSearchTarget, timeout_seconds: float) -> OpenSearchClient:
+    def _open_client(*, target: VectorSearchTarget, timeout_seconds: float) -> OpenSearch:
+        """Build the client here and not with ``OpenSearchClient``, which logs the host at INFO on every connect.
+
+        ``max_retries=0`` makes one tool call one request; the tool deadline bounds the wait.
+        """
         settings = target.connection
-        return OpenSearchClient(
-            host=settings.get("host", "localhost"),
-            port=int(settings.get("port", 9200)),
-            username=settings.get("username"),
-            password=settings.get("password"),
+        username, password = settings.get("username"), settings.get("password")
+        credentials = (username, password) if username and password else None
+        if credentials is not None:
+            # The Basic header is the base64 of this string, which the registry derives.
+            register_secret(value=f"{username}:{password}")
+        return OpenSearch(
+            hosts=[{"host": settings.get("host", "localhost"), "port": int(settings.get("port", 9200))}],
+            http_auth=credentials,
             use_ssl=bool(settings.get("use_ssl", True)),
             verify_certs=bool(settings.get("verify_certs", True)),
+            connection_class=RequestsHttpConnection,
             timeout=max(1, math.ceil(timeout_seconds)),
+            max_retries=0,
         )
 
     @staticmethod

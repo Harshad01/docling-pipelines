@@ -1,18 +1,22 @@
 # SPDX-FileCopyrightText: The Docling-pipeline Contributors
 # SPDX-License-Identifier: MIT
 
-"""Unit tests for the OpenSearch vector search adapter. The client is a fake, so nothing leaves the process."""
+"""Unit tests for the OpenSearch vector search adapter.
 
-from unittest.mock import MagicMock, patch
+The real ``OpenSearch`` client is built (it does not connect on its own) and its ``search`` and ``close`` methods
+are patched, so the connection settings and the transport retry setting are checked and nothing leaves the process.
+"""
+
+import logging
+from unittest.mock import patch
 
 import pytest
+from opensearchpy import OpenSearch
 
 from docpipe.core.retrieval.adapters.opensearch_vector_search import OpenSearchVectorSearch
 from docpipe.core.retrieval.domain.agent_run import VectorHit
 from docpipe.core.retrieval.domain.vector_search import VectorSearchTarget
 from tests.unit.core.retrieval.vector_fakes import CALLER, LOCAL_PRINCIPAL
-
-CLIENT_CLASS = "docpipe.core.retrieval.adapters.opensearch_vector_search.OpenSearchClient"
 
 
 def target(*, acl_field: str | None = "allowed_users") -> VectorSearchTarget:
@@ -30,16 +34,32 @@ def target(*, acl_field: str | None = "allowed_users") -> VectorSearchTarget:
     )
 
 
-def run_search(*, rows=(), acl_field="allowed_users", caller=CALLER, error: Exception | None = None):
-    """Run one search against a fake client and return (hits, sent request body, client class mock)."""
-    opensearch = MagicMock()
-    opensearch.search.side_effect = error
-    opensearch.search.return_value = {"hits": {"hits": list(rows)}}
-    with patch(CLIENT_CLASS) as client_class:
-        client_class.return_value.get_client.return_value = opensearch
+class Search:
+    """What one search did: its result, the request it sent and the client that sent it."""
+
+    def __init__(self, *, hits) -> None:
+        self.hits = hits
+        self.client: OpenSearch | None = None
+        self.body: dict | None = None
+        self.closed = False
+
+
+def run_search(*, rows=(), acl_field="allowed_users", caller=CALLER, error: Exception | None = None) -> Search:
+    search = Search(hits=None)
+
+    def fake_search(client, *, body, **_options):
+        search.client, search.body = client, body
+        if error is not None:
+            raise error
+        return {"hits": {"hits": list(rows)}}
+
+    def fake_close(_client):
+        search.closed = True
+
+    with patch.object(OpenSearch, "search", fake_search), patch.object(OpenSearch, "close", fake_close):
         subject = OpenSearchVectorSearch(reserved_principals=frozenset({LOCAL_PRINCIPAL}))
         try:
-            hits = subject.search(
+            search.hits = subject.search(
                 target=target(acl_field=acl_field),
                 query_vector=[0.1, 0.2],
                 limit=4,
@@ -47,9 +67,8 @@ def run_search(*, rows=(), acl_field="allowed_users", caller=CALLER, error: Exce
                 timeout_seconds=2.2,
             )
         except Exception:
-            hits = None
-    body = opensearch.search.call_args.kwargs["body"] if opensearch.search.called else None
-    return hits, body, client_class
+            search.hits = None
+    return search
 
 
 def row(*, source: dict, score: float | None = 1.5) -> dict:
@@ -57,37 +76,37 @@ def row(*, source: dict, score: float | None = 1.5) -> dict:
 
 
 def test_a_protected_search_puts_the_users_filter_inside_the_knn_clause():
-    _, body, _ = run_search(acl_field="allowed_users")
+    search = run_search(acl_field="allowed_users")
 
-    assert body["query"]["knn"]["knn_vec"] == {
+    assert search.body["query"]["knn"]["knn_vec"] == {
         "vector": [0.1, 0.2],
         "k": 4,
         "filter": {"term": {"allowed_users": CALLER}},
     }
-    assert body["size"] == 4
-    assert body["_source"] == ["doc", "body"]
+    assert search.body["size"] == 4
+    assert search.body["_source"] == ["doc", "body"]
 
 
 def test_an_unprotected_search_has_no_filter():
-    _, body, _ = run_search(acl_field=None)
+    search = run_search(acl_field=None)
 
-    assert "filter" not in body["query"]["knn"]["knn_vec"]
+    assert "filter" not in search.body["query"]["knn"]["knn_vec"]
 
 
 def test_a_reserved_principal_matches_nothing_on_a_protected_store():
-    _, body, _ = run_search(caller=LOCAL_PRINCIPAL)
+    search = run_search(caller=LOCAL_PRINCIPAL)
 
-    assert body["query"]["knn"]["knn_vec"]["filter"] == {"bool": {"must_not": [{"match_all": {}}]}}
+    assert search.body["query"]["knn"]["knn_vec"]["filter"] == {"bool": {"must_not": [{"match_all": {}}]}}
 
 
 def test_a_reserved_principal_still_searches_an_unprotected_store():
-    _, body, _ = run_search(acl_field=None, caller=LOCAL_PRINCIPAL)
+    search = run_search(acl_field=None, caller=LOCAL_PRINCIPAL)
 
-    assert "filter" not in body["query"]["knn"]["knn_vec"]
+    assert "filter" not in search.body["query"]["knn"]["knn_vec"]
 
 
 def test_rows_become_hits_and_rows_without_a_document_id_are_dropped():
-    hits, _, _ = run_search(
+    search = run_search(
         rows=[
             row(source={"doc": "d1", "body": "first"}, score=2.0),
             row(source={"body": "orphan"}),
@@ -96,29 +115,35 @@ def test_rows_become_hits_and_rows_without_a_document_id_are_dropped():
         ]
     )
 
-    assert hits == [
+    assert search.hits == [
         VectorHit(document_id="d1", text="first", score=2.0),
         VectorHit(document_id="d2", text=None, score=0.0),
     ]
 
 
-def test_connection_settings_open_the_client_and_the_timeout_rounds_up():
-    _, _, client_class = run_search()
+def test_the_client_takes_the_connection_settings_and_the_timeout_rounds_up():
+    transport = run_search().client.transport
 
-    arguments = client_class.call_args.kwargs
-    assert (arguments["host"], arguments["port"], arguments["use_ssl"], arguments["timeout"]) == (
-        "search.internal",
-        9201,
-        False,
-        3,
-    )
+    connection = transport.hosts[0]
+    assert (connection["host"], connection["port"], transport.kwargs["timeout"]) == ("search.internal", 9201, 3)
+
+
+def test_one_search_is_one_request_with_no_transport_retry():
+    assert run_search().client.transport.max_retries == 0
 
 
 def test_the_client_is_closed_even_when_the_search_fails():
-    hits, _, client_class = run_search(error=RuntimeError("down"))
+    search = run_search(error=RuntimeError("down"))
 
-    assert hits is None
-    client_class.return_value.close.assert_called_once()
+    assert search.hits is None
+    assert search.closed is True
+
+
+def test_the_store_host_is_not_logged(caplog):
+    with caplog.at_level(logging.DEBUG):
+        run_search()
+
+    assert "search.internal" not in "\n".join(record.getMessage() for record in caplog.records)
 
 
 @pytest.mark.parametrize("attribute", ["supports_acl_filter"])

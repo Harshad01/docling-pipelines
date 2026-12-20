@@ -34,7 +34,7 @@ from tests.unit.core.retrieval.vector_fakes import FakeResolver, derivative, vec
 
 SUBMIT = "/v2/retrieval/agent/search"
 POLL = "/v2/retrieval/agent/search/result"
-OPENSEARCH_CLIENT = "docpipe.core.retrieval.adapters.opensearch_vector_search.OpenSearchClient"
+OPENSEARCH_CLIENT = "docpipe.core.retrieval.adapters.opensearch_vector_search.OpenSearch"
 PASSWORD = "pw-never-shown"  # pragma: allowlist secret
 QUESTION = "Who supplies Northwind?"
 
@@ -72,9 +72,7 @@ def make_client(monkeypatch):
         embedding = MagicMock()
         embedding.generate_embeddings.return_value = [0.1, 0.2, 0.3, 0.4]
         monkeypatch.setattr(LLMAdapterFactory, "create_embedding_adapter", MagicMock(return_value=embedding))
-        client_class = MagicMock()
-        client_class.return_value.get_client.return_value = backend.opensearch
-        monkeypatch.setattr(OPENSEARCH_CLIENT, client_class)
+        monkeypatch.setattr(OPENSEARCH_CLIENT, MagicMock(return_value=backend.opensearch))
         resolver = FakeResolver(*(derivatives or [derivative(vector_store(), set_id="set-1")]))
         monkeypatch.setattr(retrieval_agent_wiring, "_derivative_resolver", lambda: resolver)
 
