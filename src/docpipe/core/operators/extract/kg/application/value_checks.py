@@ -50,6 +50,11 @@ _MONTHS = {
 }
 _MONTH = r"(?P<month>(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?))"
 _ORDINAL = r"(?:st|nd|rd|th)?"
+# A day, a month word and a year, with or without a short connector on each side of the month: "6 juin 2024", "6 de agosto de 2024".
+_UNSUPPORTED_DATE = (
+    r"(?<![\w.])(?P<unsupported>[0-9]{1,2}(?:er|\.)?[ \-]+"
+    r"(?:[^\W\d_]{3,}\.?,?[ \-]+|[^\W\d_]{1,3}['\u2019 ] ?[^\W\d_]{3,}\.?,?[ \-]+[^\W\d_]{1,3}[ \-]+)[0-9]{4})(?![\w])"
+)
 _DATE_PATTERNS = (
     re.compile(r"(?<![\w.])(?P<iso_year>\d{4})-(?P<iso_month>\d{1,2})-(?P<iso_day>\d{1,2})(?![\w])", re.ASCII),
     re.compile(r"(?<![\w.])(?P<first>\d{1,2})[./-](?P<second>\d{1,2})[./-](?P<year>\d{4})(?![\w])", re.ASCII),
@@ -57,7 +62,7 @@ _DATE_PATTERNS = (
     re.compile(rf"(?<![\w.]){_MONTH}\.?[ ]+(?P<day>\d{{1,2}}){_ORDINAL},?[ ]+(?P<year>\d{{4}})(?![\w])", re.ASCII),
     re.compile(rf"(?<![\w.]){_MONTH}\.?,?[ ]+(?P<year>\d{{4}})(?![\w])", re.ASCII),
     re.compile(rf"(?<![\w.])(?P<day>\d{{1,2}}){_ORDINAL}[ \-]+{_MONTH}(?![\w])", re.ASCII),
-    re.compile(r"(?<![\w.])(?P<unsupported>[0-9]{1,2}(?:er|\.)?[ \-]+[^\W\d_]{3,}\.?,?[ \-]+[0-9]{4})(?![\w])"),
+    re.compile(_UNSUPPORTED_DATE),
 )
 _NUMBER = re.compile(r"(?<!\w)(?P<sign>[-+])?(?P<body>\d+(?:[.,]\d+)*)", re.ASCII)
 _PREFIX_UNIT = re.compile(r"(?:(?P<symbol>[$€£¥₹])|(?P<code>[A-Z]{3}|Rs)\.?) ?$")
@@ -65,6 +70,7 @@ _SUFFIX_UNIT = re.compile(
     r"(?:/-)?(?P<percent>%)|(?P<attached>[A-Za-z]{1,3})(?![A-Za-z])|(?P<spaced> [A-Za-z]{1,3})(?![A-Za-z])"
 )
 _SCALE = re.compile(r"(?:[KMBkmb]|bn|mn)(?![A-Za-z])|\s(?:thousand|million|billion|trillion|lakhs?|crores?)\b", re.I)
+_SENTENCE_END = re.compile(r"[.!?;](?:\s|$)|\n")
 _CURRENCY_SYMBOLS = "$€£¥₹"
 
 
@@ -143,7 +149,6 @@ def check_values(*, assertions: Sequence[Assertion], quote: str, evidence_index:
     """Check every number and date of the assertions against one quote, with no help from other quotes."""
     quote_numbers = find_numbers(text=quote)
     quote_dates = find_dates(text=quote)
-    quote_words = {word.casefold() for word in re.findall(r"\w+", quote)}
     checks = []
     for assertion in assertions:
         dates = find_dates(text=assertion.text)
@@ -154,7 +159,7 @@ def check_values(*, assertions: Sequence[Assertion], quote: str, evidence_index:
                 _build_check(kind=KIND_DATE, assertion=assertion, token=date, result=result, index=evidence_index)
             )
         for number in find_numbers(text=assertion.text, skip=covered):
-            result = _check_number(number=number, quote_numbers=quote_numbers, quote_words=quote_words)
+            result = _check_number(number=number, quote=quote, quote_numbers=quote_numbers)
             checks.append(
                 _build_check(kind=KIND_NUMBER, assertion=assertion, token=number, result=result, index=evidence_index)
             )
@@ -225,23 +230,25 @@ def _build_check(
     )
 
 
-def _check_number(*, number: NumberToken, quote_numbers: Sequence[NumberToken], quote_words: set[str]) -> str:
-    """Compare one asserted number with the numbers of the quote."""
+def _check_number(*, number: NumberToken, quote: str, quote_numbers: Sequence[NumberToken]) -> str:
+    """Compare one asserted number with the numbers of the quote. A scaled quoted number ("5 million") matches no plain one."""
     if number.candidates is None or number.scaled:
         return UNCHECKABLE
     matches = [
         quoted
         for quoted in quote_numbers
-        if quoted.candidates and any(own == other for own in number.candidates for other in quoted.candidates)
+        if quoted.candidates
+        and not quoted.scaled
+        and any(own == other for own in number.candidates for other in quoted.candidates)
     ]
     if not matches:
         return (
             UNCHECKABLE if any(quoted.scaled or quoted.candidates is None for quoted in quote_numbers) else NOT_IN_QUOTE
         )
-    return _check_unit(unit=number.unit, matches=matches, quote_words=quote_words)
+    return _check_unit(unit=number.unit, matches=matches, quote=quote)
 
 
-def _check_unit(*, unit: Unit | None, matches: Sequence[NumberToken], quote_words: set[str]) -> str:
+def _check_unit(*, unit: Unit | None, matches: Sequence[NumberToken], quote: str) -> str:
     """Compare the currency or unit of an asserted number with the units beside its matching quoted numbers."""
     if unit is None:
         return PASSED
@@ -250,10 +257,20 @@ def _check_unit(*, unit: Unit | None, matches: Sequence[NumberToken], quote_word
         return PASSED
     if quoted_units:
         return NOT_IN_QUOTE
-    # A spaced word after a number ("12 in total") passes only if it occurs in the quote, so "5 kg" fails against "5".
-    if unit.kind == _MEASURE and not unit.attached and unit.token in quote_words:
+    # A spaced word after a number ("12 in total") passes only if it follows a matching number in the same sentence.
+    if (
+        unit.kind == _MEASURE
+        and not unit.attached
+        and any(unit.token in _words_after(quote=quote, number=m) for m in matches)
+    ):
         return PASSED
     return UNCHECKABLE
+
+
+def _words_after(*, quote: str, number: NumberToken) -> set[str]:
+    """Return the words that follow a number up to the end of its sentence."""
+    sentence = _SENTENCE_END.split(quote[number.end :], maxsplit=1)[0]
+    return {word.casefold() for word in re.findall(r"\w+", sentence)}
 
 
 def _check_date(*, date: DateToken, quote_dates: Sequence[DateToken]) -> str:

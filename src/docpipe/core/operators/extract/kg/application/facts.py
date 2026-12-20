@@ -30,7 +30,7 @@ from docpipe.core.operators.extract.kg.domain.models import (
 )
 from docpipe.core.operators.extract.kg.domain.results import evidence_record
 from docpipe.core.operators.graph.domain.identity import normalize_name
-from docpipe.core.operators.graph.domain.models import DISPOSITION_ACCEPTED, DISPOSITION_FLAGGED
+from docpipe.core.operators.graph.domain.models import DISPOSITION_ACCEPTED, DISPOSITION_FLAGGED, Evidence
 
 REASON_ROLE_NOT_IN_QUOTE = "role_not_in_quote"
 REASON_ROLE_ORDER = "role_order_unsupported"
@@ -201,15 +201,16 @@ def _finish(*, document_id: str, proposals: list[_Proposal], index: EntityIndex)
         flags.append(REASON_CONFLICTING)
     if not all(item.located for item in evidence):
         flags.append(REASON_QUOTE_NOT_FOUND)
-    assertions = _assertions(proposal=first)
-    checks = [
-        check
-        for position, item in enumerate(evidence)
-        for check in check_values(assertions=assertions, quote=item.quote, evidence_index=position)
-    ]
-    flags += flag_reasons(checks=checks)
+    checks = _value_checks(proposal=first, evidence=evidence, index=index)
+    conflict_checks = {}
+    if len(same) != len(proposals):
+        conflict_checks = {
+            id(proposal): _value_checks(proposal=proposal, evidence=[proposal.claim.evidence], index=index)
+            for proposal in proposals
+        }
+    flags += flag_reasons(checks=[*checks, *(check for found in conflict_checks.values() for check in found)])
     flags = list(dict.fromkeys(flags))
-    envelope = _envelope(first=first, same=same, proposals=proposals, checks=checks)
+    envelope = _envelope(first=first, same=same, proposals=proposals, checks=checks, conflict_checks=conflict_checks)
     claim = first.claim
     record = {
         "fact_id": _fact_id(document_id=document_id, statement=claim.statement),
@@ -228,26 +229,53 @@ def _finish(*, document_id: str, proposals: list[_Proposal], index: EntityIndex)
     date_checks = [check for check in checks if check.kind == KIND_DATE]
     return FinalFact(
         record=record,
-        chunks=tuple(dict.fromkeys(item.chunk_sequence_number for item in evidence)),
+        chunks=tuple(dict.fromkeys(proposal.claim.evidence.chunk_sequence_number for proposal in proposals)),
         has_checked_date=bool(date_checks) and all(check.result == PASSED for check in date_checks),
         time=claim.time,
     )
 
 
-def _assertions(*, proposal: _Proposal) -> list[Assertion]:
-    """List the values a fact asserts: its statement, literals and time. Ids, offsets and diagnostics are no claims."""
-    assertions = [Assertion("statement", proposal.claim.statement)]
+def _value_checks(*, proposal: _Proposal, evidence: Sequence[Evidence], index: EntityIndex) -> list[ValueCheck]:
+    """Check what a proposal asserts against each of the given quotes, one quote at a time."""
+    assertions = _assertions(proposal=proposal, index=index)
+    return [
+        check
+        for position, item in enumerate(evidence)
+        for check in check_values(assertions=assertions, quote=item.quote, evidence_index=position)
+    ]
+
+
+def _assertions(*, proposal: _Proposal, index: EntityIndex) -> list[Assertion]:
+    """List the values a fact asserts: its statement, literals, time and the names of role entities the statement omits.
+
+    Ids, offsets and diagnostics are no claims.
+    """
+    statement = proposal.claim.statement
+    assertions = [Assertion("statement", statement)]
     assertions += [Assertion(key, value) for key, value in proposal.literals]
     if proposal.claim.time:
         assertions.append(Assertion("time", proposal.claim.time))
+    for role, entity_id in proposal.roles:
+        name = index.surfaces[entity_id][0]
+        if not contains_folded(text=statement, needle=name):
+            assertions.append(Assertion(role, name))
     return assertions
 
 
 def _envelope(
-    *, first: _Proposal, same: list[_Proposal], proposals: list[_Proposal], checks: list[ValueCheck]
+    *,
+    first: _Proposal,
+    same: list[_Proposal],
+    proposals: list[_Proposal],
+    checks: list[ValueCheck],
+    conflict_checks: dict[int, list[ValueCheck]],
 ) -> dict[str, Any]:
     """Build the fixed attribute envelope. Model keys live only under `literals`."""
-    conflicts = [] if len(same) == len(proposals) else [_describe(proposal=proposal) for proposal in proposals]
+    conflicts = [
+        _describe(proposal=proposal, checks=conflict_checks[id(proposal)])
+        for proposal in proposals
+        if id(proposal) in conflict_checks
+    ]
     return {
         "literals": _literal_object(pairs=first.literals),
         "time": first.claim.time,
@@ -267,8 +295,8 @@ def _literal_object(*, pairs: Sequence[tuple[str, str]]) -> dict[str, Any]:
     return {key: items[0] if len(items) == 1 else items for key, items in values.items()}
 
 
-def _describe(*, proposal: _Proposal) -> dict[str, Any]:
-    """Return one proposal with its own evidence, for the conflict diagnostics."""
+def _describe(*, proposal: _Proposal, checks: list[ValueCheck]) -> dict[str, Any]:
+    """Return one proposal with its own evidence and value checks, for the conflict diagnostics."""
     return {
         "source": proposal.claim.source,
         "predicate": proposal.claim.predicate,
@@ -278,6 +306,7 @@ def _describe(*, proposal: _Proposal) -> dict[str, Any]:
         "literals": _literal_object(pairs=proposal.literals),
         "time": proposal.claim.time,
         "evidence": [evidence_record(evidence=proposal.claim.evidence)],
+        "value_checks": [check.as_diagnostic() for check in checks],
     }
 
 

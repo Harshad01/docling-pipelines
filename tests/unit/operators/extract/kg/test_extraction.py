@@ -255,6 +255,25 @@ class TestRoles:
         assert fact["roles"] == [] and fact["flag_reasons"] == ["unresolved_role"]
         assert envelope(fact)["literals"] == {"leased unit": "Unit 12"}
 
+    def test_a_value_only_in_an_entity_name_is_checked_against_the_quote_that_uses_its_alias(self):
+        row = lease_row()
+        row["chunked_content"][0]["chunk"] = 'Building 12 ("Headquarters") is old. Headquarters opens.'
+        answer = (
+            'ENTITY|e1|4|Building 12|building|"Building 12 ("Headquarters")"\n'
+            'ALIAS|e1|4|Headquarters|Building 12|"Building 12 ("Headquarters")"\n'
+            'FACT|f1|4|opens|Headquarters opens.|"Headquarters opens."\nROLE|f1|site|e1\nNONE|5\nEND\n'
+        )
+        port = lease_port(extraction=lambda user: answer, admission=decide_names(Headquarters="DROP|label"))
+
+        rows, _ = run(make_operator(port), row)
+
+        fact = next(item for item in rows[0]["kg_facts"] if item["statement"] == "Headquarters opens.")
+        checks = envelope(fact)["diagnostics"]["value_checks"]
+        assert [(check["field"], check["asserted_literal"], check["result"]) for check in checks] == [
+            ("site", "12", "value_not_in_quote")
+        ]
+        assert fact["disposition"] == "flagged" and fact["flag_reasons"] == ["value_not_in_quote"]
+
     def test_a_context_only_quote_cannot_ground_a_fact(self):
         answer = 'FACT|f1|4|signed|Copies were signed.|"signed in two copies."\nNONE|5\nEND\n'
 
@@ -518,6 +537,26 @@ class TestMergingIdenticalStatements:
         assert [(p["literals"], [e["chunk_sequence_number"] for e in p["evidence"]]) for p in proposals] == [
             ({"unit": "12"}, [4]),
             ({"unit": "Twelve"}, [5]),
+        ]
+
+    def test_a_conflicting_value_is_checked_against_its_own_quote_and_counted_in_its_chunk(self):
+        answer = (
+            'FACT|f1|4|rent|Unit 12 costs EUR 1,200.|"Unit 12 to the Lessee for EUR 1,200"\nDETAIL|f1|unit|12\n'
+            'FACT|f2|5|rent|Unit 12 costs EUR 1,200.|"Unit 12 costs EUR 1,200."\nDETAIL|f2|unit|777\nEND\n'
+        )
+
+        rows, _ = run(make_operator(lease_port(extraction=lambda user: answer)), self.two_chunk_row())
+
+        (fact,) = rows[0]["kg_facts"]
+        proposals = envelope(fact)["diagnostics"]["conflicting_proposals"]
+        assert {"conflicting_proposals", "value_not_in_quote"} <= set(fact["flag_reasons"])
+        assert [[check["result"] for check in proposal["value_checks"]] for proposal in proposals] == [
+            ["passed", "passed", "passed"],
+            ["passed", "passed", "value_not_in_quote"],
+        ]
+        assert [(o["chunk_sequence_number"], o["flagged_facts"]) for o in rows[0]["kg_chunk_status"]] == [
+            (4, 1),
+            (5, 1),
         ]
 
     @pytest.mark.parametrize(

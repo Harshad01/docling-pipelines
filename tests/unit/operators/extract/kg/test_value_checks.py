@@ -67,6 +67,9 @@ def test_leading_zero_integers_compare_as_exact_digits(asserted, quote, expected
         ("EUR 50", "50", UNCHECKABLE),
         ("12", "12%", PASSED),
         ("12 in total", "12 pieces in total", PASSED),
+        ("5 kg", "5 units are ordered. The label kg is printed separately.", UNCHECKABLE),
+        ("5", "The order was worth 5 million.", UNCHECKABLE),
+        ("5", "5 million units, and 5 spares", PASSED),
     ],
 )
 def test_currency_unit_and_regional_formats(asserted, quote, expected):
@@ -85,10 +88,16 @@ def test_currency_unit_and_regional_formats(asserted, quote, expected):
         ("31 Feb 2024", "31 Feb 2024", UNCHECKABLE),
         ("6 Aug 2024", "7 Aug 2024", NOT_IN_QUOTE),
         ("6 juin 2024", "6 juin 2024", UNCHECKABLE),
+        ("6 de agosto de 2024", "6 de junio de 2024", UNCHECKABLE),
+        ("6 d'agost de 2024", "6 d'agost de 2024", UNCHECKABLE),
     ],
 )
 def test_dates_compare_at_their_stated_precision(asserted, quote, expected):
     assert _results(asserted, quote) == [expected]
+
+
+def test_a_count_and_a_year_in_one_phrase_are_two_numbers_not_an_unsupported_date():
+    assert _results("12 monthly payments in 2025", "12 monthly payments in 2025") == [PASSED, PASSED]
 
 
 def test_an_unsupported_month_word_is_not_certified_by_its_digits():
