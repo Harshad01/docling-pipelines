@@ -121,8 +121,8 @@ def _propose_table(
 ) -> None:
     """Add the row facts of one table, each quoting one span of the chunk that holds its text.
 
-    A row whose cells fit more than one span is withheld and counted. A row that fits none keeps only the cells that
-    occur once in the text after the previous row.
+    A row whose cells fit more than one span, in one chunk or across chunks, is withheld and counted. A row that fits
+    none keeps only the cells that occur once in the text after the previous row and not behind another row's text.
     """
     label_value = verdict == SHAPE_LABEL_VALUE
     headers = _column_headers(table=header_table or table)
@@ -137,8 +137,8 @@ def _propose_table(
         same_rows = unhandled[_cell_texts(row=row)]
         unhandled[_cell_texts(row=row)] -= 1
         other_texts = table_texts - set(_cell_texts(row=row))
-        found = _place_row(row=row, holders=holders, first=holder_index, cursor=cursor, other_texts=other_texts)
-        if found is None:
+        spans = _place_row(row=row, holders=holders, first=holder_index, cursor=cursor, other_texts=other_texts)
+        if not spans:
             cells = row.cells[1:] if label_value else row.cells
             keys = (
                 [row.cells[0]["text"].strip()] * len(cells)
@@ -152,15 +152,15 @@ def _propose_table(
                 keys=keys,
                 holders=holders,
                 where=(holder_index, cursor),
+                other_texts=other_texts,
                 result=result,
             )
             result.ambiguous_rows += withheld
             continue
-        index, spans = found
         if len(spans) > same_rows:
             result.ambiguous_rows += 1
             continue
-        holder_index, (start, cursor) = index, spans[0]
+        holder_index, start, cursor = spans[0]
         keys = [_column_key(cell=cell, headers=headers) for cell in row.cells]
         _add_row_fact(
             document=document,
@@ -211,19 +211,19 @@ def _column_key(*, cell: dict[str, Any], headers: dict[int, list[str]]) -> str:
 
 def _place_row(
     *, row: _Row, holders: list[_ChunkText], first: int, cursor: int, other_texts: set[str]
-) -> tuple[int, list[tuple[int, int]]] | None:
-    """Find the spans that hold the row's cells in column order, in the first chunk that holds any.
+) -> list[tuple[int, int, int]]:
+    """Find the spans that hold the row's cells in column order, in every chunk from where the previous row ended.
 
     The search starts where the previous row ended, so repeated identical rows take their own successive spans.
-    Returns the holder index and every candidate span in collapsed text, or None when no chunk holds the cells in order.
+    Returns each candidate as holder index, start and end in collapsed text, empty when no chunk holds the cells in order.
     """
+    spans = []
     for index in range(first, len(holders)):
-        spans = _candidate_spans(
+        found = _candidate_spans(
             row=row, holder=holders[index], start=cursor if index == first else 0, other_texts=other_texts
         )
-        if spans:
-            return index, spans
-    return None
+        spans += [(index, start, end) for start, end in found]
+    return spans
 
 
 def _candidate_spans(*, row: _Row, holder: _ChunkText, start: int, other_texts: set[str]) -> list[tuple[int, int]]:
@@ -341,18 +341,19 @@ def _add_cell_facts(
     keys: list[str],
     holders: list[_ChunkText],
     where: tuple[int, int],
+    other_texts: set[str],
     result: StructureProposals,
 ) -> bool:
     """Add one fact per cell of a row that has no span. Each cell quotes and asserts only its own text.
 
-    A cell found more than once after `where` (a holder index and an offset) cannot be told apart and is withheld.
-    Returns whether any cell was withheld.
+    A cell found more than once after `where` (a holder index and an offset), or only behind the text of another row,
+    cannot be told apart from that row and is withheld. Returns whether any cell was withheld.
     """
     withheld = False
     for key, cell in zip(keys, cells, strict=True):
         text = cell["text"].strip()
-        located = _find_in_holders(holders=holders, where=where, text=text)
-        if located and located.repeated:
+        located = _find_in_holders(holders=holders, where=where, text=text, other_texts=other_texts)
+        if located and located.withheld:
             withheld = True
             continue
         holder = holders[located.holder] if located else holders[where[0]]
@@ -381,21 +382,36 @@ def _add_cell_facts(
 
 @dataclass(frozen=True)
 class _CellHit:
-    """Where a cell text was found in the chunks that hold a table, and whether it occurs again after that."""
+    """Where a cell text was found in the chunks that hold a table, and whether it cannot be told from another row's."""
 
     holder: int
     start: int
     end: int
-    repeated: bool
+    withheld: bool
 
 
-def _find_in_holders(*, holders: list[_ChunkText], where: tuple[int, int], text: str) -> _CellHit | None:
-    """Find a cell text from `where` (a holder index and an offset) on, never in the text before it."""
+def _find_in_holders(
+    *, holders: list[_ChunkText], where: tuple[int, int], text: str, other_texts: set[str]
+) -> _CellHit | None:
+    """Find a cell text from `where` (a holder index and an offset) on, never in the text before it.
+
+    The hit is withheld when the cell occurs again later in any chunk, or when other rows' cell texts stand between
+    `where` and the hit.
+    """
     first, cursor = where
     for index in range(first, len(holders)):
         hit = holders[index].find(text=text, start=cursor if index == first else 0)
-        if hit is not None:
-            return _CellHit(index, hit[0], hit[1], holders[index].find(text=text, start=hit[1]) is not None)
+        if hit is None:
+            continue
+        repeated = holders[index].find(text=text, start=hit[1]) is not None or any(
+            later.find(text=text, start=0) for later in holders[index + 1 :]
+        )
+        behind_other_row = any(
+            holders[at].find(text=other, start=cursor if at == first else 0, stop=hit[0] if at == index else None)
+            for at in range(first, index + 1)
+            for other in other_texts
+        )
+        return _CellHit(index, hit[0], hit[1], repeated or behind_other_row)
     return None
 
 

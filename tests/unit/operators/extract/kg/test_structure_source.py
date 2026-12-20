@@ -161,6 +161,42 @@ class TestRowSpans:
         assert [fact.statement for fact in result.proposals.facts] == ["Pump"]
         assert result.ambiguous_rows == 1
 
+    def test_a_standalone_cell_never_starts_inside_another_rows_text(self):
+        table = hand_table([["Item", "Qty"], ["Pump", "5"], ["Valve", "5"]])
+
+        result, _ = propose(["Pump 9 Valve 5."], table, "headed")
+
+        assert [(fact.predicate, fact.statement) for fact in result.proposals.facts] == [
+            ("Item", "Pump"),
+            ("table row", "Valve, 5"),
+        ]
+        assert result.ambiguous_rows == 1
+
+    def test_a_cell_never_borrows_its_evidence_from_the_next_chunk(self):
+        table = hand_table([["Item", "Qty"], ["Pump", "5"], ["Valve", "5"]], chunks=(0, 1))
+
+        result, _ = propose(["Pump 9", "Valve 5"], table, "headed")
+
+        pump_cells = [fact for fact in result.proposals.facts if json.loads(fact.evidence.source_refs[-1])["row"] == 1]
+        assert [(fact.statement, fact.chunk_sequence_number) for fact in pump_cells] == [("Pump", 0)]
+        assert result.ambiguous_rows == 1
+
+    def test_a_row_found_in_two_holder_chunks_is_ambiguous_and_withheld(self):
+        table = hand_table([["Item", "Qty"], ["Pump", "5"]], chunks=(0, 1))
+
+        result, _ = propose(["Pump 5", "Pump 5"], table, "headed")
+
+        assert result.proposals.facts == []
+        assert result.ambiguous_rows == 1
+
+    def test_a_fallback_cell_found_in_two_holder_chunks_is_withheld_and_counted(self):
+        table = hand_table([["Item", "Qty"], ["Pump", "5"]], chunks=(0, 1))
+
+        result, _ = propose(["5 spares", "5 units of Pump"], table, "headed")
+
+        assert [fact.statement for fact in result.proposals.facts] == ["Pump"]
+        assert result.ambiguous_rows == 1
+
     def test_a_cell_is_never_found_inside_a_longer_word_or_number(self):
         table = hand_table([["Item", "Qty"], ["Pump", "5"]])
 
