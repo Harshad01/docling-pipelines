@@ -16,7 +16,12 @@ from docpipe.core.operators.graph.domain.ports.library_membership import (
     MembershipLimitExceededError,
     MembershipUnavailableError,
 )
-from docpipe.core.operators.graph.domain.ports.source_chunk_read import SourceChunkReadPort, SourceReadError, SourceRow
+from docpipe.core.operators.graph.domain.ports.source_chunk_read import (
+    ChunkEvidence,
+    SourceChunkReadPort,
+    SourceReadError,
+    SourceRow,
+)
 from docpipe.core.operators.graph.domain.projection import SetGrant
 from docpipe.core.operators.graph.domain.read_contract import CallDeadline, ReadScope
 
@@ -49,6 +54,9 @@ class FakeDocument:
     doc_hash: str | None
     users: tuple[str, ...] | None = None
     chunks: tuple[str, ...] = ("chunk zero",)
+    pages: tuple[tuple[int, ...] | None, ...] | None = None
+    document_name: str | None = None
+    document_location: str | None = None
 
 
 class FakeSourceStore(LibraryMembershipPort, SourceChunkReadPort):
@@ -99,6 +107,24 @@ class FakeSourceStore(LibraryMembershipPort, SourceChunkReadPort):
         is_authorized: Callable[[SourceRow], bool],
         deadline: CallDeadline,
     ) -> str | None:
+        evidence = self.read_authorized_chunk_evidence(
+            set_id=set_id,
+            document_id=document_id,
+            chunk_sequence_number=chunk_sequence_number,
+            is_authorized=is_authorized,
+            deadline=deadline,
+        )
+        return None if evidence is None else evidence.text
+
+    def read_authorized_chunk_evidence(
+        self,
+        *,
+        set_id: str,
+        document_id: str,
+        chunk_sequence_number: int,
+        is_authorized: Callable[[SourceRow], bool],
+        deadline: CallDeadline,
+    ) -> ChunkEvidence | None:
         self.reads.append((set_id, document_id))
         if self.on_read is not None:
             self.on_read()
@@ -112,7 +138,17 @@ class FakeSourceStore(LibraryMembershipPort, SourceChunkReadPort):
         self.chunk_reads.append((set_id, document_id, chunk_sequence_number))
         if not 0 <= chunk_sequence_number < len(document.chunks):
             return None
-        return document.chunks[chunk_sequence_number]
+        pages = (
+            document.pages[chunk_sequence_number]
+            if document.pages is not None and chunk_sequence_number < len(document.pages)
+            else None
+        )
+        return ChunkEvidence(
+            text=document.chunks[chunk_sequence_number],
+            pages=pages,
+            document_name=document.document_name,
+            document_location=document.document_location,
+        )
 
     def chunk_read_sets(self) -> set[str]:
         return {set_id for set_id, _, _ in self.chunk_reads}
