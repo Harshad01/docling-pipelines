@@ -26,6 +26,7 @@ CONFIG = {
         ("huggingface", "any/model", False),
         ("litellm", None, False),
         ("litellm", "", False),
+        ("", "any/model", False),
     ],
     ids=[
         "exact_entry",
@@ -35,9 +36,10 @@ CONFIG = {
         "provider_without_entry",
         "null_model_id_even_with_wildcard",
         "empty_model_id",
+        "empty_provider_is_not_null",
     ],
 )
-def test_allows(provider, model_id, expected):
+def test_allows(*, provider, model_id, expected):
     allowlist = EmbeddingAllowlist.from_config(embeddings=CONFIG)
 
     assert allowlist.allows(provider=provider, model_id=model_id) is expected
@@ -90,3 +92,12 @@ def test_a_wrong_type_falsey_allowlist_is_rejected_not_read_as_absent(allowed_mo
 def test_a_malformed_block_is_rejected(embeddings):
     with pytest.raises(ValueError, match=r"retrieval\.embeddings"):
         EmbeddingAllowlist.from_config(embeddings=embeddings)
+
+
+def test_an_empty_provider_is_allowed_only_when_the_allowlist_names_it():
+    allowlist = EmbeddingAllowlist.from_config(
+        embeddings={"default_provider": "litellm", "allowed_models": {"litellm": ["*"], "": ["local/model"]}}
+    )
+
+    assert allowlist.allows(provider="", model_id="local/model") is True
+    assert allowlist.allows(provider="", model_id="any/model") is False

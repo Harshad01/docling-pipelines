@@ -284,12 +284,14 @@ class TestEmbeddingAllowlist:
             ("huggingface", "org/private-model"),
             ("litellm", None),
             ("watsonx", None),
+            ("", "any/model"),
         ],
         ids=[
             "model_not_listed",
             "provider_without_entry",
             "null_model_id_with_wildcard",
             "null_model_id_exact_provider",
+            "empty_provider_is_not_null",
         ],
     )
     def test_a_rejected_model_withholds_the_target_with_a_note(self, provider, model_id):

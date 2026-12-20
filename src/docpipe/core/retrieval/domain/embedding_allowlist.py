@@ -54,9 +54,13 @@ class EmbeddingAllowlist:
     def allows(self, *, provider: str | None, model_id: str | None) -> bool:
         """Return True when the model is allowed for the provider, using ``default_provider`` for a null one.
 
-        A missing model ID is never allowed, even for a provider listed as ``"*"``.
+        Only None selects the default provider; an empty provider is looked up as is. A missing model ID
+        is never allowed, even for a provider listed as ``"*"``.
         """
         if not model_id:
             return False
-        models = self.allowed_models.get(provider or self.default_provider or "")
+        effective_provider = self.default_provider if provider is None else provider
+        if effective_provider is None:
+            return False
+        models = self.allowed_models.get(effective_provider)
         return models is not None and (ALL_MODELS in models or model_id in models)
