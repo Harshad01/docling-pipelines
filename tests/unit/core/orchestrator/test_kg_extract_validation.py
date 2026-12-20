@@ -77,6 +77,29 @@ class TestJsonProduction:
 
         assert len(warnings_of(*dag)) == 1
 
+    def test_a_json_extract_branch_merged_with_an_unconfirmed_chunk_producer_warns(self):
+        dag = [
+            node("ingest", "ingest_source"),
+            extract("a", formats=["json"]),
+            node("outside", "custom_chunker", after=("ingest",)),
+            node("merge", "merge", after=("a", "outside")),
+            node("kg", "kg_extract", after=("merge",)),
+        ]
+
+        (warning,) = warnings_of(*dag)
+
+        assert warning.node_id == "kg"
+
+    def test_a_json_extract_before_a_second_node_still_confirms_the_path(self):
+        dag = [
+            node("ingest", "ingest_source"),
+            extract("a", formats=["json"]),
+            node("chunk", "chunker", after=("a",)),
+            node("kg", "kg_extract", after=("chunk",)),
+        ]
+
+        assert warnings_of(*dag) == []
+
     def test_a_declared_content_json_feature_alone_does_not_prove_production(self):
         dag = [node("ingest", "ingest_source"), extract("a", formats=None), node("kg", "kg_extract", after=("a",))]
         dag[1]["features"] = ["content_json"]
@@ -107,6 +130,18 @@ def kg_node(flow_definition: dict[str, Any]) -> dict[str, Any]:
 
 class TestSampleFlow:
     def test_the_shipped_sample_has_no_errors_and_no_json_warning(self, flow):
+        result = validate(flow)
+
+        assert result["status"] == "SUCCEEDED", result.get("errors")
+        assert WARNING not in json.dumps(result.get("warnings"))
+
+    @pytest.mark.parametrize("provider", ["docling_serve", "docling_library"])
+    def test_requested_json_on_either_extract_provider_clears_the_warning(self, flow, provider):
+        extract_config = next(item for item in flow["flow"] if item["type"] == "extract_operator")["config"]
+        extract_config["text_extraction"]["provider"] = provider
+        if provider == "docling_library":
+            del extract_config["text_extraction"]["provider_config"]["base_url"]
+
         result = validate(flow)
 
         assert result["status"] == "SUCCEEDED", result.get("errors")

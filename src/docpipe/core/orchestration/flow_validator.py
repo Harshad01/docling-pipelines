@@ -1462,21 +1462,16 @@ class FlowValidator:
 
     @staticmethod
     def _validate_kg_extract_json_production(*, dag: list, validate_results: ValidateStepResults):
-        """Warn when the extract nodes feeding a kg_extract node do not request Docling JSON.
+        """Warn when a path into a kg_extract node does not pass an extract node that requests Docling JSON.
 
-        A declared `content_json` feature does not prove JSON was requested, so the configuration of every upstream
-        extract_operator is read. A source with no extract_operator upstream cannot be confirmed either.
+        A declared `content_json` feature does not prove JSON was requested, so the configuration of the extract
+        nodes is read. A path with no extract_operator on it, such as an external chunk producer, cannot be confirmed.
         """
         by_id = {node["id"]: node for node in dag}
         for node in dag:
             if node.get(OperatorConstants.Misc.OPERATOR) != OperatorConstants.Operators.KG_EXTRACT:
                 continue
-            extractors = [
-                upstream
-                for upstream in FlowValidator._upstream_nodes(node=node, by_id=by_id)
-                if upstream.get(OperatorConstants.Misc.OPERATOR) == OperatorConstants.Operators.EXTRACT_OPERATOR
-            ]
-            if extractors and all(FlowValidator._requests_json(extract_node=upstream) for upstream in extractors):
+            if FlowValidator._json_confirmed(node=node, by_id=by_id, visiting=set()):
                 continue
             add_validation_alert(
                 message=ValidationMessage(
@@ -1488,19 +1483,24 @@ class FlowValidator:
             )
 
     @staticmethod
-    def _upstream_nodes(*, node: dict, by_id: dict) -> list[dict]:
-        """Return every node that feeds a node, directly or through others."""
-        found: dict[str, dict] = {}
-        pending = [edge[DocpipeConstants.NODE_ID_REF] for edge in node.get(DocpipeConstants.INPUT_EDGES, [])]
-        while pending:
-            node_id = pending.pop()
-            if node_id in found or node_id not in by_id:
-                continue
-            found[node_id] = by_id[node_id]
-            pending += [
-                edge[DocpipeConstants.NODE_ID_REF] for edge in by_id[node_id].get(DocpipeConstants.INPUT_EDGES, [])
-            ]
-        return list(found.values())
+    def _json_confirmed(*, node: dict, by_id: dict, visiting: set[str]) -> bool:
+        """Tell whether every path into a node passes an extract node that requests Docling JSON."""
+        if (
+            node.get(OperatorConstants.Misc.OPERATOR) == OperatorConstants.Operators.EXTRACT_OPERATOR
+            and FlowValidator._requests_json(extract_node=node)
+        ):
+            return True
+        if node["id"] in visiting:
+            return False
+        parents = [
+            by_id[edge[DocpipeConstants.NODE_ID_REF]]
+            for edge in node.get(DocpipeConstants.INPUT_EDGES, [])
+            if edge[DocpipeConstants.NODE_ID_REF] in by_id
+        ]
+        visiting = visiting | {node["id"]}
+        return bool(parents) and all(
+            FlowValidator._json_confirmed(node=parent, by_id=by_id, visiting=visiting) for parent in parents
+        )
 
     @staticmethod
     def _requests_json(*, extract_node: dict) -> bool:
