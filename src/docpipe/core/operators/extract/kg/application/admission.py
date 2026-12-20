@@ -9,6 +9,7 @@ proposed it.
 """
 
 import hashlib
+import re
 from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -73,17 +74,29 @@ def group_mentions(*, document_id: str, mentions: Sequence[Mention]) -> list[Men
     """Group the located mentions of a document into candidates, keeping homonyms apart.
 
     Mentions with one normalized name share a candidate. When one answer gives two different ids to one name, the
-    name is ambiguous and each mention stays its own candidate, keyed by where it was found.
+    name is ambiguous and each mention stays its own candidate, keyed by where it was found. When the quotes of one
+    name carry different bracketed qualifiers, as in "Alex Lee (tenant)" and "Alex Lee (guarantor)", each qualifier
+    is its own candidate.
     """
     refs_by_answer: dict[tuple[str, str], set[str]] = defaultdict(set)
     for mention in mentions:
         if mention.source in (SOURCE_OPEN, SOURCE_SCHEMA):
             refs_by_answer[(_answer_of(ref=mention.ref), normalize_name(mention.name))].add(mention.ref)
     ambiguous = {name for (_, name), refs in refs_by_answer.items() if len(refs) > 1}
+    qualifiers: dict[str, set[str]] = defaultdict(set)
+    for mention in mentions:
+        if qualifier := _qualifier(mention=mention):
+            qualifiers[normalize_name(mention.name)].add(qualifier)
+    qualified = {name for name, found in qualifiers.items() if len(found) > 1}
     groups: dict[str, MentionGroup] = {}
     for mention in mentions:
         name = normalize_name(mention.name)
-        key = f"{name}\x1f{_place(evidence=mention.evidence)}" if name in ambiguous else name
+        if name in ambiguous:
+            key = f"{name}\x1f{_place(evidence=mention.evidence)}"
+        elif name in qualified:
+            key = f"{name}\x1f{_qualifier(mention=mention)}"
+        else:
+            key = name
         groups.setdefault(key, MentionGroup(key=key, document_id=document_id, mentions=[])).mentions.append(mention)
     return list(groups.values())
 
@@ -176,6 +189,13 @@ def _mark_failed(*, result: AdmissionResult, candidates: Sequence[_Candidate], e
 def _answer_of(*, ref: str) -> str:
     """Name the model answer a reference came from: its part before the first colon, such as `c3` in `c3:e1`."""
     return ref.partition(":")[0]
+
+
+def _qualifier(*, mention: Mention) -> str:
+    """Return the unquoted bracketed text right after the name in the mention's quote, or an empty string."""
+    name = r"\s+".join(re.escape(word) for word in mention.name.split())
+    found = re.search(rf"{name}\s*\(([^()\"\u201c\u201d\u201e\u00ab\u00bb]+)\)", mention.evidence.quote, re.IGNORECASE)
+    return normalize_name(found.group(1)) if found else ""
 
 
 def _place(*, evidence: Evidence) -> str:

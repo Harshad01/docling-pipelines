@@ -342,6 +342,18 @@ class TestAliases:
         alias = rows[0]["kg_aliases"][0]
         assert (alias["disposition"], alias["flag_reasons"]) == ("flagged", ["alias_unproved"])
 
+    def test_a_quoted_name_after_other_words_is_not_an_alias_definition(self):
+        row = lease_row()
+        row["chunked_content"][0]["chunk"] = 'Acme Holding owns a subsidiary ("Acme Labs").'
+        quote = 'Acme Holding owns a subsidiary ("Acme Labs").'
+        answer = f'ENTITY|e1|4|Acme Holding|company|"{quote}"\nALIAS|e1|4|Acme Labs|Acme Holding|"{quote}"\nNONE|4\nNONE|5\nEND\n'
+        port = lease_port(extraction=lambda user: answer, admission=keep_every_name)
+
+        rows, _ = run(make_operator(port), row)
+
+        alias = rows[0]["kg_aliases"][0]
+        assert (alias["disposition"], alias["flag_reasons"]) == ("flagged", ["alias_unproved"])
+
     def test_a_name_defined_in_another_language_and_script_is_an_alias(self):
         definition = "\u041e\u041e\u041e \u00ab\u0420\u043e\u043c\u0430\u0448\u043a\u0430\u00bb (\u00ab\u0410\u0440\u0435\u043d\u0434\u043e\u0434\u0430\u0442\u0435\u043b\u044c\u00bb)"
         row = lease_row()
@@ -391,7 +403,15 @@ class TestAliases:
 
         assert rows[0]["kg_aliases"][0]["flag_reasons"] == ["alias_unproved"]
 
-    @pytest.mark.parametrize("definition", ["Acme Corp (\u00ab Lessor \u00bb)", "Acme Corp (the \u201cLessor\u201d)"])
+    @pytest.mark.parametrize(
+        "definition",
+        [
+            "Acme Corp (\u00ab Lessor \u00bb)",
+            "Acme Corp (the \u201cLessor\u201d)",
+            'Acme Corp (hereinafter referred to as the "Lessor")',
+            'Acme Corp, hereinafter "Lessor"',
+        ],
+    )
     def test_a_short_name_in_brackets_or_typographic_quotes_defines_an_alias(self, definition):
         row = lease_row()
         row["chunked_content"][0]["chunk"] = f"This lease is made by {definition}."
@@ -404,6 +424,61 @@ class TestAliases:
         rows, _ = run(make_operator(port), row)
 
         assert rows[0]["kg_aliases"][0]["disposition"] == "accepted"
+
+
+class TestHomonyms:
+    @staticmethod
+    def person_answer(user):
+        number = chunk_numbers(user)[0]
+        qualifier, verb = {4: ("tenant", "pays"), 5: ("guarantor", "signs")}[number]
+        quote = f"Alex Lee ({qualifier}) {verb}."
+        return (
+            f'ENTITY|e1|{number}|Alex Lee|person|"{quote}"\n'
+            f'FACT|f1|{number}|{verb}|Alex Lee {verb}.|"{quote}"\nROLE|f1|actor|e1\nEND\n'
+        )
+
+    def test_one_name_with_different_qualifiers_is_two_entities_even_in_separate_answers(self):
+        row = lease_row()
+        row["chunked_content"][0]["chunk"] = "Alex Lee (tenant) pays."
+        row["chunked_content"][1]["chunk"] = "Alex Lee (guarantor) signs."
+        port = lease_port(extraction=self.person_answer, admission=keep_every_name)
+
+        rows, _ = run(make_operator(port, batch_chars=1), row)
+
+        entity_ids = {entity["entity_id"] for entity in rows[0]["kg_entities"]}
+        assert len(entity_ids) == 2
+        assert {fact["anchor_id"] for fact in rows[0]["kg_facts"]} == entity_ids
+
+    def test_one_name_with_a_single_qualifier_stays_one_entity(self):
+        row = lease_row()
+        row["chunked_content"][0]["chunk"] = "Alex Lee (tenant) pays."
+        row["chunked_content"][1]["chunk"] = "Alex Lee (tenant) signs."
+        port = lease_port(extraction=self.person_answer, admission=keep_every_name)
+
+        rows, _ = run(make_operator(port, batch_chars=1), row)
+
+        assert len(rows[0]["kg_entities"]) == 1
+
+
+class TestPartyRoles:
+    def test_a_role_quote_that_names_another_entity_does_not_make_a_party_role(self):
+        row = lease_row()
+        row["chunked_content"][0]["chunk"] = "Alpha Corp signed. Beta Ltd is the guarantor."
+        answer = (
+            'ENTITY|e1|4|Alpha Corp|company|"Alpha Corp signed."\n'
+            'ENTITY|e2|4|Beta Ltd|company|"Beta Ltd is the guarantor."\n'
+            'PARTY|e1|4|guarantor|"Beta Ltd is the guarantor."\n'
+            'PARTY|e2|4|guarantor|"Beta Ltd is the guarantor."\nNONE|4\nNONE|5\nEND\n'
+        )
+        port = lease_port(extraction=lambda user: answer, admission=keep_every_name)
+
+        rows, metadata = run(make_operator(port), row)
+
+        assert {entity["name"]: entity["party_roles"] for entity in rows[0]["kg_entities"]} == {
+            "Alpha Corp": [],
+            "Beta Ltd": ["guarantor"],
+        }
+        assert any("Alpha Corp" in warning for warning in metadata["kg_extraction"]["warnings"])
 
 
 class TestEnvelopeKeys:

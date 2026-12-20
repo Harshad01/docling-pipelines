@@ -24,7 +24,8 @@ REASON_ALIAS_CONFLICT = "alias_conflict"
 REASON_QUOTE_NOT_FOUND = "quote_not_found"
 # A defined term such as "Lessor" is judged a label by admission; only the other drops make a bad short name.
 _USABLE_SHORT_NAME_DROP = "label"
-# A short name is defined when the quote sets it off in quotation marks or brackets.
+# A short name is defined when the quote sets it off in quotation marks or brackets, right after the full name.
+_PLAIN_WORDS = r"(?:[^\W\d_]+\s+){0,6}"
 _DELIMITERS = (
     ('"', '"'),
     ("\u201c", "\u201d"),
@@ -78,11 +79,11 @@ def build_entities(
     rejected = [group for group in admission.groups if group.admitted is False]
     index.counts["rejected_names"] = len(rejected)
     index.rejection_reasons.update(group.drop_reason or "unspecified" for group in rejected)
-    roles = _party_roles(index=index, parties=parties)
     for group in admitted:
         index.surfaces[group.entity_id] = [group.name]
-        index.entities.append(_entity_record(group=group, roles=roles[group.entity_id]))
     _resolve_aliases(index=index, document_id=document_id, claims=aliases, admission=admission)
+    roles = _party_roles(index=index, parties=parties)
+    index.entities = [_entity_record(group=group, roles=roles[group.entity_id]) for group in admitted]
     return index
 
 
@@ -100,13 +101,19 @@ def _entity_record(*, group: MentionGroup, roles: dict[str, Evidence | None]) ->
 
 
 def _party_roles(*, index: EntityIndex, parties: list[PartyClaim]) -> dict[str, dict[str, Evidence | None]]:
-    """Keep each role whose own located quote contains the role text. Others are dropped with a warning."""
+    """Keep each role whose own located quote holds the role text and the entity's name or a proved alias.
+
+    The quote must name the entity itself: another entity's sentence says nothing about this one. Others are dropped
+    with a warning.
+    """
     roles: dict[str, dict[str, Evidence | None]] = defaultdict(dict)
     for party in parties:
         group = index.entity_of(ref=party.ref)
         if group is None:
             continue
-        if party.evidence.located and contains_folded(text=party.evidence.quote, needle=party.role):
+        quote = party.evidence.quote
+        names_entity = any(contains_folded(text=quote, needle=name) for name in index.surfaces[group.entity_id])
+        if party.evidence.located and names_entity and contains_folded(text=quote, needle=party.role):
             roles[group.entity_id].setdefault(party.role, party.evidence)
         else:
             index.warnings.append(f"party role {party.role!r} of {group.name!r} is not in its quote and was omitted")
@@ -164,7 +171,8 @@ def _alias_problems(*, claim: AliasClaim, group: MentionGroup | None, admission:
     elif normalize_name(claim.full_name) != normalize_name(group.name):
         problems.append(REASON_ALIAS_UNPROVED)
     if not (
-        contains_folded(text=quote, needle=claim.full_name) and _is_defined(quote=quote, short_name=claim.short_name)
+        contains_folded(text=quote, needle=claim.full_name)
+        and _is_defined(quote=quote, full_name=claim.full_name, short_name=claim.short_name)
     ):
         problems.append(REASON_ALIAS_UNPROVED)
     short = normalize_name(claim.short_name)
@@ -178,7 +186,17 @@ def _alias_problems(*, claim: AliasClaim, group: MentionGroup | None, admission:
     return problems
 
 
-def _is_defined(*, quote: str, short_name: str) -> bool:
-    """Tell whether the quote sets the short name off in quotation marks or brackets, ignoring case and spacing."""
+def _is_defined(*, quote: str, full_name: str, short_name: str) -> bool:
+    """Tell whether the quote sets the short name off right after the full name, ignoring case and spacing.
+
+    The short name may follow the full name directly or after a comma or an opening bracket and up to six plain words
+    ("the", "hereinafter referred to as the"). Words between the full name and the bracket ("owns a subsidiary
+    (...)") make a mention, not a definition.
+    """
+    full = r"\s+".join(re.escape(word) for word in full_name.split())
     name = r"\s+".join(re.escape(word) for word in short_name.split())
-    return any(re.search(rf"{re.escape(a)}\s*{name}\s*{re.escape(b)}", quote, re.IGNORECASE) for a, b in _DELIMITERS)
+    lead_in = rf"(?:\s*[,(]\s*{_PLAIN_WORDS}|\s*)"
+    return any(
+        re.search(rf"{full}{lead_in}{re.escape(a)}\s*{name}\s*{re.escape(b)}", quote, re.IGNORECASE)
+        for a, b in _DELIMITERS
+    )
