@@ -975,6 +975,34 @@ class TestFlowValidatorIntegration:
         assert len(errors) > 0, "Expected error for multiple extract operators"
 
 
+class TestValidateSingleKgExtract:
+    """A flow may hold at most one kg_extract node."""
+
+    @staticmethod
+    def _dag(*operators: str) -> list:
+        return [{"id": f"n{index}", "name": f"node_{index}", "operator": name} for index, name in enumerate(operators)]
+
+    @pytest.mark.parametrize("operators", [("ingest_source", "graph_store"), ("ingest_source", "kg_extract")])
+    def test_zero_or_one_extractor_passes(self, operators):
+        results = ValidateStepResults(available_features={}, errors=[], warnings=[])
+
+        FlowValidator._validate_single_kg_extract(dag=self._dag(*operators), validate_results=results)
+
+        assert results.errors == []
+
+    def test_second_extractor_is_rejected_and_named(self):
+        results = ValidateStepResults(available_features={}, errors=[], warnings=[])
+        dag = self._dag("ingest_source", "kg_extract", "kg_extract", "kg_extract")
+
+        FlowValidator._validate_single_kg_extract(dag=dag, validate_results=results)
+
+        assert len(results.errors) == 2
+        assert all(
+            ValidationCodeMessages.MULTIPLE_KG_EXTRACT.name in str(error.message_code) for error in results.errors
+        )
+        assert {error.node_id for error in results.errors} == {"n2", "n3"}
+
+
 class TestValidateStorageOutputOperatorPlacement:
     """Tests for validate_storage_output_operator_placement."""
 

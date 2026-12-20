@@ -43,6 +43,7 @@ from docpipe.core.operators.quality.readability import ReadabilityOperator
 from docpipe.core.operators.quality.redaction import RedactionOperator
 from docpipe.core.operators.quality.sql_filter import SQLFilterOperator
 from docpipe.core.operators.storage.entity_store_operator import EntityStoreOperator
+from docpipe.core.operators.storage.graph_store_operator import GraphStoreOperator
 from docpipe.core.operators.storage.storage_output_operator import StorageOutputOperator
 
 # VectorDB Operators
@@ -82,6 +83,7 @@ DOCPIPE_OPERATORS = frozenset(
         # Storage
         DocumentSetOperator,
         EntityStoreOperator,
+        GraphStoreOperator,
         StorageOutputOperator,
     }
 )

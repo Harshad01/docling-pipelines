@@ -40,6 +40,7 @@ title: Operator Reference
     - [Storage Operators](#storage-operators)
       - [DocumentSetOperator](#documentsetoperator)
       - [EntityStoreOperator](#entitystoreoperator)
+      - [GraphStoreOperator](#graphstoreoperator)
       - [StorageOutputOperator](#storageoutputoperator)
   - [DocpipeFlowManager API](#docpipeflowmanager-api)
     - [Constructor](#constructor)
@@ -2783,6 +2784,29 @@ For new backends, implement the `DocumentSetStorage` port and register it with `
 | `entities_column` | string |       No | `transformed_entities` | Column that holds the curated entities                                   |
 
 The `postgres` backend connects with the settings under `global_storage.config` in `docling-pipelines-config.yaml`; connection settings in the operator configuration are rejected. See [Entity Store README](../operators/storage/entity_store_operator_readme.md).
+
+---
+
+#### GraphStoreOperator
+
+**Purpose:** Store each document's structure and, when the input carries the knowledge-graph columns, its entities and facts as one graph revision in Neo4j or a local file, and pass the data through unchanged.
+
+**Category:** Storage
+
+**Class:** `core.operators.storage.graph_store_operator.GraphStoreOperator`
+
+| Parameter                   | Type   | Required | Default | Description                                                                                      |
+| --------------------------- | ------ | -------: | ------- | ------------------------------------------------------------------------------------------------ |
+| `provider`                  | string |       No | `neo4j` | `neo4j` or `file`                                                                                |
+| `connection`                | string |       No | `null`  | Non-secret label of the server connection that readers use; the writer uses `provider_config`    |
+| `namespace`                 | string |      Yes | -       | Graph namespace of the library; non-empty, without `:`                                           |
+| `provider_config`           | object |      Yes | -       | `uri`, `username`, secret `password` and optional `database` (`neo4j`), or `storage_path` (`file`) |
+| `embedding_provider`        | string |  With KG | -       | `litellm` or `watsonx`; required when the input has the KG columns                               |
+| `embedding_model`           | string |  With KG | -       | Embedding model                                                                                  |
+| `embedding_provider_config` | object |       No | `{}`    | Provider settings from the shared embedding provider schema                                      |
+| `merge_above`               | number |       No | `0.88`  | Cosine similarity from 0 to 1 at which one same-name candidate is merged                         |
+
+The operator adds no columns. It needs the `graph` extra for the `neo4j` provider. See [Graph Store README](../operators/storage/graph_store_readme.md).
 
 ---
 

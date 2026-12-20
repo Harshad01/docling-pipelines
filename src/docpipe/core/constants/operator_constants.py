@@ -50,6 +50,7 @@ class OperatorConstants:
         EXTRACT_OPERATOR: Final[str] = "extract_operator"
         ENTITY_EXTRACT: Final[str] = "extract_entity"
         EXTRACT_JSON: Final[str] = "extract_json"
+        KG_EXTRACT: Final[str] = "kg_extract"
 
         # Processing Operators
         BRANCHING: Final[str] = "branching"
@@ -74,6 +75,7 @@ class OperatorConstants:
         DOCUMENT_SET: Final[str] = "document_set"
         ENTITY_CURATION_OPERATOR: Final[str] = "entity_curation_operator"
         ENTITY_STORE_OPERATOR: Final[str] = "entity_store"
+        GRAPH_STORE: Final[str] = "graph_store"
         OPENSEARCH: Final[str] = "opensearch"
         VECTORDB: Final[str] = "vectordb"
 

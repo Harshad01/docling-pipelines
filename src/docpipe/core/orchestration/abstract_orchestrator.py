@@ -763,10 +763,15 @@ class AbstractOrchestrator(ABC):
                 return all(table.num_rows == 0 for table in tables)
             return tables.num_rows == 0
 
-        if executor.get_operator().category != OperatorCategory.Ingest:
-            # Special case to delete the data from vector store when input documents are deleted,
+        operator = executor.get_operator()
+        if operator.category != OperatorCategory.Ingest:
+            # Special case to delete the data from vector store or graph store when input documents are deleted,
             # and no new documents are added for this flow execution
-            if executor.get_operator().category == OperatorCategory.VectorDB and deleted_docs_count > 0:
+            removes_deleted_documents = (
+                operator.category == OperatorCategory.VectorDB
+                or operator.short_name == OperatorConstants.Operators.GRAPH_STORE
+            )
+            if removes_deleted_documents and deleted_docs_count > 0:
                 return False
             if all_tables_are_empty():
                 return True

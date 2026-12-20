@@ -1,0 +1,60 @@
+{
+  "flow_name": "lexical-graph",
+  "description": "Store the structure of each document (sections and ordered chunks) in a local graph file: Ingest -> Extract -> Chunk -> Graph Store. No entity extraction and no embedding provider are needed.",
+  "global_config": {
+    "doc_column": "content",
+    "disable_validation": false,
+    "force_ingest": true,
+    "storage": "in-memory",
+    "execute_type": "local"
+  },
+  "flow": [
+    {
+      "type": "ingest_source",
+      "name": "ingest_documents",
+      "config": {
+        "provider": "filesystem",
+        "provider_config": {
+          "paths": ["./sample_documents"]
+        },
+        "include_filter": "pdf,txt,docx"
+      }
+    },
+    {
+      "type": "extract_operator",
+      "name": "extract_content",
+      "config": {
+        "text_extraction": {
+          "provider": "docling_library",
+          "doc_column": "content"
+        },
+        "entity_extraction": {
+          "provider": "none"
+        }
+      },
+      "depends_on": ["ingest_documents"]
+    },
+    {
+      "type": "chunker",
+      "name": "chunk_documents",
+      "config": {
+        "chunk_type": "simple",
+        "chunk_size": 512,
+        "chunk_overlap": 50
+      },
+      "depends_on": ["extract_content"]
+    },
+    {
+      "type": "graph_store",
+      "name": "store_graph",
+      "config": {
+        "provider": "file",
+        "namespace": "sample-library",
+        "provider_config": {
+          "storage_path": "./data/graph/sample-library.duckdb"
+        }
+      },
+      "depends_on": ["chunk_documents"]
+    }
+  ]
+}

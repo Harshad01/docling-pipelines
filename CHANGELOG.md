@@ -14,11 +14,18 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
 - `docling_confidence` column in `ExtractOperator` with Docling's document and per-page grades and scores, and `low_quality_docs` / `low_quality_documents` run metadata for documents graded `poor`
 - `heading_hierarchy` setting for the `docling_library` and `docling_serve` text extraction providers
 - `structure` value on `ChunkerOperator` chunks (hybrid chunking of rows that have `content_json`): headings, elements with page boxes, table origin cells with header paths, key-value regions, list nesting, checkbox state and per-page grades; `structure_docs` and `structure_unparsed_docs` run metadata
+- `graph_store` operator (Storage) that writes each document as one revision of a source-grounded graph in Neo4j or a local DuckDB file: ordered chunks and sections, and, when the table has the knowledge-graph columns, entities, facts, roles, mentions and document-scoped aliases. The Neo4j driver is optional and installs with the new `graph` extra; the file backend needs no extra
+- Document-level integrity in `graph_store`: a document is published in one transaction with a completion stamp written last, so a failed write keeps the previous revision. A changed document replaces every row it owned, and documents removed from the source leave the graph (with `retain_deleted_docs: false` and incremental runs); if that cleanup fails, the job's soft-delete marks are reverted and the run fails
+- Entity resolution in `graph_store` across the documents of one `namespace`: same normalized name plus embedding similarity of the quoted context (`merge_above`), with no name-only fallback. Assignments do not depend on document arrival order, and flagged facts and conflicting aliases stay visible as diagnostics
+- `graph_store` keeps each fact's full evidence (document, chunk, quote and offsets), reads back only evidence from the caller's visible documents and revisions, and passes every input column through unchanged, including `kg_document_card`
+- Sample flows in `sample_flows/graph/` for a structure-only graph and for entities and facts
 
 ### Changed
 
 - A requested Docling JSON (`additional_formats` with `json`) that is missing, unfetchable, malformed or not a valid `DoclingDocument` now fails the document in `ExtractOperator`, so incremental runs retry it
 - `ChunkerOperator` cuts chunks from `content_json` when a row has it (hybrid, local provider); rows without it chunk exactly as before
+- A flow may hold at most one `kg_extract` node
+- `AbstractOrchestrator` schedules `graph_store` for deletion-only input, so a run with no new documents still removes deleted documents from the graph
 
 ---
 

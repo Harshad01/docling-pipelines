@@ -142,6 +142,27 @@ _LLM_BASE = {"provider_config": {"model_name": "m"}}
 _LLM_DEFAULTS = {"api_key": "k", "api_base": "http://h.example.test"}
 _WX_DEFAULTS = {"api_key": "k", "url": "http://h.example.test", **WATSONX_BASE}
 _WX_ENV = {"WATSONX_CONTAINER_ID": "00000000-0000-0000-0000-000000000000"}
+_GRAPH_ROW = {
+    "chunked_content": [{"chunk": "Body text.", "chunk_sequence_number": 0, "start_index": 0}],
+    "modified_time": 1,
+}
+_GRAPH_KG_ROW = {
+    **_GRAPH_ROW,
+    "kg_entities": [],
+    "kg_facts": [],
+    "kg_aliases": [],
+    "kg_chunk_status": [
+        {
+            "chunk_sequence_number": 0,
+            "status": "extracted",
+            "sources": [],
+            "accepted_facts": 0,
+            "flagged_facts": 0,
+            "reason": None,
+        }
+    ],
+}
+_GRAPH_FILE = {"provider": "file", "namespace": "ns", "provider_config": {"storage_path": "graph.duckdb"}}
 _ACL_ROW = {"path": "a.txt", "source_id": "sid", "metadata": '{"provider": "sharepoint"}'}
 _MODE = {"mode": "processed_content"}
 
@@ -359,6 +380,37 @@ CASES: tuple[Case, ...] = (
             "username": {"auth_type": "client_password", "password": "p"},
         },
     ),
+    # --- graph_store ---
+    Case(
+        "graph_store",
+        "provider",
+        "neo4j",
+        _PC,
+        {
+            "provider": "neo4j",
+            "namespace": "ns",
+            "provider_config": {"uri": "bolt://h.example.test:7687", "username": "u"},
+        },
+        {"password": S},
+        row=_GRAPH_ROW,
+    ),
+    *(
+        Case(
+            "graph_store",
+            "embedding_provider",
+            provider,
+            "embedding_provider_config.",
+            {**_GRAPH_FILE, "embedding_provider": provider, "embedding_model": "m"},
+            fields,
+            defaults=defaults,
+            env=env,
+            row=_GRAPH_KG_ROW,
+        )
+        for provider, fields, defaults, env in (
+            ("litellm", {"api_base": D, "api_key": S}, _LLM_DEFAULTS, {}),
+            ("watsonx", {"api_base": D, "api_key": S, "url": D}, _WX_DEFAULTS, _WX_ENV),
+        )
+    ),
     # --- LLM-backed operators ---
     *(
         Case(
@@ -512,7 +564,15 @@ _DOCLING_LIB = (
     "Docling parses a local file and no remote client is faked; the engine options are used only for remote VLM calls."
 )
 
+_NO_CANDIDATE = "A document with no stored same-name entity is never embedded, so no embedding request is made."
+
 NOT_REACHED: dict[tuple[str, str], str] = {
+    **{
+        (f"graph_store:{provider}:embedding_provider_config.{name}", scenario): _NO_CANDIDATE
+        for provider, names in (("litellm", ("api_base", "api_key")), ("watsonx", ("api_base", "api_key", "url")))
+        for name in names
+        for scenario in ("client_failure", "mid_run_failure")
+    },
     **{
         (test_id, scenario): _PARENT
         for test_id in ("acl_operator:any:credentials", "storage_output:any:destination_config.credentials")
