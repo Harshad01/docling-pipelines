@@ -14,6 +14,7 @@ from docpipe.core.operators.graph.domain.models import SourceChunk
 from docpipe.utils.core.memmap_file_utils import yield_chunks_from_file
 
 _MAX_HINT_LENGTH = 200
+_STRUCTURE_RECORD_LISTS = ("elements", "regions", "tables", "pages")
 
 
 class InvalidDocumentError(ValueError):
@@ -108,6 +109,11 @@ def _read_chunk(*, raw: Any) -> SourceChunk:
     if not isinstance(headings, list | tuple):
         msg = "Chunk headings are not a list"
         raise InvalidDocumentError(msg)
+    for key in _STRUCTURE_RECORD_LISTS:
+        entries = (structure or {}).get(key) or ()
+        if not isinstance(entries, list | tuple) or not all(isinstance(entry, dict) for entry in entries):
+            msg = f"Chunk structure {key} are not a list of records"
+            raise InvalidDocumentError(msg)
     return SourceChunk(
         sequence=sequence, text=text, start_index=start_index, headings=tuple(headings), structure=structure or None
     )

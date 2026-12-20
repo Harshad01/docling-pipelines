@@ -6,7 +6,6 @@
 The operator reads no graph and keeps no state between runs. `graph_store` owns the graph.
 """
 
-import math
 from collections import Counter
 from typing import Any
 
@@ -62,6 +61,9 @@ DEFAULT_BATCH_CHARS = 8000
 
 SUPPORTED_PROVIDERS = ("litellm", "watsonx")
 PROVIDER_CONFIG_CLASSES = {"litellm": LLMProviderConfig, "watsonx": WatsonxProviderConfig}
+
+# Every setting of this operator has a plain name; the `kg_` prefix is reserved, so a key with it is a misspelling.
+UNKNOWN_OPTION_PREFIX = "kg_"
 
 # Settings of earlier designs that this operator deliberately does not have.
 UNSUPPORTED_SETTINGS = {
@@ -129,7 +131,7 @@ class KGExtractOperator(AbstractOperator):
         self.config = config
         self.provider: Any = config.get(PROVIDER_KEY)
         self.model_name: Any = config.get(MODEL_NAME_KEY)
-        self.provider_config: Any = config.get(PROVIDER_CONFIG_KEY) or {}
+        self.provider_config: Any = {} if config.get(PROVIDER_CONFIG_KEY) is None else config[PROVIDER_CONFIG_KEY]
         self.chunks_column: Any = config.get(CHUNKS_COLUMN_KEY, DEFAULT_CHUNKS_COLUMN)
         self.entities_column: Any = config.get(ENTITIES_COLUMN_KEY, DEFAULT_ENTITIES_COLUMN)
         self.document_type_column: Any = config.get(DOCUMENT_TYPE_COLUMN_KEY, DEFAULT_DOCUMENT_TYPE_COLUMN)
@@ -310,6 +312,11 @@ class KGExtractOperator(AbstractOperator):
         errors = [
             f"{key} is not supported: {reason}" for key, reason in UNSUPPORTED_SETTINGS.items() if key in self.config
         ]
+        errors.extend(
+            f"{key} is not a {self.short_name} setting"
+            for key in self.config
+            if isinstance(key, str) and key.startswith(UNKNOWN_OPTION_PREFIX)
+        )
         if self.provider not in SUPPORTED_PROVIDERS:
             errors.append(f"{PROVIDER_KEY} must be one of: {', '.join(SUPPORTED_PROVIDERS)}")
         if not isinstance(self.model_name, str) or not self.model_name.strip():
@@ -340,10 +347,8 @@ class KGExtractOperator(AbstractOperator):
 
     @staticmethod
     def _valid_temperature(value: Any) -> bool:
-        """Tell whether a value is a finite number from 0 to 1."""
-        return (
-            isinstance(value, int | float) and not isinstance(value, bool) and math.isfinite(value) and 0 <= value <= 1
-        )
+        """Tell whether a value is a number from 0 to 1. The range test also rejects NaN and infinity."""
+        return isinstance(value, int | float) and not isinstance(value, bool) and 0 <= value <= 1
 
     def _open_extractor(self) -> DocumentExtractor:
         """Build the extractor on first use, with the inference port of the configured provider."""

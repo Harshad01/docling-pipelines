@@ -106,7 +106,16 @@ class TestValidate:
 class TestSettingsAtRunTime:
     @pytest.mark.parametrize(
         "bad",
-        [{"temperature": 2}, {"context_chars": -1}, {"mode": "open"}, {"provider": "other"}, {"model_name": " "}],
+        [
+            {"temperature": 2},
+            {"temperature": 10**1000},
+            {"provider_config": []},
+            {"context_chars": -1},
+            {"mode": "open"},
+            {"kg_extrat_unused": True},
+            {"provider": "other"},
+            {"model_name": " "},
+        ],
     )
     def test_invalid_settings_fail_before_any_call(self, bad):
         port = ScriptedPort()
@@ -122,6 +131,15 @@ class TestSettingsAtRunTime:
         _, metadata = run(make_operator(port, job_id="job-1", something_added_later=True), lease_row())
 
         assert metadata["node_status"] == ExecutionStatus.COMPLETED.value
+
+    def test_a_misspelled_kg_option_is_named_in_the_validation_error(self):
+        errors: list[str] = []
+
+        make_operator(ScriptedPort(), kg_extrat_unused=True).validate(
+            errors=errors, warnings=[], available_features=["id", "chunked_content"]
+        )
+
+        assert any("kg_extrat_unused" in error for error in errors)
 
     def test_every_obsolete_option_is_named_in_the_error(self):
         with pytest.raises(FlowExecutionFailedException, match="pair_gap"):

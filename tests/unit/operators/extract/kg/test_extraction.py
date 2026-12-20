@@ -534,7 +534,7 @@ class TestMergingIdenticalStatements:
             'ENTITY|e1|4|Unit 12|rental unit|"Unit 12 to the Lessee for EUR 1,200"\n'
             'FACT|f1|4|rent|Unit 12 costs EUR 1,200.|"Unit 12 to the Lessee for EUR 1,200"\nROLE|f1|unit|e1\n'
         )
-        answer = first + second.replace("|f2|", "|f2|", 1)
+        answer = first + second
 
         rows, _ = run(
             make_operator(lease_port(extraction=lambda user: answer, admission=keep_every_name)), self.two_chunk_row()
@@ -648,6 +648,17 @@ class TestFailureHandling:
 
         assert [doc["id"] for doc in metadata["failed_docs"]] == ["bad"]
         assert [outcome["status"] for outcome in rows[0]["kg_chunk_status"]] == ["failed"]
+
+    @pytest.mark.parametrize("key", ["elements", "regions"])
+    def test_a_recorded_invoice_with_a_scalar_structure_list_fails_its_row(self, key):
+        row = recorded_row(name="invoice.pdf")
+        for chunk in row["chunked_content"]:
+            chunk["structure"][key] = 9
+
+        rows, metadata = run(make_operator(lease_port()), row)
+
+        assert [doc["id"] for doc in metadata["failed_docs"]] == ["invoice.pdf"]
+        assert {outcome["status"] for outcome in rows[0]["kg_chunk_status"]} == {"failed"}
 
     def test_the_second_half_is_still_asked_when_the_first_half_fails(self):
         row = lease_row()

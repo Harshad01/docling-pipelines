@@ -41,6 +41,9 @@ def test_valid_row_keeps_chunk_text_order_and_structure_unchanged():
         lambda row: row.update(chunked_content=[9]),
         lambda row: row["chunked_content"][0].update(structure="not a record"),
         lambda row: row["chunked_content"][0].update(structure={"headings": 3}),
+        lambda row: row["chunked_content"][0].update(structure={"elements": 9}),
+        lambda row: row["chunked_content"][0].update(structure={"regions": 9}),
+        lambda row: row["chunked_content"][0].update(structure={"tables": [3]}),
     ],
 )
 def test_invalid_rows_fail_document_validation(mutate):
