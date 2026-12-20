@@ -21,6 +21,7 @@ from docpipe.core.assets.document_sets.application.services.data_card_service im
 from docpipe.core.assets.document_sets.domain.models.data_card import (
     DataCard,
     DataCardCurator,
+    DataCardExtractionDetails,
     DataCardOperator,
     DataCardRun,
 )
@@ -290,6 +291,110 @@ class TestRunReplacement:
 
         assert first_documents is not None
         assert first_documents.input_count == 5
+
+
+class TestExtractionSourceUnion:
+    @staticmethod
+    def _extraction_record(
+        *, sources: list[str], run_id: str = "run-1", node_id: str = "kg", received: int = 5, executed_at: str
+    ) -> DataCardRunRecord:
+        record = _record(run_id=run_id, received=received, stored=received, executed_at=executed_at)
+        record.run.operators = [
+            DataCardOperator(
+                type="kg_extract",
+                node_id=node_id,
+                extraction=DataCardExtractionDetails(provider="watsonx", model_id="m", sources=sources),
+            )
+        ]
+        return record
+
+    @staticmethod
+    def _sources(*, card: DataCard, node_id: str = "kg") -> list[str]:
+        operators = {operator.node_id: operator for run in _runs(card=card) for operator in run.operators}
+        extraction = operators[node_id].extraction
+        assert extraction is not None
+        return extraction.sources
+
+    def test_replaced_run_keeps_the_union_executed_at_and_summed_counts(self, service: DataCardService) -> None:
+        service.record_run(
+            document_set_id=SET_ID,
+            run=self._extraction_record(sources=["open_llm", "structure"], executed_at="2026-01-01T00:00:00Z"),
+        )
+        card = service.record_run(
+            document_set_id=SET_ID,
+            run=self._extraction_record(sources=["schema_llm"], received=3, executed_at="2026-02-02T00:00:00Z"),
+        )
+
+        (run,) = _runs(card=card)
+        assert run.executed_at == "2026-01-01T00:00:00Z"
+        assert self._sources(card=card) == ["open_llm", "schema_llm", "structure"]
+        documents = card.flows[0].details.jobs[0].documents
+        assert documents is not None
+        assert documents.input_count == 8
+
+    def test_repeated_and_out_of_order_batches_keep_each_source_once(self, service: DataCardService) -> None:
+        batches = [
+            (["structure"], "2026-01-03T00:00:00Z"),
+            (["open_llm", "structure"], "2026-01-01T00:00:00Z"),
+            (["structure"], "2026-01-05T00:00:00Z"),
+            (["schema_llm"], "2026-01-02T00:00:00Z"),
+            (["open_llm"], "2026-01-04T00:00:00Z"),
+        ]
+        for sources, executed_at in batches:
+            card = service.record_run(
+                document_set_id=SET_ID, run=self._extraction_record(sources=sources, executed_at=executed_at)
+            )
+
+        (run,) = _runs(card=card)
+        assert run.executed_at == "2026-01-03T00:00:00Z"
+        assert self._sources(card=card) == ["open_llm", "schema_llm", "structure"]
+
+    def test_batch_without_facts_keeps_the_earlier_sources(self, service: DataCardService) -> None:
+        service.record_run(
+            document_set_id=SET_ID,
+            run=self._extraction_record(sources=["structure"], executed_at="2026-01-01T00:00:00Z"),
+        )
+        card = service.record_run(
+            document_set_id=SET_ID, run=self._extraction_record(sources=[], executed_at="2026-01-01T00:00:00Z")
+        )
+
+        assert self._sources(card=card) == ["structure"]
+
+    def test_new_run_starts_with_fresh_sources(self, service: DataCardService) -> None:
+        service.record_run(
+            document_set_id=SET_ID,
+            run=self._extraction_record(sources=["open_llm", "structure"], executed_at="2026-01-01T00:00:00Z"),
+        )
+        card = service.record_run(
+            document_set_id=SET_ID,
+            run=self._extraction_record(sources=["structure"], run_id="run-2", executed_at="2026-02-02T00:00:00Z"),
+        )
+
+        by_run = {run.id: run.operators[0].extraction.sources for run in _runs(card=card)}
+        assert by_run == {"run-1": ["open_llm", "structure"], "run-2": ["structure"]}
+
+    def test_sources_are_matched_by_node_id(self, service: DataCardService) -> None:
+        service.record_run(
+            document_set_id=SET_ID,
+            run=self._extraction_record(sources=["open_llm"], node_id="kg-a", executed_at="2026-01-01T00:00:00Z"),
+        )
+        card = service.record_run(
+            document_set_id=SET_ID,
+            run=self._extraction_record(sources=["structure"], node_id="kg-b", executed_at="2026-01-01T00:00:00Z"),
+        )
+
+        assert self._sources(card=card, node_id="kg-b") == ["structure"]
+
+    def test_the_incoming_record_is_not_modified(self, service: DataCardService) -> None:
+        service.record_run(
+            document_set_id=SET_ID,
+            run=self._extraction_record(sources=["structure"], executed_at="2026-01-01T00:00:00Z"),
+        )
+        incoming = self._extraction_record(sources=["open_llm"], executed_at="2026-01-01T00:00:00Z")
+
+        service.record_run(document_set_id=SET_ID, run=incoming)
+
+        assert incoming.run.operators[0].extraction.sources == ["open_llm"]
 
 
 class TestDerivedFields:

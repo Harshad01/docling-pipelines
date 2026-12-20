@@ -24,6 +24,7 @@ from docpipe.core.assets.document_sets.domain.models.data_card import (
     DataCardFlow,
     DataCardFlowDetails,
     DataCardJob,
+    DataCardOperator,
     DataCardRun,
 )
 from docpipe.core.assets.document_sets.domain.models.document_set import DocumentSet
@@ -106,7 +107,10 @@ class DataCardService:
 
         The flow, job and run are found by ID and created when missing. A run that is already present
         is replaced, keeping its ``executed_at`` and adding this recording's counts to the job's
-        documents. A new run sets them. The counts belong to the job, not to a run: a late recording of an
+        documents. The one exception to the replacement is ``extraction.sources`` of an extraction operator:
+        micro-batches of one run each see only their own facts, so the replaced run keeps the union of the
+        sources of the earlier and the incoming entry, matched by node ID. A new run sets the counts and
+        starts with its own sources. The counts belong to the job, not to a run: a late recording of an
         earlier run of the same job adds to whatever the job's latest run left there. Retention is applied to the flow, ``language`` is set only
         while null, and ``propagate_source_acls`` is merged so that true is never lowered. The user
         managed fields are not touched.
@@ -298,7 +302,11 @@ class DataCardService:
         """
         for index, existing in enumerate(job.runs):
             if existing.id == run.run.id:
-                replacement = replace(run.run, executed_at=existing.executed_at or run.run.executed_at)
+                replacement = replace(
+                    run.run,
+                    executed_at=existing.executed_at or run.run.executed_at,
+                    operators=DataCardService._union_extraction_sources(earlier=existing, incoming=run.run),
+                )
                 job.runs[index] = replacement
                 documents = job.documents or DataCardDocuments()
                 job.documents = DataCardDocuments(
@@ -309,6 +317,25 @@ class DataCardService:
         job.runs.append(run.run)
         job.documents = DataCardDocuments(input_count=run.documents_received, processed_count=run.documents_stored)
         return run.run
+
+    @staticmethod
+    def _union_extraction_sources(*, earlier: DataCardRun, incoming: DataCardRun) -> list[DataCardOperator]:
+        """Return the incoming operators, each extraction entry carrying the sources of its earlier entry too.
+
+        Entries are matched by node ID. Neither run is modified.
+        """
+        earlier_sources = {
+            operator.node_id: operator.extraction.sources
+            for operator in earlier.operators
+            if operator.node_id is not None and operator.extraction is not None
+        }
+        merged: list[DataCardOperator] = []
+        for operator in incoming.operators:
+            if operator.extraction is not None and operator.node_id in earlier_sources:
+                sources = sorted({*earlier_sources[operator.node_id], *operator.extraction.sources})
+                operator = replace(operator, extraction=replace(operator.extraction, sources=sources))
+            merged.append(operator)
+        return merged
 
     @staticmethod
     def _apply_retention(*, flow: DataCardFlow, keep: DataCardRun) -> None:
