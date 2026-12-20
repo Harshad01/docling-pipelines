@@ -4,8 +4,8 @@
 """The bounded tool-calling loop of the retrieval agent.
 
 Every model call and every tool call is counted against ``AgentLimits``. There are no retries: a failed
-model call ends the run. The last model call and ``synthesis_reserve_ms`` are kept for the final answer,
-so exploration stops before it can use them up.
+model call ends the run. The last model call and ``synthesis_reserve_ms`` are kept for the final answer:
+a model call or a tool call during exploration is cut off before the reserve, and only the final call may use it.
 """
 
 import asyncio
@@ -90,24 +90,29 @@ class AgentLoop:
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt},
         ]
-        while self._may_explore(state=state):
-            reply = await self._ask(state=state, messages=messages, schemas=schemas)
+        # A turn with no text and no tool call hands over to the final answer call.
+        empty_turn = False
+        while not empty_turn and self._may_explore(state=state):
+            reply = await self._ask(
+                state=state, messages=messages, schemas=schemas, seconds=self._exploration_seconds(state=state)
+            )
             if reply is None:
                 return self._finish(state=state, answer=None)
             messages.append(reply.as_assistant_message())
-            if not reply.tool_calls:
-                if reply.content:
-                    return self._finish(state=state, answer=reply.content)
-                break
+            if reply.content and not reply.tool_calls:
+                return self._finish(state=state, answer=reply.content)
+            empty_turn = not reply.tool_calls
             for call in reply.tool_calls:
                 messages.append(await self._answer_call(state=state, call=call, tools_by_name=tools_by_name))
-        else:
+        if not empty_turn:
             state.incomplete = True
         if not self._may_synthesize(state=state):
             state.incomplete = True
             return self._finish(state=state, answer=None)
         messages.append({"role": "user", "content": synthesis_prompt})
-        reply = await self._ask(state=state, messages=messages, schemas=[])
+        reply = await self._ask(
+            state=state, messages=messages, schemas=[], seconds=self._remaining_seconds(state=state)
+        )
         return self._finish(state=state, answer=(reply.content or None) if reply else None)
 
     def _may_explore(self, *, state: _RunState) -> bool:
@@ -124,22 +129,29 @@ class AgentLoop:
         )
 
     async def _ask(
-        self, *, state: _RunState, messages: list[dict[str, Any]], schemas: list[dict[str, Any]]
+        self, *, state: _RunState, messages: list[dict[str, Any]], schemas: list[dict[str, Any]], seconds: float
     ) -> ToolChatReply | None:
-        """Make one counted model call. None means it failed or ran out of time; it is never retried."""
-        remaining = self._remaining_seconds(state=state)
-        if remaining <= 0:
+        """Make one counted model call that gets ``seconds`` at most; it is never retried.
+
+        None means the call failed. A call that used up all its time gives an empty turn instead, so exploration
+        ends and the final answer is still asked for.
+        """
+        if seconds <= 0:
             return None
         state.llm_calls += 1
+        started = self._clock()
         try:
             reply = await asyncio.wait_for(
-                asyncio.to_thread(self._llm.chat_with_tools, messages=list(messages), tools=schemas, timeout=remaining),
-                timeout=remaining,
+                asyncio.to_thread(self._llm.chat_with_tools, messages=list(messages), tools=schemas, timeout=seconds),
+                timeout=seconds,
             )
         except Exception as exc:
             # Only the type is logged: the message may carry a host, a model name or a credential.
             logger.error("A model call of the retrieval agent failed: %s", type(exc).__name__)
-            return None
+            if self._clock() - started < seconds:
+                return None
+            state.incomplete = True
+            return ToolChatReply(content=None, tool_calls=())
         state.input_tokens += reply.input_tokens
         state.output_tokens += reply.output_tokens
         return reply
@@ -180,7 +192,10 @@ class AgentLoop:
 
     async def _execute(self, *, state: _RunState, tool: AgentTool, arguments: Mapping[str, Any]) -> ToolOutcome:
         """Run a tool in a worker thread within its deadline; a timeout or failure gives an incomplete outcome."""
-        deadline = CallDeadline.start(remaining_seconds=self._remaining_seconds(state=state))
+        seconds = self._exploration_seconds(state=state)
+        if seconds <= 0:
+            return ToolOutcome(incomplete=True, reasons=("deadline",))
+        deadline = CallDeadline.start(remaining_seconds=seconds)
         try:
             return await asyncio.wait_for(
                 asyncio.to_thread(tool.run, raw_arguments=arguments, deadline=deadline),
@@ -237,12 +252,16 @@ class AgentLoop:
     def _remaining_seconds(self, *, state: _RunState) -> float:
         return (self._limits.max_elapsed_ms - self._elapsed_ms(state=state)) / 1000
 
+    def _exploration_seconds(self, *, state: _RunState) -> float:
+        """Time left for a model or tool call during exploration, which may not touch the synthesis reserve."""
+        return self._remaining_seconds(state=state) - self._limits.synthesis_reserve_ms / 1000
+
     @staticmethod
     def _parse_arguments(*, raw: str) -> Mapping[str, Any] | None:
         """Parse the model's JSON arguments; None when they are not a JSON object."""
         try:
             parsed = json.loads(raw)
-        except ValueError:
+        except (ValueError, TypeError):
             return None
         return parsed if isinstance(parsed, dict) else None
 

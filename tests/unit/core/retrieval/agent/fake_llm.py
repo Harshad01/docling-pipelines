@@ -43,9 +43,9 @@ class ScriptedLLM(LLMToolCallingPort):
 
     def chat_with_tools(self, *, messages, tools, **kwargs):
         self.requests.append({"messages": messages, "tools": tools, "kwargs": kwargs})
+        reply = self._replies.pop(0) if self._replies else self._fallback
         if self.on_call is not None:
             self.on_call()
-        reply = self._replies.pop(0) if self._replies else self._fallback
         if reply is None:
             raise AssertionError("the script ran out of replies")
         if isinstance(reply, Exception):

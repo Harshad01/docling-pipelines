@@ -5,7 +5,9 @@
 
 import asyncio
 import json
+import time
 
+from docpipe.core.ports.llm_tool_calling_port import ToolCall
 from docpipe.core.retrieval.agent.agent_loop import AgentLoop
 from docpipe.core.retrieval.agent.agent_tool import ToolOutcome
 from tests.unit.core.retrieval.agent.fake_llm import (
@@ -109,6 +111,15 @@ class TestPairedToolCalls:
         # An unknown tool name is not a known tool, so it never reaches the public trace.
         assert [step.tool for step in result.trace] == ["vector_search", "vector_search", "vector_search"]
 
+    def test_arguments_sent_as_an_object_instead_of_text_are_refused_without_failing_the_run(self):
+        object_arguments = ToolCall(id="a", name="vector_search", arguments={"query": "ok"})  # type: ignore[arg-type]
+        llm = ScriptedLLM(asks(object_arguments), says("Done."))
+
+        result = run_loop(llm, [FakeTool(takes_query=True)])
+
+        assert json.loads(tool_messages(llm.requests[1])[0]["content"]) == {"error": "invalid_arguments"}
+        assert result.answer == "Done."
+
     def test_a_refused_call_does_not_echo_what_the_model_sent(self):
         llm = ScriptedLLM(
             asks(call("vector_search", arguments={"query": 5, "secret-key": "secret-value"})), says("Done.")
@@ -178,20 +189,51 @@ class TestBudgets:
         assert (result.answer, llm.calls, result.incomplete) == (None, 1, True)
         assert result.budget.elapsed_ms == 200_000
 
-    def test_a_slow_tool_is_stopped_at_the_deadline_and_reported_incomplete(self):
-        def slow(*, arguments, deadline):
-            import time
-
-            time.sleep(1.5)
+    def test_a_hanging_tool_is_stopped_before_the_reserve_so_the_final_answer_still_fits(self):
+        def hangs(*, arguments, deadline):
+            time.sleep(1.0)
             return ToolOutcome(items=[hit_item("late")])
 
         llm = ScriptedLLM(asks(call("vector_search")), says("Partial."))
+        llm.on_call = lambda: time.sleep(0.1) if llm.calls == 2 else None
 
-        result = run_loop(llm, [FakeTool(outcome=slow)], max_elapsed_ms=300, synthesis_reserve_ms=100)
+        result = run_loop(
+            llm, [FakeTool(outcome=hangs)], clock=time.monotonic, max_elapsed_ms=800, synthesis_reserve_ms=400
+        )
 
         delivered = json.loads(tool_messages(llm.requests[1])[0]["content"])
         assert (delivered["items"], delivered["incomplete"], delivered["reasons"]) == ([], True, ["deadline"])
         assert result.trace[0].incomplete is True
+        assert (result.answer, result.incomplete) == ("Partial.", True)
+
+    def test_a_hanging_exploration_call_is_stopped_before_the_reserve_so_the_final_answer_still_fits(self):
+        llm = ScriptedLLM(asks(call("vector_search")), says("Partial."))
+        llm.on_call = lambda: time.sleep(1.0 if llm.calls == 1 else 0.1)
+        search = FakeTool()
+
+        result = run_loop(llm, [search], clock=time.monotonic, max_elapsed_ms=800, synthesis_reserve_ms=400)
+
+        assert (result.answer, result.incomplete, llm.calls, search.calls) == ("Partial.", True, 2, [])
+        assert llm.requests[1]["tools"] == []
+
+    def test_only_the_final_call_may_use_the_synthesis_reserve(self):
+        llm = ScriptedLLM(asks(call("vector_search")), says(None), says("Done."))
+
+        run_loop(llm, [FakeTool()], max_elapsed_ms=120_000, synthesis_reserve_ms=15_000)
+
+        assert [request["kwargs"]["timeout"] for request in llm.requests] == [105.0, 105.0, 120.0]
+
+    def test_a_tool_call_that_starts_inside_the_reserve_is_not_run(self):
+        clock = FakeClock()
+        llm = ScriptedLLM(asks(call("vector_search")), says("Late answer."))
+        llm.on_call = lambda: clock.advance(seconds=100) if llm.calls == 1 else None
+        search = FakeTool()
+
+        result = run_loop(llm, [search], clock=clock, max_elapsed_ms=120_000, synthesis_reserve_ms=30_000)
+
+        delivered = json.loads(tool_messages(llm.requests[1])[0]["content"])
+        assert (search.calls, delivered["reasons"]) == ([], ["deadline"])
+        assert (result.answer, result.budget.tool_calls) == ("Late answer.", 1)
 
 
 class TestFailures:
