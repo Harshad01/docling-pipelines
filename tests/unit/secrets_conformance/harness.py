@@ -143,6 +143,10 @@ def library_exception(*, family: str, text: str) -> BaseException:
         from litellm.exceptions import AuthenticationError
 
         return AuthenticationError(message=text, llm_provider="p", model="m")
+    if family == "neo4j":
+        from neo4j.exceptions import ServiceUnavailable
+
+        return ServiceUnavailable(text)
     if family == "requests":
         from requests.exceptions import ConnectionError as RequestsConnectionError
 
@@ -274,6 +278,7 @@ CLIENT_TARGETS: tuple[tuple[str, str, str], ...] = (
     ("docpipe.core.operators.vectordb.adapters.outbound.milvus.resource_metadata", "MilvusClient", "milvus"),
     ("docpipe.core.operators.vectordb.adapters.outbound.milvus.batch_processor", "MilvusClient", "milvus"),
     ("docpipe.core.operators.vectordb.adapters.outbound.milvus.index_manager", "MilvusClient", "milvus"),
+    ("docpipe.core.operators.graph.adapters.neo4j.adapter", "GraphDatabase", "neo4j"),
     ("weaviate", "connect_to_custom", "weaviate"),
     ("weaviate", "connect_to_weaviate_cloud", "weaviate"),
     ("opensearchpy", "OpenSearch", "opensearch"),

@@ -301,7 +301,7 @@ class AbstractOperatorExecutor:
             len(skipped_docs),
         )
 
-        if failed_docs or skipped_docs:
+        if (failed_docs or skipped_docs) and self._operator != OperatorConstants.Operators.GRAPH_STORE:
             logger.warning(
                 "Node '%s' completed with issues: failed=%s, skipped=%s", node_id, len(failed_docs), len(skipped_docs)
             )

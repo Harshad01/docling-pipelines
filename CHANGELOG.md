@@ -9,6 +9,19 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `graph_store` operator (Storage) that writes each document as one revision of a source-grounded graph in Neo4j or a local DuckDB file: ordered chunks and sections, and, when the table has the knowledge-graph columns, entities, facts, roles, mentions and document-scoped aliases. The Neo4j driver is optional and installs with the new `graph` extra; the file backend needs no extra
+- Document-level integrity in `graph_store`: a document is published in one transaction with a completion stamp written last, so a failed write keeps the previous revision. A changed document replaces every row it owned, and documents removed from the source leave the graph (with `retain_deleted_docs: false` and incremental runs); if that cleanup fails, the job's soft-delete marks are reverted and the run fails
+- Entity resolution in `graph_store` across the documents of one `namespace`: same normalized name plus embedding similarity of the quoted context (`merge_above`), with no name-only fallback. Assignments do not depend on document arrival order, and flagged facts and conflicting aliases stay visible as diagnostics
+- `graph_store` keeps each fact's full evidence (document, chunk, quote and offsets), reads back only evidence from the caller's visible documents and revisions, and passes every input column through unchanged, including `kg_document_card`
+- Sample flows in `sample_flows/graph/` for a structure-only graph and for entities and facts
+
+### Changed
+
+- A flow may hold at most one `kg_extract` node
+- `AbstractOrchestrator` schedules `graph_store` for deletion-only input, so a run with no new documents still removes deleted documents from the graph
+
 ---
 
 ## [2.1.1] - 2026-11-30

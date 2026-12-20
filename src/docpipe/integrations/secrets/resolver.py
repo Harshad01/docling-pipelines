@@ -45,6 +45,7 @@ from functools import lru_cache
 from typing import TYPE_CHECKING, Any, Final
 from urllib.parse import urlsplit
 
+from docpipe.core.constants.operator_constants import OperatorConstants
 from docpipe.core.operators.secret_fields import (
     DECLARED_BY_PROVIDER_KEY,
     DESTINATION_FIELD_NAMES,
@@ -451,8 +452,11 @@ class SecretResolver:
         A missing ``secret_fields`` key counts as no declaration.
         """
         providers: dict[str, str] = {}
+        attributes = metadata.get(OperatorConstants.Config.ATTRIBUTES, {})
         for selector in metadata.get(DECLARED_BY_PROVIDER_KEY, {}):
             selected = SecretResolver._get_path(config=config, path=tuple(selector.split(".")))
+            if selected is None and "." not in selector and selector not in config:
+                selected = attributes.get(selector, {}).get(OperatorConstants.Config.DEFAULT)
             if isinstance(selected, str):
                 providers[selector] = selected
         return [tuple(field.split(".")) for field in effective_secret_fields(metadata=metadata, providers=providers)]

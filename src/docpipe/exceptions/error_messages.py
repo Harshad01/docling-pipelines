@@ -162,6 +162,11 @@ class ValidationCodeMessages(StrEnum):
         "storage_output: mode '{mode}' requires an upstream 'ingest_source' operator"
     )
 
+    # Knowledge-graph errors
+    MULTIPLE_KG_EXTRACT = (
+        "A flow supports at most one kg_extract node; use separate flows and named graphs to compare extractors"
+    )
+
     # Keyword Count Operator warnings
     KEYWORD_COUNT_AGGREGATE_LIMIT_EXCEEDED = (
         "Flow configures {total} keyword entries across all keyword_count nodes, "

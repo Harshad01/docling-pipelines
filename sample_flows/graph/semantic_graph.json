@@ -1,0 +1,85 @@
+{
+  "flow_name": "semantic-graph",
+  "description": "Store verified entities and facts in a Neo4j graph and keep the documents in a document set: Ingest -> Extract -> Chunk -> Knowledge extraction -> Graph Store -> Document Set. Needs the kg_extract operator and a Neo4j server.",
+  "global_config": {
+    "doc_column": "content",
+    "disable_validation": false,
+    "force_ingest": false,
+    "storage": "in-memory",
+    "execute_type": "local"
+  },
+  "flow": [
+    {
+      "type": "ingest_source",
+      "name": "ingest_documents",
+      "config": {
+        "provider": "filesystem",
+        "provider_config": {
+          "paths": ["./sample_documents"]
+        },
+        "include_filter": "pdf,txt,docx"
+      }
+    },
+    {
+      "type": "extract_operator",
+      "name": "extract_content",
+      "config": {
+        "text_extraction": {
+          "provider": "docling_library",
+          "doc_column": "content"
+        },
+        "entity_extraction": {
+          "provider": "none"
+        }
+      },
+      "depends_on": ["ingest_documents"]
+    },
+    {
+      "type": "chunker",
+      "name": "chunk_documents",
+      "config": {
+        "chunk_type": "simple",
+        "chunk_size": 512,
+        "chunk_overlap": 50
+      },
+      "depends_on": ["extract_content"]
+    },
+    {
+      "type": "kg_extract",
+      "name": "extract_knowledge",
+      "config": {},
+      "depends_on": ["chunk_documents"]
+    },
+    {
+      "type": "graph_store",
+      "name": "store_graph",
+      "config": {
+        "provider": "neo4j",
+        "namespace": "sample-library",
+        "provider_config": {
+          "uri": "bolt://localhost:7687",
+          "username": "neo4j",
+          "password": "${NEO4J_PASSWORD}"
+        },
+        "embedding_provider": "litellm",
+        "embedding_model": "openai/nomic-embed-text",
+        "embedding_provider_config": {
+          "api_base": "http://localhost:11434/v1",
+          "api_key": "${OLLAMA_API_KEY:-ollama}"
+        },
+        "merge_above": 0.88
+      },
+      "depends_on": ["extract_knowledge"]
+    },
+    {
+      "type": "document_set",
+      "name": "store_documents",
+      "config": {
+        "document_set_name": "sample-library",
+        "description": "Documents whose graph is stored in the sample-library namespace",
+        "data_backend": "duckdb"
+      },
+      "depends_on": ["store_graph"]
+    }
+  ]
+}

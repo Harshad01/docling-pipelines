@@ -37,6 +37,7 @@ _DATABASE_MODULES: Final[frozenset[str]] = frozenset(
         "duckdb",
         "_duckdb",  # duckdb >= 1.4 reports its exception classes under the native module
         "pymilvus",
+        "neo4j",
         "opensearchpy",
         "opensearch",
         "sqlite3",
