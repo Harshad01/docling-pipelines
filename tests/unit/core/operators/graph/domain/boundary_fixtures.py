@@ -1,7 +1,10 @@
 # SPDX-FileCopyrightText: The Docling-pipeline Contributors
 # SPDX-License-Identifier: MIT
 
-"""Shared pure-data boundary fixtures from design decision 9 for graph read contract tests."""
+"""Reusable input and expected-output boundary fixtures from design decision 9.
+
+These cases are pure data consumed by the file and Neo4j adapter tests of later tasks.
+"""
 
 from __future__ import annotations
 
@@ -10,14 +13,16 @@ from dataclasses import dataclass
 from docpipe.core.operators.graph.domain.identity import LocalKey
 from docpipe.core.operators.graph.domain.projection import ACL_PROTECTED, ACL_UNPROTECTED, SetGrant
 from docpipe.core.operators.graph.domain.read_contract import (
+    RECORD_BUDGET_LIMIT,
+    CallDeadline,
     ChunkRef,
-    EntityId,
     EvidenceEntry,
     FactRole,
     GraphFact,
     GraphId,
     ReadScope,
-    group_visible_cliques,
+    ReasonCode,
+    SourceGrant,
 )
 
 DEFAULT_NAMESPACE = "library-ns"
@@ -49,17 +54,26 @@ class FakeChunkBindingVerifier:
         source_revision: str,
         chunk_sequence_number: int,
         graph_text: str | None,
-    ) -> str | None:
+        deadline: CallDeadline,
+    ) -> tuple[SourceGrant, str] | None:
         self.calls.append((grant.set_id, document_id, source_revision, chunk_sequence_number, graph_text))
-        if not graph_text:
+        if (
+            deadline.expired()
+            or not graph_text
+            or grant.acl_state not in (ACL_PROTECTED, ACL_UNPROTECTED)
+            or grant.documents.get(document_id) != source_revision
+        ):
             return None
         expected = self._chunks.get((grant.set_id, document_id, source_revision, chunk_sequence_number))
         if expected is None or expected != graph_text:
             return None
-        return expected
+        return (
+            SourceGrant(set_id=grant.set_id, document_id=document_id, source_revision=source_revision),
+            expected,
+        )
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class SupportPairFixture:
     """One stored identity-support row with its two recorded scoring chunks."""
 
@@ -71,6 +85,21 @@ class SupportPairFixture:
     right_revision: str
     right_chunk: int
     right_text: str
+
+
+@dataclass(frozen=True, kw_only=True)
+class ChargedProofFailureFixture:
+    """Input and expected outcomes for a fetched row that fails chunk binding proof."""
+
+    grant: SetGrant
+    verifier: FakeChunkBindingVerifier
+    document_id: str
+    source_revision: str
+    chunk_sequence_number: int
+    graph_text: str
+    prior_rows_charged: int
+    expected_reason_at_limit: ReasonCode
+    expected_reason_over_limit: ReasonCode
 
 
 def make_evidence(
@@ -195,52 +224,22 @@ def support_pair_with_failing_chunk_fixture() -> tuple[ReadScope, FakeChunkBindi
     return scope, verifier, pairs
 
 
-def resolve_support_pair_groups(
-    *,
-    scope: ReadScope,
-    verifier: FakeChunkBindingVerifier,
-    members: tuple[LocalKey, ...],
-    pairs: list[SupportPairFixture],
-) -> tuple[list[tuple[EntityId, tuple[LocalKey, ...]]], bool]:
-    """Prove both scoring chunks per pair and group only via fully proved pairs."""
-    usable_pairs: list[tuple[LocalKey, LocalKey]] = []
-    saw_unproven = False
-    for pair in pairs:
-        left_ok = any(
-            verifier.prove_chunk(
-                grant=grant,
-                document_id=pair.left[0],
-                source_revision=pair.left_revision,
-                chunk_sequence_number=pair.left_chunk,
-                graph_text=pair.left_text,
-            )
-            is not None
-            for grant in scope.grants_by_document().get(pair.left[0], ())
-            if grant.documents.get(pair.left[0]) == pair.left_revision
-        )
-        right_ok = any(
-            verifier.prove_chunk(
-                grant=grant,
-                document_id=pair.right[0],
-                source_revision=pair.right_revision,
-                chunk_sequence_number=pair.right_chunk,
-                graph_text=pair.right_text,
-            )
-            is not None
-            for grant in scope.grants_by_document().get(pair.right[0], ())
-            if grant.documents.get(pair.right[0]) == pair.right_revision
-        )
-        if left_ok and right_ok:
-            usable_pairs.append((pair.left, pair.right))
-        else:
-            saw_unproven = True
-    groups = group_visible_cliques(
-        namespace=DEFAULT_NAMESPACE,
-        name_key=DEFAULT_NAME_KEY,
-        members=members,
-        direct_pairs=usable_pairs,
+def charged_row_failing_proof_fixture() -> ChargedProofFailureFixture:
+    """One fetched row at the 1,000-unit boundary whose graph text fails attachment proof."""
+    rev = "content:h1"
+    grant = SetGrant(set_id="set-a", acl_state=ACL_UNPROTECTED, documents={"doc-a": rev})
+    verifier = FakeChunkBindingVerifier(chunks={("set-a", "doc-a", rev, 0): "attachment text"})
+    return ChargedProofFailureFixture(
+        grant=grant,
+        verifier=verifier,
+        document_id="doc-a",
+        source_revision=rev,
+        chunk_sequence_number=0,
+        graph_text="mismatched graph text",
+        prior_rows_charged=RECORD_BUDGET_LIMIT - 1,
+        expected_reason_at_limit="source_unavailable",
+        expected_reason_over_limit="candidate_limit",
     )
-    return groups, saw_unproven
 
 
 def fact_with_omitted_role_fixture() -> tuple[GraphFact, set[str]]:

@@ -8,7 +8,7 @@ from __future__ import annotations
 import ast
 import inspect
 import json
-from dataclasses import fields
+from dataclasses import fields, is_dataclass
 from itertools import permutations
 from pathlib import Path
 
@@ -25,15 +25,12 @@ from tests.unit.core.operators.graph.domain.boundary_fixtures import (
     MEMBER_A,
     MEMBER_B,
     MEMBER_C,
-    FakeChunkBindingVerifier,
     abc_clique_pairs,
     abc_non_clique_pairs,
-    fact_with_omitted_role_fixture,
+    charged_row_failing_proof_fixture,
     first_chunk_51_facts_fixture,
     make_evidence,
     make_fact,
-    resolve_support_pair_groups,
-    support_pair_with_failing_chunk_fixture,
 )
 
 FORBIDDEN_IMPORT_PREFIXES = (
@@ -110,6 +107,8 @@ class TestConstantsAndEnums:
         assert rc.MAX_EXPANSION_FANOUT == 100
         assert rc.RECORD_BUDGET_LIMIT == 1000
         assert rc.MAX_CALL_DEADLINE_SECONDS == 5.0
+        assert "FactId" not in rc.__all__
+        assert not hasattr(rc, "FactId")
 
 
 class TestGrantAndScope:
@@ -117,43 +116,95 @@ class TestGrantAndScope:
         assert rc.SetGrant is SetGrant
         assert [item.name for item in fields(SetGrant)] == ["set_id", "acl_state", "documents"]
 
-    def test_read_scope_keeps_granting_sets_and_excludes_unknown(self) -> None:
+    def test_read_scope_returns_membership_candidates_and_excludes_unknown(self) -> None:
         open_grant = SetGrant(set_id="set-open", acl_state=ACL_UNPROTECTED, documents={"doc-shared": "content:h1"})
         protected_grant = SetGrant(set_id="set-prot", acl_state=ACL_PROTECTED, documents={"doc-shared": "content:h2"})
         unknown_grant = SetGrant(set_id="set-unk", acl_state=ACL_UNKNOWN, documents={"doc-shared": "content:h3"})
+        bare_grant = SetGrant(set_id="set-bare", acl_state=ACL_UNPROTECTED, documents={"doc-shared": "content:"})
+        raw_grant = SetGrant(set_id="set-raw", acl_state=ACL_UNPROTECTED, documents={"doc-shared": "raw-hash"})
         scope = rc.ReadScope(
             library_id="lib-1",
             caller="alice",
             namespace=DEFAULT_NAMESPACE,
-            grants=(open_grant, protected_grant, unknown_grant),
+            grants=(open_grant, protected_grant, unknown_grant, bare_grant, raw_grant),
         )
 
-        assert scope.active_grants == (open_grant, protected_grant)
-        assert scope.grants_by_document() == {"doc-shared": (open_grant, protected_grant)}
-        assert scope.source_grants(document_id="doc-shared") == (
-            rc.SourceGrant(set_id="set-open", document_id="doc-shared", source_revision="content:h1"),
-            rc.SourceGrant(set_id="set-prot", document_id="doc-shared", source_revision="content:h2"),
+        assert scope.active_grants == (open_grant, protected_grant, bare_grant, raw_grant)
+        assert scope.grants_by_document() == {"doc-shared": (open_grant, protected_grant, bare_grant, raw_grant)}
+        candidates = scope.membership_candidates(document_id="doc-shared")
+        assert candidates == (
+            rc.MembershipCandidate(
+                set_id="set-open",
+                acl_state=ACL_UNPROTECTED,
+                document_id="doc-shared",
+                source_revision="content:h1",
+            ),
+            rc.MembershipCandidate(
+                set_id="set-prot",
+                acl_state=ACL_PROTECTED,
+                document_id="doc-shared",
+                source_revision="content:h2",
+            ),
         )
+        assert not any(isinstance(candidate, rc.SourceGrant) for candidate in candidates)
 
-    def test_source_grant_requires_content_revision_prefix(self) -> None:
+    def test_read_scope_accepts_namespace_longer_than_id_cap_and_rejects_colon_or_blank(self) -> None:
+        long_ns = "n" * 300
+        scope = rc.ReadScope(library_id="lib-1", caller="alice", namespace=long_ns, grants=())
+        assert scope.namespace == long_ns
+
+        for bad_ns in ("", "   ", "ns:sub"):
+            with pytest.raises(ValueError, match="namespace"):
+                rc.ReadScope(library_id="lib-1", caller="alice", namespace=bad_ns, grants=())
+
+    @pytest.mark.parametrize("bad_revision", ["raw-hash", "content:", "content:   "])
+    def test_bare_content_revision_and_non_prefix_are_rejected(self, bad_revision: str) -> None:
         with pytest.raises(ValueError, match="content:"):
-            rc.SourceGrant(set_id="set-a", document_id="doc-a", source_revision="raw-hash")
+            rc.SourceGrant(set_id="set-a", document_id="doc-a", source_revision=bad_revision)
+        with pytest.raises(ValueError, match="content:"):
+            rc.MembershipCandidate(
+                set_id="set-a",
+                acl_state=ACL_UNPROTECTED,
+                document_id="doc-a",
+                source_revision=bad_revision,
+            )
+
+    def test_membership_candidate_rejects_unknown_acl_state(self) -> None:
+        with pytest.raises(ValueError, match="acl_state"):
+            rc.MembershipCandidate(
+                set_id="set-a",
+                acl_state=ACL_UNKNOWN,
+                document_id="doc-a",
+                source_revision="content:h1",
+            )
 
 
 class TestDeadlineAndBudget:
     def test_deadline_caps_at_min_of_five_seconds_and_remaining_time(self) -> None:
         clock = _FakeClock(start=50.0)
-        wide = rc.CallDeadline.start(remaining_seconds=12.0, clock=clock)
+        wide = rc.CallDeadline.start(remaining_seconds=30.0, clock=clock)
+        inf_remaining = rc.CallDeadline.start(remaining_seconds=float("inf"), clock=clock)
         tight = rc.CallDeadline.start(remaining_seconds=2.5, clock=clock)
         expired = rc.CallDeadline.start(remaining_seconds=-1.0, clock=clock)
 
         assert wide.remaining(clock=clock) == 5.0
+        assert inf_remaining.remaining(clock=clock) == 5.0
         assert tight.remaining(clock=clock) == 2.5
         assert expired.expired(clock=clock) is True
 
         clock.now = 53.0
         assert wide.expired(clock=clock) is False
         assert tight.expired(clock=clock) is True
+
+    @pytest.mark.parametrize("bad_max", [5.01, 10.0, -0.1, float("nan"), float("inf"), True])
+    def test_deadline_rejects_max_seconds_above_ceiling_or_invalid(self, bad_max: float) -> None:
+        with pytest.raises(ValueError, match="max_seconds"):
+            rc.CallDeadline.start(max_seconds=bad_max, remaining_seconds=1.0)
+
+    @pytest.mark.parametrize("bad_remaining", [float("nan"), True])
+    def test_deadline_rejects_invalid_remaining_seconds(self, bad_remaining: float) -> None:
+        with pytest.raises(ValueError, match="remaining_seconds"):
+            rc.CallDeadline.start(remaining_seconds=bad_remaining)
 
     def test_record_budget_allows_exact_limit_and_rejects_overflow(self) -> None:
         budget = rc.RecordBudget()
@@ -163,6 +214,18 @@ class TestDeadlineAndBudget:
         assert budget.remaining == 0
         assert budget.charge(rows=1) is False
         assert budget.used == 1000
+
+        fresh = rc.RecordBudget(limit=1000)
+        assert fresh.charge(rows=1001) is False
+        assert fresh.used == 0
+
+    def test_record_budget_rejects_values_above_ceiling_or_inconsistent_used(self) -> None:
+        with pytest.raises(ValueError, match="limit"):
+            rc.RecordBudget(limit=1001)
+        with pytest.raises(ValueError, match="used"):
+            rc.RecordBudget(used=1001)
+        with pytest.raises(ValueError, match="used"):
+            rc.RecordBudget(limit=5, used=6)
 
     def test_zero_budget_rejects_any_row_and_bool_is_rejected(self) -> None:
         zero = rc.RecordBudget(limit=0)
@@ -177,9 +240,13 @@ class TestSelectorsAndItems:
     def test_fact_ids_selector_bounds_and_uniqueness(self) -> None:
         selector = rc.FactIds(fact_ids=("fact-1", "fact-2"))
         assert selector.fact_ids == ("fact-1", "fact-2")
+        from_list = rc.FactIds(fact_ids=["fact-1", "fact-2"])  # type: ignore[arg-type]
+        assert from_list.fact_ids == ("fact-1", "fact-2")
 
         with pytest.raises(ValueError):
             rc.FactIds(fact_ids=())
+        with pytest.raises(ValueError):
+            rc.FactIds(fact_ids=[])  # type: ignore[arg-type]
         with pytest.raises(ValueError):
             rc.FactIds(fact_ids=tuple(f"f-{i}" for i in range(51)))
         with pytest.raises(ValueError, match="unique"):
@@ -187,7 +254,14 @@ class TestSelectorsAndItems:
         with pytest.raises(ValueError):
             rc.FactIds(fact_ids=("",))
         with pytest.raises(ValueError):
+            rc.FactIds(fact_ids=("   ",))
+        with pytest.raises(ValueError):
             rc.FactIds(fact_ids=("x" * 257,))
+        with pytest.raises(ValueError):
+            rc.FactIds(fact_ids=(123,))  # type: ignore[arg-type]
+        for bad_container in ("abc", {"fact-1"}, {"fact-1": 1}, 123, b"abc"):
+            with pytest.raises(ValueError, match="list or tuple"):
+                rc.FactIds(fact_ids=bad_container)  # type: ignore[arg-type]
 
     def test_document_id_selector_and_chunk_ref_validation(self) -> None:
         assert rc.DocumentId(document_id="doc-a").document_id == "doc-a"
@@ -202,7 +276,7 @@ class TestSelectorsAndItems:
 
     def test_fact_roles_evidence_and_attribute_collision_envelope(self) -> None:
         ev1 = make_evidence(document_id="doc-a", chunk_sequence_number=0, pages=None)
-        ev2 = make_evidence(document_id="doc-a", chunk_sequence_number=1, quote="Northwind pays Acme.", pages=(2, 3))
+        ev2 = make_evidence(document_id="doc-a", chunk_sequence_number=1, quote="Northwind pays Acme.", pages=(3, 1, 2))
         fact = make_fact(
             fact_id="fact-1",
             roles=(
@@ -213,7 +287,7 @@ class TestSelectorsAndItems:
         )
 
         assert len(fact.roles) == 2
-        assert [entry.pages for entry in fact.evidence] == [None, (2, 3)]
+        assert [entry.pages for entry in fact.evidence] == [None, (3, 1, 2)]
         assert fact.attributes_json == COLLISION_ATTRIBUTES_JSON
         parsed = json.loads(fact.attributes_json)
         assert parsed["time"] == "2024-01-01"
@@ -222,6 +296,10 @@ class TestSelectorsAndItems:
 
         with pytest.raises(ValueError, match="nonempty"):
             make_evidence(pages=())
+        with pytest.raises(ValueError, match="duplicates"):
+            make_evidence(pages=(3, 2, 3))
+        with pytest.raises(ValueError, match="not booleans"):
+            make_evidence(pages=(True,))  # type: ignore[arg-type]
         with pytest.raises(ValueError, match="nonempty"):
             make_fact(fact_id="fact-empty", evidence=())
 
@@ -308,6 +386,25 @@ class TestSelectorsAndItems:
         with pytest.raises(ValueError):
             rc.ReadEnvelope(items=(), incomplete=False, reasons=("unavailable",))
 
+    def test_multi_field_dataclasses_are_keyword_only(self) -> None:
+        for name in rc.__all__:
+            obj = getattr(rc, name)
+            if not (isinstance(obj, type) and is_dataclass(obj) and obj is not SetGrant):
+                continue
+            if len(fields(obj)) < 2:
+                continue
+            params = inspect.signature(obj).parameters
+            assert all(param.kind is inspect.Parameter.KEYWORD_ONLY for param in params.values()), name
+
+        with pytest.raises(TypeError):
+            rc.ReadScope("lib-1", "alice", DEFAULT_NAMESPACE, ())  # type: ignore[misc]
+        with pytest.raises(TypeError):
+            rc.ChunkRef("doc-a", 0)  # type: ignore[misc]
+        with pytest.raises(TypeError):
+            rc.ReadEnvelope((), False)  # type: ignore[misc]
+        with pytest.raises(TypeError):
+            rc.RecordBudget(10)  # type: ignore[misc]
+
 
 class TestGraphReadPortSignatures:
     def test_all_port_methods_are_keyword_only(self) -> None:
@@ -327,32 +424,30 @@ class TestGraphReadPortSignatures:
             non_self = [param for key, param in params.items() if key != "self"]
             assert all(param.kind is inspect.Parameter.KEYWORD_ONLY for param in non_self)
 
-        verifier_params = inspect.signature(graph_read.ChunkBindingVerifier.prove_chunk).parameters
+        verifier_sig = inspect.signature(graph_read.ChunkBindingVerifier.prove_chunk)
         assert all(
-            param.kind is inspect.Parameter.KEYWORD_ONLY for key, param in verifier_params.items() if key != "self"
+            param.kind is inspect.Parameter.KEYWORD_ONLY
+            for key, param in verifier_sig.parameters.items()
+            if key != "self"
         )
+        assert "deadline" in verifier_sig.parameters
+        assert verifier_sig.return_annotation == "tuple[SourceGrant, str] | None"
 
 
 class TestDecision9BoundaryFixtures:
-    def test_first_chunk_with_51_eligible_facts_keeps_first_50_whole_facts(self) -> None:
+    def test_first_chunk_with_51_eligible_facts_rejects_overflow(self) -> None:
         ref, eligible = first_chunk_51_facts_fixture()
         assert len(eligible) == 51
 
-        kept = eligible[: rc.MAX_CHUNK_CONTEXT_FACTS]
-        item = rc.ChunkItem(
+        accepted = rc.ChunkItem(
             document_id=ref.document_id,
             chunk_sequence_number=ref.chunk_sequence_number,
             seed=True,
-            facts=kept,
+            facts=eligible[: rc.MAX_CHUNK_CONTEXT_FACTS],
             entity_ids=(),
         )
-        envelope = rc.ReadEnvelope(items=(item,), incomplete=True, reasons=("result_limit",))
-
-        assert len(envelope.items[0].facts) == 50
-        assert envelope.items[0].facts[-1].fact_id == "fact-49"
-        assert "fact-50" not in {fact.fact_id for fact in envelope.items[0].facts}
-        assert envelope.incomplete is True
-        assert envelope.reasons == ("result_limit",)
+        assert len(accepted.facts) == 50
+        assert accepted.facts[-1].fact_id == "fact-49"
 
         with pytest.raises(ValueError, match="at most 50"):
             rc.ChunkItem(
@@ -363,59 +458,36 @@ class TestDecision9BoundaryFixtures:
                 entity_ids=(),
             )
 
-    def test_charged_row_failing_source_proof_counts_toward_budget(self) -> None:
-        grant = SetGrant(set_id="set-a", acl_state=ACL_UNPROTECTED, documents={"doc-a": "content:h1"})
-        verifier = FakeChunkBindingVerifier(chunks={("set-a", "doc-a", "content:h1", 0): "attachment text"})
+    def test_charged_row_failing_proof_counter_behavior(self) -> None:
+        fixture = charged_row_failing_proof_fixture()
+        budget = rc.RecordBudget(limit=rc.RECORD_BUDGET_LIMIT)
+        assert budget.charge(rows=fixture.prior_rows_charged) is True
+        assert budget.charge(rows=1) is True
 
-        budget_exact = rc.RecordBudget(limit=1000)
-        assert budget_exact.charge(rows=999) is True
-        assert budget_exact.charge(rows=1) is True
-        proved = verifier.prove_chunk(
-            grant=grant,
-            document_id="doc-a",
-            source_revision="content:h1",
-            chunk_sequence_number=0,
-            graph_text="mismatched graph text",
+        proved = fixture.verifier.prove_chunk(
+            grant=fixture.grant,
+            document_id=fixture.document_id,
+            source_revision=fixture.source_revision,
+            chunk_sequence_number=fixture.chunk_sequence_number,
+            graph_text=fixture.graph_text,
+            deadline=rc.CallDeadline.start(),
         )
         assert proved is None
-        assert budget_exact.used == 1000
-        assert rc.ReadEnvelope(items=(), incomplete=True, reasons=("source_unavailable",)).reasons == (
-            "source_unavailable",
+        assert budget.used == rc.RECORD_BUDGET_LIMIT
+        assert budget.charge(rows=1) is False
+        assert budget.used == rc.RECORD_BUDGET_LIMIT
+
+    def test_projected_entity_id_uses_single_pass_iterator_and_rejects_empty(self) -> None:
+        expected = canonical_entity_id(namespace=DEFAULT_NAMESPACE, name_key=DEFAULT_NAME_KEY, first_member=MEMBER_A)
+        actual = rc.projected_entity_id(
+            namespace=DEFAULT_NAMESPACE,
+            name_key=DEFAULT_NAME_KEY,
+            members=(member for member in (MEMBER_C, MEMBER_A, MEMBER_B)),
         )
+        assert actual == expected
 
-        # One additional row crosses the 1,000-unit budget and stops with candidate_limit.
-        assert budget_exact.charge(rows=1) is False
-        assert budget_exact.used == 1000
-
-    def test_support_pair_with_one_failing_scoring_chunk_is_unusable_but_other_pair_connects(self) -> None:
-        scope, verifier, pairs = support_pair_with_failing_chunk_fixture()
-
-        groups, saw_unproven = resolve_support_pair_groups(
-            scope=scope, verifier=verifier, members=(MEMBER_A, MEMBER_B), pairs=pairs
-        )
-        assert saw_unproven is True
-        assert len(groups) == 1
-        assert groups[0][1] == (MEMBER_A, MEMBER_B)
-
-        only_failing_groups, only_failing_unproven = resolve_support_pair_groups(
-            scope=scope, verifier=verifier, members=(MEMBER_A, MEMBER_B), pairs=pairs[:1]
-        )
-        assert only_failing_unproven is True
-        assert len(only_failing_groups) == 2
-
-    def test_fact_whose_role_id_was_omitted_is_not_returned(self) -> None:
-        fact, omitted_entities = fact_with_omitted_role_fixture()
-        has_omitted_role = any(role.entity_id in omitted_entities for role in fact.roles)
-        assert has_omitted_role is True
-
-        envelope: rc.ReadEnvelope[rc.GraphFact] = rc.ReadEnvelope(
-            items=() if has_omitted_role else (fact,),
-            incomplete=True,
-            reasons=("candidate_limit",),
-        )
-        assert envelope.items == ()
-        assert envelope.incomplete is True
-        assert envelope.reasons == ("candidate_limit",)
+        with pytest.raises(ValueError, match="nonempty"):
+            rc.projected_entity_id(namespace=DEFAULT_NAMESPACE, name_key=DEFAULT_NAME_KEY, members=iter(()))
 
     @pytest.mark.parametrize("order", list(permutations((MEMBER_A, MEMBER_B, MEMBER_C))))
     def test_all_visible_abc_non_clique_and_hidden_bridge_preserve_ids(self, order) -> None:
