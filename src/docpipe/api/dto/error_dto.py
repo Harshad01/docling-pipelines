@@ -121,6 +121,9 @@ ErrorCode = Literal[
     "document_set_constraint_violation",
     # Document class operation error codes
     "document_class_list_failed",
+    # Retrieval agent host error codes
+    "retrieval_disabled",
+    "queue_full",
 ]
 
 
