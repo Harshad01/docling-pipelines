@@ -11,7 +11,6 @@ from typing import Any
 import duckdb
 
 from docpipe.core.operators.graph.adapters.file.read_sql import Query, scope_clause, with_scope
-from docpipe.core.operators.graph.domain.ports.graph_read import ChunkBindingVerifier
 from docpipe.core.operators.graph.domain.read_contract import (
     CallDeadline,
     ReadScope,
@@ -46,12 +45,10 @@ class ReadSession:
         *,
         cursor: duckdb.DuckDBPyConnection,
         scope: ReadScope,
-        verifier: ChunkBindingVerifier,
         deadline: CallDeadline,
         budget: RecordBudget,
     ) -> None:
         self.scope = scope
-        self.verifier = verifier
         self.deadline = deadline
         self.budget = budget
         self._cursor = cursor

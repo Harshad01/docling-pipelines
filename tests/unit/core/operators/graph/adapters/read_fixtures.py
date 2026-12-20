@@ -14,6 +14,7 @@ import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
+from docpipe.core.operators.graph.domain.identity import normalize_name
 from docpipe.core.operators.graph.domain.models import (
     DISPOSITION_ACCEPTED,
     DISPOSITION_FLAGGED,
@@ -26,7 +27,13 @@ from docpipe.core.operators.graph.domain.models import (
 )
 from docpipe.core.operators.graph.domain.ports.graph_read import ChunkBindingVerifier
 from docpipe.core.operators.graph.domain.projection import ACL_PROTECTED, ACL_UNKNOWN, ACL_UNPROTECTED, SetGrant
-from docpipe.core.operators.graph.domain.read_contract import CallDeadline, ReadScope, SourceGrant
+from docpipe.core.operators.graph.domain.read_contract import (
+    CallDeadline,
+    EntityId,
+    ReadScope,
+    SourceGrant,
+    projected_entity_id,
+)
 from tests.unit.core.operators.graph.domain.boundary_fixtures import DEFAULT_GRAPH_ID, DEFAULT_NAMESPACE
 
 CALLER = "reader"
@@ -251,6 +258,62 @@ def single_set_world(*documents: SourceDocument, acl_state: str = ACL_UNPROTECTE
     return World(sets=(SetSpec(set_id="set-open", acl_state=acl_state, documents=documents),), **kwargs)  # type: ignore[arg-type]
 
 
+def entity_id_of(*, document_id: str, local_id: str, name: str) -> EntityId:
+    """Projected ID of a lone visible mention, as every read must return it."""
+    return projected_entity_id(namespace=NAMESPACE, name_key=normalize_name(name), members=((document_id, local_id),))
+
+
+MIXED_VISIBLE: dict[str, frozenset[str]] = {
+    "open+protected": frozenset({"doc-open", "doc-prot-ok"}),
+    "open+unknown": frozenset({"doc-open"}),
+    "protected+unknown": frozenset({"doc-prot-ok"}),
+    "open+protected-empty": frozenset({"doc-open"}),
+}
+ALL_MIXED_DOCUMENTS = ("doc-open", "doc-prot-ok", "doc-prot-denied", "doc-prot-empty", "doc-unknown")
+
+
+def mixed_document(*, document_id: str) -> SourceDocument:
+    """One document with two entities, an n-ary fact between them and a document-anchored fact."""
+    return make_document(
+        document_id=document_id,
+        texts={0: f"{document_id} supplies a partner.", 1: f"{document_id} notes a date."},
+        entities=(
+            EntitySpec(local_id="e", name=f"Entity {document_id}", chunks=(0,)),
+            EntitySpec(local_id="p", name=f"Partner {document_id}", chunks=(0,)),
+        ),
+        facts=(
+            FactSpec(
+                fact_id=f"fact-supply-{document_id}",
+                chunks=(0,),
+                roles=(("supplier", "e"), ("buyer", "p")),
+                anchor_local_id="e",
+            ),
+            FactSpec(fact_id=f"fact-date-{document_id}", chunks=(1,)),
+        ),
+        allowed_users={"doc-prot-denied": ("other",), "doc-prot-empty": ()}.get(document_id, (CALLER,)),
+    )
+
+
+def mixed_world(*, combination: str) -> World:
+    """Build one of the four shared-namespace combinations of design decision 4."""
+    documents = {document_id: mixed_document(document_id=document_id) for document_id in ALL_MIXED_DOCUMENTS}
+    open_set = SetSpec(set_id="set-open", acl_state=ACL_UNPROTECTED, documents=(documents["doc-open"],))
+    protected = SetSpec(
+        set_id="set-prot",
+        acl_state=ACL_PROTECTED,
+        documents=(documents["doc-prot-ok"], documents["doc-prot-denied"]),
+    )
+    unknown = SetSpec(set_id="set-unknown", acl_state=ACL_UNKNOWN, documents=(documents["doc-unknown"],))
+    empty = SetSpec(set_id="set-empty", acl_state=ACL_PROTECTED, documents=(documents["doc-prot-empty"],))
+    chosen = {
+        "open+protected": (open_set, protected),
+        "open+unknown": (open_set, unknown),
+        "protected+unknown": (protected, unknown),
+        "open+protected-empty": (open_set, empty),
+    }[combination]
+    return World(sets=chosen)
+
+
 def attributes_with_literal(*, key: str, values: Sequence[str]) -> str:
     """Build an attribute envelope with one literal."""
     return json.dumps({"literals": {key: list(values)}, "time": None, "diagnostics": {}}, separators=(",", ":"))
@@ -269,8 +332,13 @@ __all__ = [
     "FactSpec",
     "FakeVerifier",
     "SetSpec",
+    "ALL_MIXED_DOCUMENTS",
+    "MIXED_VISIBLE",
     "World",
     "attributes_with_literal",
+    "entity_id_of",
+    "mixed_document",
+    "mixed_world",
     "make_document",
     "single_set_world",
 ]

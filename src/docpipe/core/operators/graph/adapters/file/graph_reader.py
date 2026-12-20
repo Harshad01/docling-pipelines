@@ -5,13 +5,17 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from contextlib import suppress
 from pathlib import Path
 
 import duckdb
 
+from docpipe.core.operators.graph.adapters.file.entity_lookup import lookup_entities
+from docpipe.core.operators.graph.adapters.file.identity_reader import IdentityReader
 from docpipe.core.operators.graph.adapters.file.read_session import ReadSession, ReadStop
 from docpipe.core.operators.graph.adapters.file.read_sql import NORMALIZE_FUNCTION, any_visible_document
+from docpipe.core.operators.graph.adapters.file.source_reader import SourceReader
 from docpipe.core.operators.graph.domain.identity import normalize_name
 from docpipe.core.operators.graph.domain.ports.graph_read import ChunkBindingVerifier, GraphReadPort
 from docpipe.core.operators.graph.domain.read_contract import (
@@ -59,7 +63,7 @@ class FileGraphReader(GraphReadPort):
         self, *, scope: ReadScope, deadline: CallDeadline, budget: RecordBudget
     ) -> ReadEnvelope[bool]:
         """Probe whether the namespace holds a completed document the caller may read."""
-        session = self._session(scope=scope, verifier=None, deadline=deadline, budget=budget)
+        session = self._session(scope=scope, deadline=deadline, budget=budget)
         try:
             found = bool(session.fetch(body=any_visible_document(), limit=1))
         except ReadStop as stop:
@@ -78,7 +82,20 @@ class FileGraphReader(GraphReadPort):
         deadline: CallDeadline,
         budget: RecordBudget,
     ) -> ReadEnvelope[EntityItem]:
-        raise NotImplementedError
+        """Look up distinct visible entities by literal normalized name or alias substring."""
+        session = self._session(scope=scope, deadline=deadline, budget=budget)
+        sources = SourceReader(session=session, verifier=verifier)
+        identity = IdentityReader(session=session, sources=sources)
+
+        def work(items: list[EntityItem]) -> None:
+            found = lookup_entities(
+                session=session, sources=sources, identity=identity, name=name, entity_type=entity_type
+            )
+            items.extend(found[:limit])
+            if len(found) > limit:
+                session.note("result_limit")
+
+        return self._collect(session=session, work=work)
 
     def expand_entity(
         self,
@@ -137,14 +154,16 @@ class FileGraphReader(GraphReadPort):
         """Close the read-only connection."""
         self._connection.close()
 
-    def _session(
-        self,
-        *,
-        scope: ReadScope,
-        verifier: ChunkBindingVerifier | None,
-        deadline: CallDeadline,
-        budget: RecordBudget,
-    ) -> ReadSession:
-        return ReadSession(
-            cursor=self._connection.cursor(), scope=scope, verifier=verifier, deadline=deadline, budget=budget
-        )
+    def _session(self, *, scope: ReadScope, deadline: CallDeadline, budget: RecordBudget) -> ReadSession:
+        return ReadSession(cursor=self._connection.cursor(), scope=scope, deadline=deadline, budget=budget)
+
+    @staticmethod
+    def _collect[T](*, session: ReadSession, work: Callable[[list[T]], None]) -> ReadEnvelope[T]:
+        """Run a read, keeping the items finished before a stop and reporting why it stopped."""
+        items: list[T] = []
+        try:
+            work(items)
+        except ReadStop as stop:
+            session.note(stop.reason)
+        reasons = session.reasons
+        return ReadEnvelope(items=tuple(items), incomplete=bool(reasons), reasons=reasons)

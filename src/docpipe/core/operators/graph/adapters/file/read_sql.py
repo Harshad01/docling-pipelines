@@ -44,7 +44,7 @@ def scope_clause(*, scope: ReadScope, exact_revision: bool) -> Query:
     sql = (
         "WITH scope AS (SELECT unnest(?::VARCHAR[]) AS document_id, unnest(?::VARCHAR[]) AS revision, "
         "unnest(?::VARCHAR[]) AS acl_state), "
-        "visible AS (SELECT DISTINCT d.document_id FROM kg_documents d "
+        "visible AS (SELECT DISTINCT d.namespace, d.document_id FROM kg_documents d "
         f"JOIN scope s ON s.document_id = d.document_id{revision_match} "
         f"WHERE d.namespace = ? AND d.completed_at IS NOT NULL AND (s.acl_state = '{ACL_UNPROTECTED}' OR {_ACL_CHECK})) "
     )
@@ -66,3 +66,102 @@ def with_scope(*, scope_query: Query, body: Query) -> Query:
 def any_visible_document() -> Query:
     """One visible document, enough to prove the namespace is populated for the caller."""
     return Query(sql="SELECT document_id FROM visible ORDER BY document_id")
+
+
+def documents_by_id(*, document_ids: list[str]) -> Query:
+    """Authorized document rows by ID, whatever revision they hold."""
+    return Query(
+        sql="SELECT d.document_id, d.name, d.source_revision, d.allowed_users FROM kg_documents d "
+        f"{_visible('d')} WHERE d.document_id IN (SELECT unnest(?::VARCHAR[])) ORDER BY d.document_id",
+        params=(document_ids,),
+    )
+
+
+def chunk_by_key(*, document_id: str, sequence: int) -> Query:
+    """One stored chunk of a visible document."""
+    return Query(
+        sql="SELECT c.document_id, c.sequence, c.text, c.structure_json FROM kg_chunks c "
+        f"{_visible('c')} WHERE c.document_id = ? AND c.sequence = ? ORDER BY c.sequence",
+        params=(document_id, sequence),
+    )
+
+
+def local_entities_named(*, name_key: str) -> Query:
+    """The visible local entities that share a normalized name."""
+    return Query(
+        sql="SELECT e.document_id, e.local_id, e.name, e.entity_type FROM kg_local_entities e "
+        f"{_visible('e')} WHERE e.name_key = ? ORDER BY e.document_id, e.local_id",
+        params=(name_key,),
+    )
+
+
+def located_mentions_named(*, name_key: str) -> Query:
+    """The located mentions of the visible local entities that share a normalized name."""
+    return Query(
+        sql="SELECT m.document_id, m.local_id, m.chunk_sequence, m.quote, m.quote_start, m.quote_end, "
+        "m.source_refs_json FROM kg_mentions m "
+        "JOIN kg_local_entities e ON e.namespace = m.namespace AND e.document_id = m.document_id "
+        f"AND e.local_id = m.local_id {_visible('m')} "
+        "WHERE e.name_key = ? AND m.quote_start IS NOT NULL AND m.quote_end IS NOT NULL "
+        "ORDER BY m.document_id, m.local_id, m.chunk_sequence, m.quote_start",
+        params=(name_key,),
+    )
+
+
+def support_named(*, name_key: str) -> Query:
+    """The stored support rows of a normalized name that touch at least one visible document."""
+    return Query(
+        sql="SELECT s.document_a, s.local_a, s.revision_a, s.chunk_a, s.document_b, s.local_b, s.revision_b, "
+        "s.chunk_b FROM kg_support s WHERE s.name_key = ? AND EXISTS (SELECT 1 FROM visible v "
+        "WHERE v.namespace = s.namespace AND (v.document_id = s.document_a OR v.document_id = s.document_b)) "
+        "ORDER BY s.document_a, s.local_a, s.document_b, s.local_b",
+        params=(name_key,),
+    )
+
+
+def entity_by_projected_id(*, entity_id: str) -> Query:
+    """Names of visible local entities whose own ID hash equals `entity_id`.
+
+    A projected ID is the hash of its smallest member, so that member is found in SQL without scanning
+    rows into Python. The hash matches `canonical_entity_id`.
+    """
+    return Query(
+        sql="SELECT DISTINCT e.name_key FROM kg_local_entities e "
+        f"{_visible('e')} WHERE substr(sha256(concat_ws(chr(31), e.namespace, e.name_key, e.document_id, "
+        "e.local_id)), 1, 32) = ? ORDER BY e.name_key",
+        params=(entity_id,),
+    )
+
+
+def name_keys_matching(*, needle: str) -> Query:
+    """Normalized names of visible entities whose name or linked alias contains `needle`."""
+    alias_match = (
+        "EXISTS (SELECT 1 FROM kg_aliases a WHERE a.namespace = e.namespace AND a.document_id = e.document_id "
+        f"AND a.local_id = e.local_id AND a.status = 'linked' AND {_alias_contains()})"
+    )
+    return Query(
+        sql="SELECT DISTINCT e.name_key FROM kg_local_entities e "
+        f"{_visible('e')} WHERE (contains(e.name_key, ?) OR {alias_match}) ORDER BY e.name_key",
+        params=(needle, needle, needle),
+    )
+
+
+def aliases_matching(*, name_key: str, needle: str) -> Query:
+    """Linked aliases of the visible entities of one name that contain `needle`."""
+    return Query(
+        sql="SELECT a.document_id, a.local_id, a.short_name, a.full_name, a.chunk_sequence, a.quote, a.quote_start, "
+        "a.quote_end, a.source_refs_json FROM kg_aliases a "
+        "JOIN kg_local_entities e ON e.namespace = a.namespace AND e.document_id = a.document_id "
+        f"AND e.local_id = a.local_id {_visible('a')} "
+        f"WHERE e.name_key = ? AND a.status = 'linked' AND {_alias_contains()} ORDER BY a.document_id, a.alias_index",
+        params=(name_key, needle, needle),
+    )
+
+
+def _visible(alias: str) -> str:
+    """Join a table to the visible documents of its own namespace."""
+    return f"JOIN visible v ON v.namespace = {alias}.namespace AND v.document_id = {alias}.document_id"
+
+
+def _alias_contains() -> str:
+    return f"(contains({NORMALIZE_FUNCTION}(a.short_name), ?) OR contains({NORMALIZE_FUNCTION}(a.full_name), ?))"
