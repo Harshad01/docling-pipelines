@@ -198,6 +198,30 @@ def test_authorized_facts_of_different_sets_join_with_their_own_citations(*, tmp
     assert [step.fact.evidence[0].document_id for step in path.steps] == ["doc-open", "doc-prot"]
 
 
+def test_two_documents_with_the_same_fact_id_give_no_route_through_both(*, tmp_path: Path) -> None:
+    open_document = _document(ALPHA_BETA)
+    protected_document = make_document(
+        document_id="doc-prot",
+        texts={0: "Beta steel supplies Gamma.", 1: "Beta and Gamma are named in steel."},
+        entities=(
+            EntitySpec(local_id="beta", name="Beta", chunks=(0, 1)),
+            EntitySpec(local_id="gamma", name="Gamma", chunks=(1,)),
+        ),
+        facts=(FactSpec(fact_id=ALPHA_BETA.fact_id, chunks=(0,), roles=(("supplier", "beta"), ("buyer", "gamma"))),),
+    )
+    world = World(
+        sets=(
+            SetSpec(set_id="set-open", acl_state=ACL_UNPROTECTED, documents=(open_document,)),
+            SetSpec(set_id="set-prot", acl_state=ACL_PROTECTED, documents=(protected_document,)),
+        ),
+        keywords=("steel",),
+    )
+
+    result = _find_path(tmp_path=tmp_path, world=world, start=ALPHA, end=GAMMA)
+
+    assert (result.items, result.incomplete) == ((), False)
+
+
 def test_more_paths_than_the_limit_report_result_limit(*, tmp_path: Path) -> None:
     extra = FactSpec(fact_id="f0-direct", chunks=(0,), roles=(("x", "alpha"), ("y", "gamma")))
 

@@ -108,7 +108,7 @@ class PathSearch:
         members = self._identity.view(name_key=middle.normalized_name).groups[middle.entity_id]
         for second_row, second_links in self._incident(members=members):
             roles = _first_role_by_entity(links=second_links)
-            if (second_row["document_id"], second_row["fact_id"]) == first.key:
+            if second_row["fact_id"] == first.row["fact_id"]:  # a path needs distinct fact IDs
                 continue
             if middle.entity_id in roles and end_id in roles:
                 second = _Hop(
