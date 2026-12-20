@@ -89,6 +89,7 @@ def _graph_store(
     merge_above: float = 0.88,
     embedding: DataCardGraphEmbedding | None = None,
     producers: list[str] | None = None,
+    retrievable: bool | None = True,
 ) -> DataCardOperator:
     return DataCardOperator(
         type="graph_store",
@@ -98,7 +99,7 @@ def _graph_store(
             path=namespace,
             connection=connection,
             resolution=DataCardGraphResolution(merge_above=merge_above, embedding=embedding),
-            retrievable=True,
+            retrievable=retrievable,
             producing_extraction_node_ids=producers or [],
         ),
     )
@@ -610,6 +611,36 @@ class TestGraphStoreResolution:
             provider="watsonx", model_id="ibm/slate-125m-english-rtrvr"
         )
         assert graph.extraction is None
+
+    @pytest.mark.parametrize(
+        ("recorded", "expected"),
+        [(True, True), (False, False), (None, True)],
+        ids=["true", "explicit_false", "null_is_legacy_true"],
+    )
+    def test_card_retrievable_flag_is_preserved_and_null_stays_true(
+        self, recorded: bool | None, expected: bool
+    ) -> None:
+        operators = [_graph_store(retrievable=recorded)]
+        card = DataCard(
+            flows=[_flow(flow_id="f1", runs=[_run(executed_at="2026-01-01T00:00:00Z", operators=operators)])]
+        )
+
+        (graph,) = DerivativeResolution.resolve(card=card).graph_stores
+
+        assert graph.retrievable is expected
+
+    def test_card_without_retrievable_key_resolves_as_retrievable(self) -> None:
+        store = DataCardDerivativeStore.from_dict(
+            data={"name": "neo4j", "path": "kb", "resolution": {"merge_above": 0.88}}
+        )
+        operators = [DataCardOperator(type="graph_store", node_id="graph", derivative_store=store)]
+        card = DataCard(
+            flows=[_flow(flow_id="f1", runs=[_run(executed_at="2026-01-01T00:00:00Z", operators=operators)])]
+        )
+
+        (graph,) = DerivativeResolution.resolve(card=card).graph_stores
+
+        assert graph.retrievable is True
 
     def test_lexical_resolution_keeps_null_embedding_and_null_connection(self) -> None:
         card = DataCard(

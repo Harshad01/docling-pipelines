@@ -177,7 +177,7 @@ class DerivativeResolution:
                         merge_above=resolution.merge_above,
                         embedding=embedding,
                     ),
-                    retrievable=True,
+                    retrievable=store_info.retrievable is not False,
                 )
             )
         return stores
