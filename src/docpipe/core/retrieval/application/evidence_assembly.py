@@ -297,6 +297,7 @@ class EvidenceAssemblyService:
         deadline: CallDeadline,
         support_map: Mapping[str, ProjectionSupport],
     ) -> tuple[AssembledFact | None, list[ReasonCode]]:
+        """Recover all evidence entries for one fact and omit it if any index would shift."""
         referenced_indices = self._extract_value_check_indices(
             attributes_json=fact.attributes_json,
             evidence_count=len(fact.evidence),
@@ -356,6 +357,7 @@ class EvidenceAssemblyService:
         scope: ReadScope,
         deadline: CallDeadline,
     ) -> tuple[AssembledEvidence | None, list[ReasonCode]]:
+        """Prove one entry across each active set grant without reading denied set text."""
         if deadline.expired():
             return None, [_DEADLINE]
 
@@ -417,6 +419,7 @@ class EvidenceAssemblyService:
 
     @staticmethod
     def _validate_max_chars(*, max_chars: int | None) -> None:
+        """Reject boolean or negative character caps."""
         if max_chars is None:
             return
         if isinstance(max_chars, bool) or not isinstance(max_chars, int) or max_chars < 0:
@@ -424,10 +427,12 @@ class EvidenceAssemblyService:
 
     @staticmethod
     def _is_content_revision(*, revision: str) -> bool:
+        """Return True for a content revision with a nonempty suffix."""
         return revision.startswith(CONTENT_REVISION_PREFIX) and bool(revision[len(CONTENT_REVISION_PREFIX) :].strip())
 
     @staticmethod
     def _dedupe_facts(*, facts: Sequence[GraphFact]) -> list[GraphFact]:
+        """Keep the first occurrence of each ``(graph_id, fact_id)`` pair."""
         seen: set[tuple[str, str]] = set()
         unique: list[GraphFact] = []
         for fact in facts:
@@ -473,6 +478,7 @@ class EvidenceAssemblyService:
 
     @staticmethod
     def _fact_entity_ids(*, fact: GraphFact) -> set[str]:
+        """Return role entity IDs plus the anchor ID when the fact is entity-anchored."""
         entities = {role.entity_id for role in fact.roles}
         if fact.anchor_kind == "entity":
             entities.add(fact.anchor_id)
@@ -482,6 +488,7 @@ class EvidenceAssemblyService:
     def _collect_fact_support(
         cls, *, fact: GraphFact, support_map: Mapping[str, ProjectionSupport]
     ) -> tuple[tuple[ChunkRef, ...], tuple[str, ...]]:
+        """Gather unique support chunks and fact IDs for entities referenced by ``fact``."""
         chunks: dict[ChunkRef, None] = {}
         fact_ids: dict[str, None] = {}
         for entity_id in sorted(cls._fact_entity_ids(fact=fact)):
@@ -545,6 +552,7 @@ class EvidenceAssemblyService:
         assembled_by_key: Mapping[tuple[str, str], AssembledFact],
         lost_entities: AbstractSet[str],
     ) -> PathItem | None:
+        """Substitute recovered facts into ``path``, or return None if a step or entity was lost."""
         if any(entity_id in lost_entities for entity_id in path.entity_ids):
             return None
         steps: list[PathStep] = []
@@ -571,6 +579,7 @@ class EvidenceAssemblyService:
         to_payload: Callable[[T], object],
         to_key: Callable[[T], K],
     ) -> tuple[list[T], list[K]]:
+        """Keep the longest prefix of whole items whose compact JSON array fits in ``max_chars``."""
         kept: list[T] = []
         trimmed: list[K] = []
         total_chars = 2  # JSON array brackets.
