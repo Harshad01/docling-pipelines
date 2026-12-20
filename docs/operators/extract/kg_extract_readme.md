@@ -95,7 +95,7 @@ text-only flow.
 | `provider` | string | Yes | — | `litellm` or `watsonx` |
 | `model_name` | string | Yes | — | Model identifier of the provider. Every call of the operator uses this one model |
 | `provider_config` | object | No | `{}` | Connection settings from the shared provider schema. `api_key`, `api_base` and `url` may be secret references |
-| `chunks_column` | string | No | `chunked_content` | Column that holds the chunk records |
+| `chunks_column` | string | No | `chunked_content` | Column that holds the chunk records. Flow validation checks the configured name. Operator discovery lists the default name as the required input column, because it reads that list without the configuration |
 | `entities_column` | string | No | `entities` | Upstream entities. Their text values are hints that become name candidates when they occur in a chunk. A missing column means no hints |
 | `document_type_column` | string | No | `document_type` | Classified document type. A missing column or a null value means open extraction |
 | `context_chars` | integer | No | `300` | Characters of the previous chunk shown as context. At least `0`. Context is never quotable |
