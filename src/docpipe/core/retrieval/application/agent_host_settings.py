@@ -3,7 +3,7 @@
 
 """Settings of the interim retrieval agent host, read from the ``retrieval`` config block."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from docpipe.utils.infrastructure.config_utils import DocpipeConfigLoader
@@ -14,8 +14,20 @@ DEFAULT_MAX_CONCURRENT_RUNS = 4
 
 
 @dataclass(frozen=True)
+class AgentLimits:
+    """What one run may spend. The last LLM call and ``synthesis_reserve_ms`` are kept for the final answer."""
+
+    max_llm_calls: int = 8
+    max_tool_calls: int = 12
+    max_elapsed_ms: int = 120_000
+    max_tool_result_chars: int = 8_000
+    max_synthesis_chars: int = 30_000
+    synthesis_reserve_ms: int = 15_000
+
+
+@dataclass(frozen=True)
 class RetrievalAgentSettings:
-    """Switches and limits of the agent routes.
+    """Switches and limits of the agent routes and the budgets of one run.
 
     The routes are on only when both ``retrieval.enabled`` and ``retrieval.agent.enabled`` are true.
     """
@@ -24,6 +36,7 @@ class RetrievalAgentSettings:
     default_limit: int
     max_pending_jobs: int
     max_concurrent_runs: int
+    limits: AgentLimits = field(default_factory=AgentLimits)
 
     @classmethod
     def load(cls) -> "RetrievalAgentSettings":
@@ -57,6 +70,18 @@ class RetrievalAgentSettings:
             max_concurrent_runs=cls._positive_int(
                 value=agent_dict.get("max_concurrent_runs"), default=DEFAULT_MAX_CONCURRENT_RUNS
             ),
+            limits=cls._load_limits(agent=agent_dict),
+        )
+
+    @classmethod
+    def _load_limits(cls, *, agent: dict[str, Any]) -> AgentLimits:
+        """Read the run budgets from ``retrieval.agent``; an unset key keeps its default."""
+        defaults = AgentLimits()
+        return AgentLimits(
+            **{
+                name: cls._positive_int(value=agent.get(name), default=getattr(defaults, name))
+                for name in AgentLimits.__dataclass_fields__
+            }
         )
 
     @staticmethod

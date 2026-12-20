@@ -6,6 +6,7 @@
 from collections.abc import Mapping
 from dataclasses import dataclass
 
+from docpipe.core.assets.derivatives.domain.models.derivative import DocumentSetDerivative
 from docpipe.core.assets.derivatives.domain.ports.derivative_resolver import DerivativeResolverPort
 from docpipe.core.operators.graph.domain.read_contract import CallDeadline, ReasonCode
 from docpipe.core.retrieval.application.graph_connections import GraphConnectionMap
@@ -32,6 +33,25 @@ class VectorSearchOutcome:
         return bool(self.reasons)
 
 
+@dataclass(frozen=True)
+class SetDescription:
+    """What a member document set says about itself, and whether a search can reach it."""
+
+    document_set_id: str
+    purpose: str | None
+    summary: str | None
+    language: str | None
+    searchable: bool
+
+
+@dataclass(frozen=True)
+class LibraryDescription:
+    """The member sets of a library with the fixed note codes of the stores a search skips."""
+
+    sets: tuple[SetDescription, ...]
+    notes: tuple[str, ...] = ()
+
+
 class VectorRetriever:
     """Plans the stores of a library and searches them one after the other within a deadline.
 
@@ -54,12 +74,21 @@ class VectorRetriever:
         self._embedder = embedder
         self._searchers = searchers
 
-    def plan(self, *, library_id: str) -> VectorPlan:
-        """Return the stores a search of this library would query right now."""
-        derivatives = self._resolver.list_for_library(library_id=library_id)
-        return VectorTargetPlanner.plan(
-            derivatives=derivatives, connections=self._connections, allowlist=self._allowlist, searchers=self._searchers
+    def describe(self, *, library_id: str) -> LibraryDescription:
+        """Describe the member sets of the library without naming any store, index or connection."""
+        derivatives, plan = self._plan_library(library_id=library_id)
+        searchable_sets = {target.set_id for target in plan.targets}
+        sets = tuple(
+            SetDescription(
+                document_set_id=str(derivative.document_set_id),
+                purpose=derivative.purpose,
+                summary=derivative.summary,
+                language=derivative.language,
+                searchable=derivative.document_set_id in searchable_sets,
+            )
+            for derivative in derivatives
         )
+        return LibraryDescription(sets=sets, notes=plan.notes)
 
     def search(
         self, *, library_id: str, query: str, limit: int, caller: str, deadline: CallDeadline
@@ -69,7 +98,7 @@ class VectorRetriever:
         A store that fails, or that the deadline leaves no time for, makes the outcome incomplete and
         contributes no hits. Hits of different stores are never merged, because their scores differ.
         """
-        plan = self.plan(library_id=library_id)
+        _, plan = self._plan_library(library_id=library_id)
         query_vectors: dict[tuple[str, str], list[float] | None] = {}
         results: list[VectorResult] = []
         reasons: set[ReasonCode] = {"unavailable"} if plan.incomplete else set()
@@ -113,3 +142,11 @@ class VectorRetriever:
                 logger.warning("Embedding the search query failed: %s", type(exc).__name__)
                 cache[key] = None
         return cache[key]
+
+    def _plan_library(self, *, library_id: str) -> tuple[list[DocumentSetDerivative], VectorPlan]:
+        """Resolve the library now, so a membership or ACL change shows up on the next call."""
+        derivatives = self._resolver.list_for_library(library_id=library_id)
+        plan = VectorTargetPlanner.plan(
+            derivatives=derivatives, connections=self._connections, allowlist=self._allowlist, searchers=self._searchers
+        )
+        return derivatives, plan

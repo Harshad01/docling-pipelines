@@ -1,0 +1,40 @@
+# SPDX-FileCopyrightText: The Docling-pipeline Contributors
+# SPDX-License-Identifier: MIT
+
+"""Unit tests for the citation guard."""
+
+from docpipe.core.retrieval.agent.citation_guard import CitationGuard
+
+RETRIEVED = {"doc-1", "doc-2"}
+
+
+def guard(text: str):
+    return CitationGuard.apply(text=text, retrieved_document_ids=RETRIEVED)
+
+
+def test_citations_of_retrieved_documents_are_kept():
+    answer = guard("It is red [doc:doc-1] and round [doc: doc-2 ].")
+
+    assert (answer.text, answer.rejected) == ("It is red [doc:doc-1] and round [doc: doc-2 ].", 0)
+
+
+def test_a_citation_of_a_document_no_tool_returned_is_removed_with_its_space():
+    answer = guard("It is red [doc:doc-1] and blue [doc:invented].")
+
+    assert (answer.text, answer.rejected) == ("It is red [doc:doc-1] and blue.", 1)
+
+
+def test_every_invented_citation_is_counted():
+    answer = guard("A [doc:x] B [doc:y][doc:doc-1] C [doc:x]")
+
+    assert (answer.text, answer.rejected) == ("A B[doc:doc-1] C", 3)
+
+
+def test_text_without_citations_is_unchanged():
+    assert guard("No sources here.").rejected == 0
+
+
+def test_nothing_is_retrieved_so_every_citation_goes():
+    answer = CitationGuard.apply(text="Claim [doc:doc-1].", retrieved_document_ids=set())
+
+    assert (answer.text, answer.rejected) == ("Claim.", 1)

@@ -1,0 +1,165 @@
+# SPDX-FileCopyrightText: The Docling-pipeline Contributors
+# SPDX-License-Identifier: MIT
+
+"""Unit tests for the real run callback: the baseline loop over a fake model and a fake vector store."""
+
+import asyncio
+
+from docpipe.core.retrieval.agent.agent_runner import RetrievalAgentRunner
+from docpipe.core.retrieval.agent.extension import AgentExtension
+from docpipe.core.retrieval.application.vector_retriever import VectorRetriever
+from docpipe.core.retrieval.domain.agent_run import AgentRunRequest, AgentRunStatus, VectorHit
+from tests.unit.core.retrieval.agent.fake_llm import FakeTool, ScriptedLLM, asks, call, limits, says
+from tests.unit.core.retrieval.vector_fakes import (
+    CALLER,
+    FakeEmbedder,
+    FakeResolver,
+    FakeSearcher,
+    allowlist,
+    connections,
+    derivative,
+    vector_store,
+)
+
+REQUEST = AgentRunRequest(owner=CALLER, document_library_id="lib-1", query="Who supplies Northwind?", limit=2)
+
+
+def hit(document_id: str, score: float, text: str | None = None) -> VectorHit:
+    return VectorHit(document_id=document_id, text=text or f"text {document_id}", score=score)
+
+
+def runner(llm, *, derivatives=None, searcher=None, extension=None, **limit_overrides):
+    retriever = VectorRetriever(
+        resolver=FakeResolver(*(derivatives or [derivative(vector_store(), set_id="set-1")])),
+        connections=connections(),
+        allowlist=allowlist(),
+        embedder=FakeEmbedder(),
+        searchers={"opensearch": searcher or FakeSearcher(hits={"index-1": [hit("d1", 0.9), hit("d2", 0.5)]})},
+    )
+    return RetrievalAgentRunner(llm=llm, retriever=retriever, limits=limits(**limit_overrides), extension=extension)
+
+
+def run(subject, request=REQUEST):
+    return asyncio.run(subject(request))
+
+
+def search_then(answer: str):
+    return ScriptedLLM(asks(call("vector_search", {"query": "supplier"})), says(answer))
+
+
+class TestBaselineRun:
+    def test_a_cited_answer_over_retrieved_documents_succeeds_without_graph_fields(self):
+        result = run(runner(search_then("Acme supplies it [doc:d1].")))
+
+        assert (result.generated_text, result.status) == ("Acme supplies it [doc:d1].", AgentRunStatus.SUCCESS)
+        assert [(r.document_set_id, [h.document_id for h in r.hits]) for r in result.results] == [
+            ("set-1", ["d1", "d2"])
+        ]
+        assert (result.graph_evidence, result.graph_coverage) == (None, None)
+        assert [(step.step, step.tool, step.item_count) for step in result.trace] == [(1, "vector_search", 2)]
+        assert (result.budget.llm_calls, result.budget.tool_calls, result.budget.max_llm_calls) == (2, 1, 8)
+
+    def test_an_invented_citation_is_removed_and_the_answer_is_partial(self):
+        result = run(runner(search_then("Acme [doc:d1] and Globex [doc:d99].")))
+
+        assert (result.generated_text, result.status) == ("Acme [doc:d1] and Globex.", AgentRunStatus.PARTIAL)
+
+    def test_an_incomplete_search_makes_the_answer_partial(self):
+        searcher = FakeSearcher(hits={"index-1": [hit("d1", 0.9)]}, failing=frozenset({"index-2"}))
+        derivatives = [
+            derivative(vector_store(path="index-1"), set_id="set-1"),
+            derivative(vector_store(path="index-2"), set_id="set-2"),
+        ]
+
+        result = run(runner(search_then("Acme [doc:d1]."), derivatives=derivatives, searcher=searcher))
+
+        assert (result.status, [r.document_set_id for r in result.results]) == (AgentRunStatus.PARTIAL, ["set-1"])
+        assert result.trace[0].incomplete is True
+
+    def test_the_budget_that_ends_exploration_makes_the_answer_partial(self):
+        llm = ScriptedLLM(asks(call("vector_search", {"query": "a"})), says("Best effort [doc:d1]."))
+
+        result = run(runner(llm, max_llm_calls=2))
+
+        assert (result.status, result.budget.llm_calls) == (AgentRunStatus.PARTIAL, 2)
+        assert llm.requests[1]["tools"] == []
+
+    def test_a_failed_model_call_after_retrieval_keeps_the_hits_and_is_partial(self):
+        llm = ScriptedLLM(asks(call("vector_search", {"query": "a"})), RuntimeError("model host down"))
+
+        result = run(runner(llm))
+
+        assert (result.generated_text, result.status) == (None, AgentRunStatus.PARTIAL)
+        assert [r.document_set_id for r in result.results] == ["set-1"]
+
+    def test_a_failed_model_call_with_nothing_retrieved_is_an_error(self):
+        result = run(runner(ScriptedLLM(RuntimeError("model host down"))))
+
+        assert (result.generated_text, result.results, result.status) == (None, [], AgentRunStatus.ERROR)
+        assert result.budget.llm_calls == 1
+
+    def test_repeated_searches_keep_each_passage_once_with_its_best_score_and_at_most_limit_per_set(self):
+        llm = ScriptedLLM(
+            asks(call("vector_search", {"query": "a"}, call_id="1")),
+            asks(call("vector_search", {"query": "b"}, call_id="2")),
+            says("Done [doc:d1]."),
+        )
+        searcher = FakeSearcher(hits={"index-1": [hit("d1", 0.4), hit("d2", 0.3), hit("d3", 0.2)]})
+        scores = iter([0.4, 0.8])
+        original = searcher.search
+
+        def rescored(**kwargs):
+            first_score = next(scores)
+            return [
+                VectorHit(h.document_id, h.text, first_score if h.document_id == "d1" else h.score)
+                for h in original(**kwargs)
+            ]
+
+        searcher.search = rescored
+
+        result = run(runner(llm, searcher=searcher))
+
+        (only_set,) = result.results
+        assert [(h.document_id, h.score) for h in only_set.hits] == [("d1", 0.8), ("d2", 0.3)]
+
+
+class TestExtensionSeam:
+    @staticmethod
+    def extension(extra: FakeTool) -> AgentExtension:
+        return AgentExtension(prompt_fragment="Extra tools exist.", tools_for_run=lambda request: [extra.agent_tool])
+
+    def test_an_extension_adds_a_tool_and_a_prompt_fragment_to_the_baseline(self):
+        extra = FakeTool("find_entities")
+        llm = ScriptedLLM(says("Done."))
+
+        run(runner(llm, extension=self.extension(extra)))
+
+        request = llm.requests[0]
+        assert [t["function"]["name"] for t in request["tools"]] == [
+            "describe_library",
+            "vector_search",
+            "find_entities",
+        ]
+        assert request["messages"][0]["content"].endswith("Extra tools exist.")
+
+    def test_an_extension_tool_is_traced_and_its_documents_can_be_cited(self):
+        extra = FakeTool("get_facts")
+        llm = ScriptedLLM(asks(call("get_facts")), says("Fact [doc:d1]."))
+
+        result = run(runner(llm, extension=self.extension(extra)))
+
+        assert [step.tool for step in result.trace] == ["get_facts"]
+        assert (result.generated_text, result.status) == ("Fact [doc:d1].", AgentRunStatus.SUCCESS)
+        assert result.results == []
+
+    def test_both_arms_share_the_baseline_tools_and_prompt(self):
+        baseline_llm, graph_llm = ScriptedLLM(says("Done.")), ScriptedLLM(says("Done."))
+
+        run(runner(baseline_llm))
+        run(runner(graph_llm, extension=self.extension(FakeTool("find_entities"))))
+
+        baseline, graph = baseline_llm.requests[0], graph_llm.requests[0]
+        assert graph["tools"][:2] == baseline["tools"]
+        assert graph["messages"][0]["content"].startswith(baseline["messages"][0]["content"])
+        assert graph["messages"][1] == baseline["messages"][1]
+        assert graph["kwargs"].keys() == baseline["kwargs"].keys()
