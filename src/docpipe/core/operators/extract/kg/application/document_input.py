@@ -1,0 +1,126 @@
+# SPDX-FileCopyrightText: The Docling-pipeline Contributors
+# SPDX-License-Identifier: MIT
+
+"""Reads one input row into a validated `DocumentInput`, or says why the document cannot be extracted."""
+
+import json
+from collections.abc import Iterator
+from typing import Any
+
+from docpipe.core.constants.constants import DocpipeConstants
+from docpipe.core.constants.operator_constants import OperatorConstants
+from docpipe.core.operators.extract.kg.domain.models import DocumentInput
+from docpipe.core.operators.graph.domain.models import SourceChunk
+from docpipe.utils.core.memmap_file_utils import yield_chunks_from_file
+
+_MAX_HINT_LENGTH = 200
+
+
+class InvalidDocumentError(ValueError):
+    """The row breaks the input contract. The text is written here and never quotes row content."""
+
+
+def read_document(
+    *, row: dict[str, Any], chunks_column: str, entities_column: str, document_type_column: str
+) -> DocumentInput:
+    """Validate one row.
+
+    Raises:
+        InvalidDocumentError: When the id or the chunks are unusable.
+    """
+    document_id = row.get(OperatorConstants.Columns.ID)
+    if not isinstance(document_id, str) or not document_id.strip():
+        msg = "Document id is empty"
+        raise InvalidDocumentError(msg)
+    content_json = row.get(OperatorConstants.Columns.CONTENT_JSON)
+    document_type = row.get(document_type_column)
+    return DocumentInput(
+        document_id=document_id,
+        name=str(row.get(OperatorConstants.Columns.NAME) or document_id),
+        chunks=_read_chunks(chunked_content=row.get(chunks_column)),
+        content_json=content_json if isinstance(content_json, str) and content_json.strip() else None,
+        document_type=document_type.strip() if isinstance(document_type, str) and document_type.strip() else None,
+        entity_hints=_read_hints(raw=row.get(entities_column)),
+    )
+
+
+def _read_chunks(*, chunked_content: Any) -> tuple[SourceChunk, ...]:
+    """Read the chunks of a row, inline or from a chunk file, in sequence order."""
+    if chunked_content is None:
+        msg = "Document has no chunks"
+        raise InvalidDocumentError(msg)
+    raw_chunks = _file_chunks(chunked_content) if isinstance(chunked_content, dict) else chunked_content
+    chunks = tuple(_read_chunk(raw=raw) for raw in raw_chunks)
+    if not chunks:
+        msg = "Document has no chunks"
+        raise InvalidDocumentError(msg)
+    sequences = [chunk.sequence for chunk in chunks]
+    if len(set(sequences)) != len(sequences):
+        msg = "Duplicate chunk sequence number"
+        raise InvalidDocumentError(msg)
+    return tuple(sorted(chunks, key=lambda chunk: chunk.sequence))
+
+
+def _file_chunks(reference: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    """Yield the chunks of a chunk-file reference."""
+    path = reference.get(DocpipeConstants.CHUNKS_MEMMAP_FILE)
+    if not path:
+        msg = "Chunk reference has no file path"
+        raise InvalidDocumentError(msg)
+    try:
+        for serialized in yield_chunks_from_file(path):
+            yield json.loads(serialized) if isinstance(serialized, str) else serialized
+    except (OSError, ValueError) as error:
+        msg = "Chunk file cannot be read"
+        raise InvalidDocumentError(msg) from error
+
+
+def _read_chunk(*, raw: Any) -> SourceChunk:
+    """Validate one chunk: its text, sequence number and start index."""
+    if not isinstance(raw, dict):
+        msg = "Chunk is not a record"
+        raise InvalidDocumentError(msg)
+    text = raw.get(OperatorConstants.Columns.CHUNK)
+    if not isinstance(text, str) or not text.strip():
+        msg = "Chunk has no text"
+        raise InvalidDocumentError(msg)
+    sequence = raw.get(OperatorConstants.Columns.CHUNK_SEQUENCE_NUMBER)
+    start_index = raw.get("start_index")
+    for value, label in ((sequence, "sequence number"), (start_index, "start index")):
+        if isinstance(value, bool) or not isinstance(value, int):
+            msg = f"Chunk has no integer {label}"
+            raise InvalidDocumentError(msg)
+    structure = raw.get("structure")
+    return SourceChunk(
+        sequence=sequence,
+        text=text,
+        start_index=start_index,
+        headings=tuple((structure or {}).get("headings") or ()),
+        structure=structure or None,
+    )
+
+
+def _read_hints(*, raw: Any) -> tuple[str, ...]:
+    """Return the text values of the upstream `entities` column: hints for extraction, never verified facts."""
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            return ()
+    hints: dict[str, None] = {}
+    _collect_text(value=raw, found=hints)
+    return tuple(hints)
+
+
+def _collect_text(*, value: Any, found: dict[str, None]) -> None:
+    """Collect the string values of nested lists and records, keeping their first-seen order."""
+    if isinstance(value, str):
+        text = value.strip()
+        if 1 < len(text) <= _MAX_HINT_LENGTH:
+            found.setdefault(text, None)
+    elif isinstance(value, dict):
+        for item in value.values():
+            _collect_text(value=item, found=found)
+    elif isinstance(value, list):
+        for item in value:
+            _collect_text(value=item, found=found)
