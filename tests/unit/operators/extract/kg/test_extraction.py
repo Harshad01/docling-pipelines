@@ -323,6 +323,42 @@ class TestAliases:
         alias = rows[0]["kg_aliases"][0]
         assert (alias["disposition"], alias["flag_reasons"]) == ("flagged", ["alias_unproved"])
 
+    def test_a_name_defined_in_another_language_and_script_is_an_alias(self):
+        definition = "\u041e\u041e\u041e \u00ab\u0420\u043e\u043c\u0430\u0448\u043a\u0430\u00bb (\u00ab\u0410\u0440\u0435\u043d\u0434\u043e\u0434\u0430\u0442\u0435\u043b\u044c\u00bb)"
+        row = lease_row()
+        row["chunked_content"][0]["chunk"] = f"{definition} signs."
+        answer = (
+            f'ENTITY|e1|4|\u041e\u041e\u041e \u00ab\u0420\u043e\u043c\u0430\u0448\u043a\u0430\u00bb|company|"{definition}"\n'
+            f'ALIAS|e1|4|\u0410\u0440\u0435\u043d\u0434\u043e\u0434\u0430\u0442\u0435\u043b\u044c|\u041e\u041e\u041e \u00ab\u0420\u043e\u043c\u0430\u0448\u043a\u0430\u00bb|"{definition}"\n'
+            "NONE|4\nNONE|5\nEND\n"
+        )
+        port = lease_port(
+            extraction=lambda user: answer,
+            admission=decide_names(Арендодатель="DROP|label"),
+        )
+
+        rows, _ = run(make_operator(port), row)
+
+        assert rows[0]["kg_aliases"][0]["disposition"] == "accepted"
+
+    def test_one_short_name_for_different_parties_in_different_documents_is_no_conflict(self):
+        def extraction(user):
+            party = "Acme Corp" if "Acme Corp" in user else "Other Ltd"
+            quote = f'{party} ("Lessor") signs.'
+            return f'ENTITY|e1|4|{party}|company|"{quote}"\nALIAS|e1|4|Lessor|{party}|"{quote}"\nNONE|4\nNONE|5\nEND\n'
+
+        first, second = lease_row(document_id="first"), lease_row(document_id="second")
+        first["chunked_content"][0]["chunk"] = 'Acme Corp ("Lessor") signs.'
+        second["chunked_content"][0]["chunk"] = 'Other Ltd ("Lessor") signs.'
+        port = lease_port(extraction=extraction, admission=decide_names(Lessor="DROP|label"))
+
+        rows, metadata = run(make_operator(port), first, second)
+
+        aliases = [row["kg_aliases"][0] for row in rows]
+        assert [alias["disposition"] for alias in aliases] == ["accepted", "accepted"]
+        assert aliases[0]["entity_id"] != aliases[1]["entity_id"]
+        assert metadata["kg_extraction"]["alias_conflicts"] == 0
+
     def test_a_rejected_label_is_an_alias_only_where_the_quote_defines_it(self):
         row = lease_row()
         row["chunked_content"][0]["chunk"] = "Acme Corp signs as Lessor."
@@ -484,6 +520,31 @@ class TestMergingIdenticalStatements:
             ({"unit": "Twelve"}, [5]),
         ]
 
+    @pytest.mark.parametrize(
+        "second",
+        [
+            'FACT|f2|5|rental|Unit 12 costs EUR 1,200.|"Unit 12 costs EUR 1,200."\nEND\n',
+            'FACT|f2|5|rent|Unit 12 costs EUR 1,200.|"Unit 12 costs EUR 1,200."\nTIME|f2|in 2025\nEND\n',
+            'FACT|f2|5|rent|Unit 12 costs EUR 1,200.|"Unit 12 costs EUR 1,200."\nROLE|f2|rented|e1\nEND\n',
+        ],
+        ids=["predicate", "root time", "role name"],
+    )
+    def test_a_different_predicate_time_or_role_makes_the_proposals_conflict(self, second):
+        first = (
+            'ENTITY|e1|4|Unit 12|rental unit|"Unit 12 to the Lessee for EUR 1,200"\n'
+            'FACT|f1|4|rent|Unit 12 costs EUR 1,200.|"Unit 12 to the Lessee for EUR 1,200"\nROLE|f1|unit|e1\n'
+        )
+        answer = first + second.replace("|f2|", "|f2|", 1)
+
+        rows, _ = run(
+            make_operator(lease_port(extraction=lambda user: answer, admission=keep_every_name)), self.two_chunk_row()
+        )
+
+        (fact,) = rows[0]["kg_facts"]
+        proposals = envelope(fact)["diagnostics"]["conflicting_proposals"]
+        assert "conflicting_proposals" in fact["flag_reasons"] and len(proposals) == 2
+        assert [[e["chunk_sequence_number"] for e in p["evidence"]] for p in proposals] == [[4], [5]]
+
     def test_near_wording_and_other_documents_never_merge(self):
         answer = (
             'FACT|f1|4|rent|Unit 12 costs EUR 1,200.|"Unit 12 to the Lessee for EUR 1,200"\n'
@@ -614,6 +675,25 @@ class TestFailureHandling:
         assert all(outcome["reason"].startswith("structure_json_missing; low_grade") for outcome in outcomes)
         assert metadata["kg_extraction"]["chunks_failed"] == 3
 
+    def test_a_rerun_after_a_failure_sends_every_original_chunk_again(self):
+        outcomes = iter([TimeoutError("down"), TimeoutError("down"), TimeoutError("down")])
+
+        def extraction(user):
+            error = next(outcomes, None)
+            if error:
+                raise error
+            return none_for_every_chunk(user)
+
+        port = lease_port(extraction=extraction)
+        operator = make_operator(port)
+
+        _, first = run(operator, lease_row())
+        rows, second = run(operator, lease_row())
+
+        assert (first["failed_docs_count"], second["failed_docs_count"]) == (1, 0)
+        assert chunk_numbers(port.of_kind("extraction")[-1].user) == [4, 5]
+        assert [outcome["status"] for outcome in rows[0]["kg_chunk_status"]] == ["empty", "empty"]
+
     def test_a_provider_error_text_is_never_stored(self):
         def extraction(user):
             raise TimeoutError("secret-token-123")
@@ -701,6 +781,31 @@ class TestAdmission:
 
         assert metadata["kg_extraction"]["rejected_names"] == 2
         assert metadata["kg_extraction"]["name_rejection_reasons"] == {"label": 1, "reference": 1}
+
+    def test_one_failed_admission_batch_leaves_the_batches_around_it_decided(self):
+        names = [f"Company {number}" for number in range(205)]
+        row = lease_row()
+        row["chunked_content"][0]["chunk"] = " ".join(f"{name} signs." for name in names)
+        answer = (
+            "".join(f'ENTITY|e{number}|4|{name}|company|"{name} signs."\n' for number, name in enumerate(names))
+            + "NONE|4\nNONE|5\nEND\n"
+        )
+        calls = {"count": 0}
+
+        def admission(user):
+            calls["count"] += 1
+            if calls["count"] == 2:
+                raise TimeoutError("context limit")
+            return keep_every_name(user)
+
+        port = lease_port(extraction=lambda user: answer, admission=admission)
+
+        rows, metadata = run(make_operator(port), row)
+
+        assert len(port.of_kind("admission")) == 3
+        assert len(rows[0]["kg_entities"]) == 105
+        assert metadata["failed_docs_count"] == 1
+        assert metadata["failed_docs"][0]["reason"].startswith("1 chunk(s) failed: admission_failed")
 
     def test_no_name_means_no_admission_call(self):
         port = lease_port(extraction=none_for_every_chunk)

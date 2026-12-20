@@ -184,6 +184,27 @@ class TestHandOffToGraphStore:
         assert metadata["documents_written"] == 0 and metadata["failed_docs_count"] == 1
         assert sorted(fact["statement"] for fact in self.stored(config)["invoice.pdf"].facts) == before
 
+    def test_one_handoff_publishes_the_good_document_and_leaves_the_failed_one_out(self, config, no_deletions):
+        from tests.unit.operators.extract.kg.fakes import lease_row
+
+        def extraction(user: str) -> str:
+            return INVOICE_ANSWER if INVOICE_HEAD in user else "garbage"
+
+        port = ScriptedPort(
+            extraction=extraction,
+            admission=keep_every_name,
+            table_shape=headed_tables,
+            card=lambda user: "KIND|invoice\nEND\n",
+        )
+        rows = [recorded_row(name="invoice.pdf"), {**lease_row(), "content_json": None}]
+        extracted, extract_metadata = make_operator(port).transform(pa.Table.from_pylist(rows))
+
+        _, metadata = self.publish(config, extracted[0])
+
+        assert extract_metadata["failed_docs_count"] == 1
+        assert metadata["documents_written"] == 1 and metadata["failed_docs_count"] == 1
+        assert set(self.stored(config)) == {"invoice.pdf"}
+
     def test_roles_and_aliases_map_locally_and_the_flagged_fact_is_kept_as_flagged(self, config, no_deletions):
         from tests.unit.operators.extract.kg import prompt_examples as examples
         from tests.unit.operators.extract.kg.fakes import decide_names, lease_row
@@ -199,7 +220,10 @@ class TestHandOffToGraphStore:
 
         stored = self.stored(config)["lease"]
         assert metadata["documents_written"] == 1
+        assert {entity["name"] for entity in stored.local_entities} == {"Acme Corp", "TenantCo", "Unit 12"}
         assert {alias["short_name"] for alias in stored.aliases} == {"Lessor", "Lessee"}
+        rent = next(fact for fact in stored.facts if fact["statement"].startswith("Acme Corp leases Unit 12"))
+        assert json.loads(rent["attributes_json"])["literals"] == {"rent": "EUR 1,200 per month"}
         assert {role["role"] for role in stored.roles} >= {"lessor", "lessee", "leased unit", "party"}
         by_statement = {fact["statement"]: fact for fact in stored.facts}
         assert by_statement["TenantCo may not sublet Unit 12."]["disposition"] == "flagged"

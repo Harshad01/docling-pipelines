@@ -3,6 +3,8 @@
 
 """The operator contract: class attributes, registration, metadata, input reading, columns and settings."""
 
+from unittest.mock import patch
+
 import pyarrow as pa
 import pytest
 
@@ -14,6 +16,7 @@ from docpipe.core.operators.operator_registry import DOCPIPE_OPERATORS, get_docp
 from docpipe.exceptions.docpipe_exceptions import FlowExecutionFailedException
 from docpipe.utils.core.memmap_file_utils import write_chunks_to_file
 from tests.unit.operators.extract.kg.fakes import (
+    FixedClasses,
     ScriptedPort,
     lease_row,
     make_operator,
@@ -123,6 +126,38 @@ class TestSettingsAtRunTime:
     def test_every_obsolete_option_is_named_in_the_error(self):
         with pytest.raises(FlowExecutionFailedException, match="pair_gap"):
             make_operator(ScriptedPort(), pair_gap=2).transform(pa.Table.from_pylist([lease_row()]))
+
+
+class TestProviderSwitch:
+    @pytest.mark.parametrize(("provider", "model"), [("litellm", "model-a"), ("watsonx", "ibm/model-b")])
+    def test_the_configured_provider_and_model_build_the_inference_port(self, provider, model):
+        port = ScriptedPort(extraction=none_for_every_chunk)
+        settings = {"provider": provider, "model_name": model, "provider_config": {"region": "r1"}}
+        operator = KGExtractOperator(config=settings, document_class_provider=FixedClasses())
+
+        with patch(
+            "docpipe.core.operators.extract.kg.kg_extract_operator.LLMAdapterFactory.create_inference_adapter",
+            return_value=port,
+        ) as create:
+            operator.transform(pa.Table.from_pylist([lease_row()]))
+
+        create.assert_called_once_with(provider=provider, model_id=model, provider_config={"region": "r1"})
+        assert port.of_kind("extraction")
+
+    def test_a_provider_that_cannot_be_opened_fails_the_node_without_leaking_its_error(self):
+        settings = {"provider": "watsonx", "model_name": "m", "provider_config": {"api_key": "secret-key-1"}}
+        operator = KGExtractOperator(config=settings, document_class_provider=FixedClasses())
+
+        with (
+            patch(
+                "docpipe.core.operators.extract.kg.kg_extract_operator.LLMAdapterFactory.create_inference_adapter",
+                side_effect=ConnectionError("bad key secret-key-1"),
+            ),
+            pytest.raises(FlowExecutionFailedException) as raised,
+        ):
+            operator.transform(pa.Table.from_pylist([lease_row()]))
+
+        assert "secret-key-1" not in str(raised.value)
 
 
 class TestInput:
