@@ -7,6 +7,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from docpipe.core.retrieval.domain.config_section import mapping_section
+
 ALL_MODELS = "*"
 
 
@@ -22,14 +24,20 @@ class EmbeddingAllowlist:
     default_provider: str | None = None
 
     @classmethod
-    def from_config(cls, *, embeddings: Mapping[str, Any]) -> "EmbeddingAllowlist":
+    def from_config(cls, *, embeddings: Any) -> "EmbeddingAllowlist":
         """Build the allowlist from the ``retrieval.embeddings`` block.
 
+        A block that is not a mapping allows nothing. An absent or null ``allowed_models`` also allows
+        nothing.
+
         Raises:
-            ValueError: If ``allowed_models`` is not a map of provider to a list of strings, or
-                ``default_provider`` is not a string.
+            ValueError: If ``allowed_models`` is set but is not a map of provider to a list of strings,
+                or ``default_provider`` is not a string.
         """
-        raw_models = embeddings.get("allowed_models") or {}
+        embeddings = mapping_section(value=embeddings, name="retrieval.embeddings")
+        raw_models = embeddings.get("allowed_models")
+        if raw_models is None:
+            raw_models = {}
         if not isinstance(raw_models, Mapping) or not all(
             isinstance(provider, str) and isinstance(models, list) and all(isinstance(model, str) for model in models)
             for provider, models in raw_models.items()

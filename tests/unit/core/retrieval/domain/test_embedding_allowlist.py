@@ -3,9 +3,12 @@
 
 """Unit tests for the embedding allowlist."""
 
+import logging
+
 import pytest
 
 from docpipe.core.retrieval.domain.embedding_allowlist import EmbeddingAllowlist
+from tests.unit.core.retrieval.config_shapes import NOT_A_MAPPING
 
 CONFIG = {
     "default_provider": "litellm",
@@ -51,6 +54,26 @@ def test_a_missing_allowlist_allows_nothing(embeddings):
     allowlist = EmbeddingAllowlist.from_config(embeddings=embeddings)
 
     assert allowlist.allows(provider="litellm", model_id="any/model") is False
+
+
+@pytest.mark.parametrize("embeddings", NOT_A_MAPPING)
+def test_an_embeddings_section_that_is_not_a_mapping_allows_nothing(*, embeddings, caplog):
+    with caplog.at_level(logging.WARNING):
+        allowlist = EmbeddingAllowlist.from_config(embeddings=embeddings)
+
+    assert allowlist.allows(provider="litellm", model_id="any/model") is False
+    assert "retrieval.embeddings" in caplog.text
+    assert "leaked" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "allowed_models",
+    [[], "", 0, False],
+    ids=["empty_list", "empty_str", "zero", "false"],
+)
+def test_a_wrong_type_falsey_allowlist_is_rejected_not_read_as_absent(allowed_models):
+    with pytest.raises(ValueError, match=r"retrieval\.embeddings\.allowed_models"):
+        EmbeddingAllowlist.from_config(embeddings={"allowed_models": allowed_models})
 
 
 @pytest.mark.parametrize(

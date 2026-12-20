@@ -18,6 +18,7 @@ from docpipe.core.assets.derivatives.domain.models.derivative import (
     effective_graph_connection,
 )
 from docpipe.core.operators.operator_utils import resolve_env_var
+from docpipe.core.retrieval.domain.config_section import mapping_section
 from docpipe.utils.infrastructure.logging import get_logger
 
 logger = get_logger()
@@ -37,8 +38,8 @@ class GraphConnection:
 class GraphConnectionMap:
     """Resolves a graph derivative's backend and connection label to a server connection."""
 
-    def __init__(self, *, graph_stores: Mapping[str, Any]) -> None:
-        self._graph_stores = graph_stores
+    def __init__(self, *, graph_stores: Any) -> None:
+        self._graph_stores = mapping_section(value=graph_stores, name="retrieval.graph_stores")
 
     def resolve(self, *, backend: str, connection: str | None) -> GraphConnection | None:
         """Return the mapped connection with credentials expanded, or None when it is unavailable.

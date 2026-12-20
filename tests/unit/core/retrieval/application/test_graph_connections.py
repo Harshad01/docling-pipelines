@@ -8,6 +8,7 @@ import logging
 import pytest
 
 from docpipe.core.retrieval.application.graph_connections import GraphConnectionMap
+from tests.unit.core.retrieval.config_shapes import NOT_A_MAPPING
 
 NEO4J_DEFAULT = {"uri": "bolt://default-db:7687", "database": "neo4j"}
 NEO4J_ANALYTICS = {"uri": "bolt://analytics-db:7687", "database": "analytics"}
@@ -150,3 +151,13 @@ def test_the_repr_of_a_connection_hides_its_settings(monkeypatch):
 
     assert PASSWORD_VALUE not in repr(resolved)
     assert "bolt://db:7687" not in repr(resolved)
+
+
+@pytest.mark.parametrize("graph_stores", NOT_A_MAPPING)
+def test_a_graph_stores_section_that_is_not_a_mapping_has_no_connections(*, graph_stores, caplog):
+    with caplog.at_level(logging.WARNING):
+        connections = GraphConnectionMap(graph_stores=graph_stores)
+
+    assert connections.resolve(backend="neo4j", connection=None) is None
+    assert "retrieval.graph_stores" in caplog.text
+    assert "leaked" not in caplog.text
