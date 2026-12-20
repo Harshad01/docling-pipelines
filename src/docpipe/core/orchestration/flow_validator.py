@@ -1485,10 +1485,8 @@ class FlowValidator:
     @staticmethod
     def _json_confirmed(*, node: dict, by_id: dict, visiting: set[str]) -> bool:
         """Tell whether every path into a node passes an extract node that requests Docling JSON."""
-        if (
-            node.get(OperatorConstants.Misc.OPERATOR) == OperatorConstants.Operators.EXTRACT_OPERATOR
-            and FlowValidator._requests_json(extract_node=node)
-        ):
+        is_extract = node.get(OperatorConstants.Misc.OPERATOR) == OperatorConstants.Operators.EXTRACT_OPERATOR
+        if is_extract and FlowValidator._requests_json(extract_node=node):
             return True
         if node["id"] in visiting:
             return False
