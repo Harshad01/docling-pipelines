@@ -11,11 +11,16 @@ from pathlib import Path
 
 import duckdb
 
+from docpipe.core.operators.graph.adapters.file.call_readers import CallReaders
 from docpipe.core.operators.graph.adapters.file.entity_lookup import lookup_entities
-from docpipe.core.operators.graph.adapters.file.identity_reader import IdentityReader
 from docpipe.core.operators.graph.adapters.file.read_session import ReadSession, ReadStop
-from docpipe.core.operators.graph.adapters.file.read_sql import NORMALIZE_FUNCTION, any_visible_document
-from docpipe.core.operators.graph.adapters.file.source_reader import SourceReader
+from docpipe.core.operators.graph.adapters.file.read_sql import (
+    NORMALIZE_FUNCTION,
+    any_visible_document,
+    facts_by_ids,
+    facts_of_document,
+    facts_of_members,
+)
 from docpipe.core.operators.graph.domain.identity import normalize_name
 from docpipe.core.operators.graph.domain.ports.graph_read import ChunkBindingVerifier, GraphReadPort
 from docpipe.core.operators.graph.domain.read_contract import (
@@ -23,11 +28,17 @@ from docpipe.core.operators.graph.domain.read_contract import (
     DEFAULT_EXPAND_ENTITY_LIMIT,
     DEFAULT_FIND_ENTITIES_LIMIT,
     DEFAULT_FIND_PATH_LIMIT,
+    MAX_EXPAND_ENTITY_LIMIT,
+    MAX_EXPANSION_FANOUT,
+    MAX_FIND_ENTITIES_LIMIT,
+    MAX_GET_FACTS_LIMIT,
     CallDeadline,
     ChunkItem,
     ChunkRef,
+    DocumentId,
     EntityId,
     EntityItem,
+    FactIds,
     FactSelector,
     GraphFact,
     GraphId,
@@ -63,7 +74,7 @@ class FileGraphReader(GraphReadPort):
         self, *, scope: ReadScope, deadline: CallDeadline, budget: RecordBudget
     ) -> ReadEnvelope[bool]:
         """Probe whether the namespace holds a completed document the caller may read."""
-        session = self._session(scope=scope, deadline=deadline, budget=budget)
+        session = ReadSession(cursor=self._connection.cursor(), scope=scope, deadline=deadline, budget=budget)
         try:
             found = bool(session.fetch(body=any_visible_document(), limit=1))
         except ReadStop as stop:
@@ -83,19 +94,22 @@ class FileGraphReader(GraphReadPort):
         budget: RecordBudget,
     ) -> ReadEnvelope[EntityItem]:
         """Look up distinct visible entities by literal normalized name or alias substring."""
-        session = self._session(scope=scope, deadline=deadline, budget=budget)
-        sources = SourceReader(session=session, verifier=verifier)
-        identity = IdentityReader(session=session, sources=sources)
+        readers = self._readers(graph_id=graph_id, scope=scope, verifier=verifier, deadline=deadline, budget=budget)
 
         def work(items: list[EntityItem]) -> None:
             found = lookup_entities(
-                session=session, sources=sources, identity=identity, name=name, entity_type=entity_type
+                session=readers.session,
+                sources=readers.sources,
+                identity=readers.identity,
+                name=name,
+                entity_type=entity_type,
             )
-            items.extend(found[:limit])
-            if len(found) > limit:
-                session.note("result_limit")
+            cap = min(limit, MAX_FIND_ENTITIES_LIMIT)
+            items.extend(found[:cap])
+            if len(found) > cap:
+                readers.session.note("result_limit")
 
-        return self._collect(session=session, work=work)
+        return self._collect(session=readers.session, work=work)
 
     def expand_entity(
         self,
@@ -109,7 +123,25 @@ class FileGraphReader(GraphReadPort):
         deadline: CallDeadline,
         budget: RecordBudget,
     ) -> ReadEnvelope[GraphFact]:
-        raise NotImplementedError
+        """Return accepted grounded facts that involve ``entity_id``."""
+        readers = self._readers(graph_id=graph_id, scope=scope, verifier=verifier, deadline=deadline, budget=budget)
+
+        def work(items: list[GraphFact]) -> None:
+            group = readers.identity.group_of(entity_id=entity_id)
+            if group is None:
+                readers.session.note("unavailable")
+                return
+            _, members = group
+            rows = readers.session.fetch(
+                body=facts_of_members(members=list(members), relation=relation), limit=MAX_EXPANSION_FANOUT + 1
+            )
+            if len(rows) > MAX_EXPANSION_FANOUT:
+                readers.session.note("fanout_limit")
+            readers.facts.collect(
+                rows=rows[:MAX_EXPANSION_FANOUT], limit=min(limit, MAX_EXPAND_ENTITY_LIMIT), out=items
+            )
+
+        return self._collect(session=readers.session, work=work)
 
     def find_path(
         self,
@@ -135,7 +167,21 @@ class FileGraphReader(GraphReadPort):
         deadline: CallDeadline,
         budget: RecordBudget,
     ) -> ReadEnvelope[GraphFact]:
-        raise NotImplementedError
+        """Return accepted grounded facts selected by fact IDs or by owning document."""
+        readers = self._readers(graph_id=graph_id, scope=scope, verifier=verifier, deadline=deadline, budget=budget)
+
+        def work(items: list[GraphFact]) -> None:
+            if isinstance(selector, FactIds):
+                rows = readers.session.fetch(
+                    body=facts_by_ids(fact_ids=list(selector.fact_ids)), limit=MAX_GET_FACTS_LIMIT + 1
+                )
+                if not {row["fact_id"] for row in rows} >= set(selector.fact_ids):
+                    readers.session.note("unavailable")
+            else:
+                rows = self._document_fact_rows(readers=readers, selector=selector)
+            readers.facts.collect(rows=rows, limit=MAX_GET_FACTS_LIMIT, out=items)
+
+        return self._collect(session=readers.session, work=work)
 
     def get_chunk_context(
         self,
@@ -154,8 +200,37 @@ class FileGraphReader(GraphReadPort):
         """Close the read-only connection."""
         self._connection.close()
 
-    def _session(self, *, scope: ReadScope, deadline: CallDeadline, budget: RecordBudget) -> ReadSession:
-        return ReadSession(cursor=self._connection.cursor(), scope=scope, deadline=deadline, budget=budget)
+    @staticmethod
+    def _document_fact_rows(*, readers: CallReaders, selector: DocumentId) -> list:
+        """Fact rows of one authorized document, or none after noting why."""
+        document = readers.sources.documents(document_ids=[selector.document_id])[selector.document_id]
+        if document is None:
+            readers.session.note("unavailable")
+            return []
+        if not document.grants:
+            readers.session.note("source_unavailable")
+            return []
+        return readers.session.fetch(
+            body=facts_of_document(document_id=selector.document_id), limit=MAX_GET_FACTS_LIMIT + 1
+        )
+
+    def _readers(
+        self,
+        *,
+        graph_id: GraphId,
+        scope: ReadScope,
+        verifier: ChunkBindingVerifier,
+        deadline: CallDeadline,
+        budget: RecordBudget,
+    ) -> CallReaders:
+        return CallReaders.open(
+            cursor=self._connection.cursor(),
+            graph_id=graph_id,
+            scope=scope,
+            verifier=verifier,
+            deadline=deadline,
+            budget=budget,
+        )
 
     @staticmethod
     def _collect[T](*, session: ReadSession, work: Callable[[list[T]], None]) -> ReadEnvelope[T]:

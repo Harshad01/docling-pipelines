@@ -12,6 +12,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from docpipe.core.operators.graph.domain.identity import LocalKey
+from docpipe.core.operators.graph.domain.models import DISPOSITION_ACCEPTED
 from docpipe.core.operators.graph.domain.read_contract import ACL_UNPROTECTED, ReadScope
 
 # Name of the SQL function that applies the writer's name normalization to stored text.
@@ -156,6 +158,83 @@ def aliases_matching(*, name_key: str, needle: str) -> Query:
         f"WHERE e.name_key = ? AND a.status = 'linked' AND {_alias_contains()} ORDER BY a.document_id, a.alias_index",
         params=(name_key, needle, needle),
     )
+
+
+_FACT_COLUMNS = (
+    "f.document_id, f.fact_id, f.statement, f.predicate, f.attributes_json, f.anchor_kind, f.anchor_id, f.sources_json"
+)
+_GROUNDED = (
+    "EXISTS (SELECT 1 FROM kg_groundings g WHERE g.namespace = f.namespace AND g.document_id = f.document_id "
+    "AND g.fact_id = f.fact_id AND g.quote_start IS NOT NULL AND g.quote_end IS NOT NULL)"
+)
+_USABLE_FACT = f"f.disposition = '{DISPOSITION_ACCEPTED}' AND {_GROUNDED}"
+
+
+def facts_by_ids(*, fact_ids: list[str]) -> Query:
+    """Accepted grounded facts of visible documents with these fact IDs."""
+    return Query(
+        sql=f"SELECT {_FACT_COLUMNS} FROM kg_facts f {_visible('f')} "
+        f"WHERE f.fact_id IN (SELECT unnest(?::VARCHAR[])) AND {_USABLE_FACT} ORDER BY f.fact_id, f.document_id",
+        params=(fact_ids,),
+    )
+
+
+def facts_of_document(*, document_id: str) -> Query:
+    """Accepted grounded facts owned by one visible document."""
+    return Query(
+        sql=f"SELECT {_FACT_COLUMNS} FROM kg_facts f {_visible('f')} "
+        f"WHERE f.document_id = ? AND {_USABLE_FACT} ORDER BY f.fact_id",
+        params=(document_id,),
+    )
+
+
+def facts_of_members(*, members: list[LocalKey], relation: str | None) -> Query:
+    """Accepted grounded facts that name any member as a role or as their entity anchor."""
+    pairs = "SELECT unnest(?::VARCHAR[]) AS document_id, unnest(?::VARCHAR[]) AS local_id"
+    predicate = "" if relation is None else " AND f.predicate = ?"
+    return Query(
+        sql=f"SELECT {_FACT_COLUMNS} FROM kg_facts f {_visible('f')} "
+        f"WHERE {_USABLE_FACT}{predicate} AND ("
+        f"EXISTS (SELECT 1 FROM kg_roles r JOIN ({pairs}) m ON m.document_id = r.document_id AND m.local_id = r.local_id "
+        "WHERE r.namespace = f.namespace AND r.document_id = f.document_id AND r.fact_id = f.fact_id) "
+        f"OR (f.anchor_kind = 'entity' AND (f.document_id, f.anchor_id) IN (SELECT document_id, local_id FROM ({pairs})))"
+        ") ORDER BY f.fact_id, f.document_id",
+        params=(*([] if relation is None else [relation]), *_pair_lists(members), *_pair_lists(members)),
+    )
+
+
+def roles_of_fact(*, document_id: str, fact_id: str) -> Query:
+    """Ordered roles of a fact with the normalized name of each role's entity."""
+    return Query(
+        sql="SELECT r.position, r.role, r.local_id, e.name_key FROM kg_roles r "
+        "JOIN kg_local_entities e ON e.namespace = r.namespace AND e.document_id = r.document_id "
+        f"AND e.local_id = r.local_id {_visible('r')} "
+        "WHERE r.document_id = ? AND r.fact_id = ? ORDER BY r.position",
+        params=(document_id, fact_id),
+    )
+
+
+def groundings_of_fact(*, document_id: str, fact_id: str) -> Query:
+    """Located evidence of a fact in the order the writer stores it: by chunk, then insertion."""
+    return Query(
+        sql="SELECT g.chunk_sequence, g.quote, g.quote_start, g.quote_end, g.source_refs_json FROM kg_groundings g "
+        f"{_visible('g')} WHERE g.document_id = ? AND g.fact_id = ? "
+        "AND g.quote_start IS NOT NULL AND g.quote_end IS NOT NULL ORDER BY g.chunk_sequence, g.rowid",
+        params=(document_id, fact_id),
+    )
+
+
+def local_entity_name(*, document_id: str, local_id: str) -> Query:
+    """Normalized name of one visible local entity."""
+    return Query(
+        sql=f"SELECT e.name_key FROM kg_local_entities e {_visible('e')} WHERE e.document_id = ? AND e.local_id = ?",
+        params=(document_id, local_id),
+    )
+
+
+def _pair_lists(members: list[LocalKey]) -> tuple[list[str], list[str]]:
+    """Split member pairs into the two parallel lists the SQL unnests."""
+    return [document_id for document_id, _ in members], [local_id for _, local_id in members]
 
 
 def _visible(alias: str) -> str:
