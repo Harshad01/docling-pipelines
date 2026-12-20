@@ -472,6 +472,7 @@ Log levels: `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL`
 | Route by quality | `advanced/branching_quality_routing.json` |
 | Parallel processing | `advanced/branching_dual_embeddings_with_ingest_report.json` |
 | Generate and merge dual embeddings | [advanced/branching_dual_embeddings.json](advanced/branching_dual_embeddings.json) |
+| Index the same chunks in a vector store and a knowledge graph | [graph/dual_branch_vector_and_graph.json](graph/dual_branch_vector_and_graph.json) |
 | Complex pipeline | `advanced/multi_stage_enrichment.json` |
 | Use OpenSearch | `vectordb/opensearch_integration.json` |
 | Keep OpenSearch credentials in Vault | [vectordb/opensearch_vault_integration.json](vectordb/opensearch_vault_integration.json) |

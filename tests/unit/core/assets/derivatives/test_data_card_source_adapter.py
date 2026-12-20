@@ -102,3 +102,17 @@ def test_adapter_propagates_404_for_missing_ids(tmp_path: Path) -> None:
     with pytest.raises(DocpipeException) as lib_exc:
         adapter.list_document_set_ids(library_id="missing")
     assert (lib_exc.value.status_code, lib_exc.value.error_code) == (404, ErrorCode.DOCUMENT_LIBRARY_NOT_FOUND)
+
+
+def test_adapter_reports_a_set_in_two_libraries_as_shared(tmp_path: Path) -> None:
+    adapter, doc_set_repo, library_service = _make_adapter(tmp_path)
+    for set_id in ("set-1", "set-2"):
+        doc_set_repo.save(asset=DocumentSet(asset_id=set_id, name=set_id))
+    first = library_service.create_library(name="First")
+    second = library_service.create_library(name="Second")
+    library_service.add_document_sets_bulk(library_id=first.library_id, document_set_ids=["set-1", "set-2"])
+    library_service.add_document_sets_bulk(library_id=second.library_id, document_set_ids=["set-1"])
+
+    assert adapter.is_shared_document_set(document_set_id="set-1") is True
+    assert adapter.is_shared_document_set(document_set_id="set-2") is False
+    assert adapter.is_shared_document_set(document_set_id="in-no-library") is False

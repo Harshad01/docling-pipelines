@@ -106,6 +106,7 @@ PERMISSION_MATRIX: dict[tuple[str, str], Role] = {
     ("GET", "/api/v1/document-sets/{document_set_id}/preview"): Role.VIEWER,
     ("GET", "/api/v1/document-sets/{document_set_id}/data-card"): Role.VIEWER,
     ("PATCH", "/api/v1/document-sets/{document_set_id}/data-card"): Role.EDITOR,
+    ("GET", "/api/v1/document-sets/{document_set_id}/derivatives"): Role.VIEWER,
     # documents
     ("GET", "/api/v1/documents/{document_id}"): Role.VIEWER,
     ("POST", "/api/v1/documents/search"): Role.VIEWER,

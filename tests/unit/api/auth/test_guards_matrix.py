@@ -71,6 +71,7 @@ VIEWER_ROUTES: list[tuple[str, str]] = [
     ("GET", "/job_runs"),
     ("GET", "/document-sets"),
     ("GET", f"/document-sets/{ID}/data-card"),
+    ("GET", f"/document-sets/{ID}/derivatives"),
     ("GET", "/document-libraries"),
     ("GET", "/document_classes"),
     ("GET", "/custom_operators"),
@@ -114,6 +115,7 @@ def app(current_user):
         "get_job_stats_service",
         "get_document_set_service",
         "get_data_card_service",
+        "get_derivative_resolver",
         "get_document_library_service",
         "get_custom_operator_service",
     ):

@@ -12,10 +12,15 @@ from docpipe.core.assets.derivatives.domain.models.derivative import (
     DerivativeConflict,
     DocumentSetDerivative,
     EmbeddingSpec,
+    GraphExtractionSpec,
+    GraphResolutionEmbeddingSpec,
+    GraphResolutionSpec,
+    GraphStoreDerivative,
     VectorStoreDerivative,
 )
 from docpipe.core.assets.document_sets.domain.models.data_card import (
     DataCard,
+    DataCardDerivativeStore,
     DataCardEmbedding,
     DataCardFeatureMapping,
     DataCardFlow,
@@ -30,6 +35,8 @@ class DerivativeResolution:
     """Stateless resolver turning a ``DataCard`` into a ``DocumentSetDerivative``."""
 
     _VECTORDB_TYPE = "vectordb"
+    _GRAPH_STORE_TYPE = "graph_store"
+    _KG_EXTRACT_TYPE = "kg_extract"
     _EMBEDDINGS_TYPE = "embeddings"
     _EARLIEST = datetime.min.replace(tzinfo=UTC)
     _DOCUMENT_ID_FEATURE = "id"
@@ -39,12 +46,13 @@ class DerivativeResolution:
 
     @staticmethod
     def resolve(*, card: DataCard | None) -> DocumentSetDerivative:
-        """Resolve vector stores, ACL state, hints, and conflicts from a data card."""
+        """Resolve vector and graph stores, ACL state, hints, and conflicts from a data card."""
         if card is None:
             return DocumentSetDerivative()
 
         acl_state, acl_protected = DerivativeResolution._resolve_acl(propagate_source_acls=card.propagate_source_acls)
         candidates: list[tuple[datetime, VectorStoreDerivative]] = []
+        graph_candidates: list[tuple[datetime, GraphStoreDerivative]] = []
         for flow in card.flows:
             latest = DerivativeResolution._latest_run(flow=flow)
             if latest is None:
@@ -52,16 +60,20 @@ class DerivativeResolution:
             executed_at = DerivativeResolution._parse_timestamp(value=latest.executed_at)
             for store in DerivativeResolution._collect_run_stores(run=latest):
                 candidates.append((executed_at, store))
+            for graph_store in DerivativeResolution._collect_run_graph_stores(run=latest):
+                graph_candidates.append((executed_at, graph_store))
 
         vector_stores, conflicts = DerivativeResolution._deduplicate(candidates=candidates)
+        graph_stores, graph_conflicts = DerivativeResolution._deduplicate_graph(candidates=graph_candidates)
         return DocumentSetDerivative(
             vector_stores=vector_stores,
+            graph_stores=graph_stores,
             acl_state=acl_state,
             acl_protected=acl_protected,
             purpose=card.purpose,
             summary=card.summary,
             language=card.language,
-            conflicts=conflicts,
+            conflicts=[*conflicts, *graph_conflicts],
         )
 
     @staticmethod
@@ -134,6 +146,63 @@ class DerivativeResolution:
                 )
             )
         return stores
+
+    @staticmethod
+    def _collect_run_graph_stores(*, run: DataCardRun) -> list[GraphStoreDerivative]:
+        """Collect all ``graph_store`` entries in one run that name a backend, a namespace and a resolution."""
+        stores: list[GraphStoreDerivative] = []
+        for operator in run.operators:
+            if operator.type != DerivativeResolution._GRAPH_STORE_TYPE:
+                continue
+            store_info = operator.derivative_store
+            if store_info is None or not store_info.name or not store_info.path or store_info.resolution is None:
+                continue
+
+            resolution = store_info.resolution
+            embedding = (
+                GraphResolutionEmbeddingSpec(
+                    provider=resolution.embedding.provider, model_id=resolution.embedding.model_id
+                )
+                if resolution.embedding is not None
+                else None
+            )
+            stores.append(
+                GraphStoreDerivative(
+                    backend=store_info.name,
+                    connection=store_info.connection,
+                    namespace=store_info.path,
+                    extraction=DerivativeResolution._pair_extraction(operators=run.operators, store=store_info),
+                    resolution=GraphResolutionSpec(
+                        strategy=resolution.strategy,
+                        merge_above=resolution.merge_above,
+                        embedding=embedding,
+                    ),
+                    retrievable=True,
+                )
+            )
+        return stores
+
+    @staticmethod
+    def _pair_extraction(
+        *,
+        operators: list[DataCardOperator],
+        store: DataCardDerivativeStore,
+    ) -> GraphExtractionSpec | None:
+        """Return the extraction of the one ``kg_extract`` node the card names as the store's producer."""
+        if len(store.producing_extraction_node_ids) != 1:
+            return None
+        producer_id = store.producing_extraction_node_ids[0]
+        for operator in operators:
+            if operator.type != DerivativeResolution._KG_EXTRACT_TYPE or operator.node_id != producer_id:
+                continue
+            if operator.extraction is None:
+                return None
+            return GraphExtractionSpec(
+                provider=operator.extraction.provider,
+                model_id=operator.extraction.model_id,
+                sources=list(operator.extraction.sources),
+            )
+        return None
 
     @staticmethod
     def _pair_embedding(
@@ -243,3 +312,53 @@ class DerivativeResolution:
             if expected != actual and (key, kind) not in seen:
                 seen.add((key, kind))
                 conflicts.append(DerivativeConflict(provider=candidate.provider, kind=kind))
+
+    @staticmethod
+    def _deduplicate_graph(
+        *,
+        candidates: list[tuple[datetime, GraphStoreDerivative]],
+    ) -> tuple[list[GraphStoreDerivative], list[DerivativeConflict]]:
+        """Keep the newest entry per ``(backend, connection, namespace)`` and record setting conflicts."""
+        ordered = sorted(candidates, key=lambda item: item[0], reverse=True)
+        winners: dict[_StoreKey, GraphStoreDerivative] = {}
+        seen_conflicts: set[tuple[_StoreKey, ConflictKind]] = set()
+        conflicts: list[DerivativeConflict] = []
+
+        for _, store in ordered:
+            key: _StoreKey = (store.backend, store.connection, store.namespace)
+            winner = winners.get(key)
+            if winner is None:
+                winners[key] = store
+                continue
+
+            DerivativeResolution._record_graph_conflicts(
+                key=key,
+                winner=winner,
+                candidate=store,
+                seen=seen_conflicts,
+                conflicts=conflicts,
+            )
+        return list(winners.values()), conflicts
+
+    @staticmethod
+    def _record_graph_conflicts(
+        *,
+        key: _StoreKey,
+        winner: GraphStoreDerivative,
+        candidate: GraphStoreDerivative,
+        seen: set[tuple[_StoreKey, ConflictKind]],
+        conflicts: list[DerivativeConflict],
+    ) -> None:
+        """Append merge threshold or extraction model conflicts once per store key and kind."""
+        checks: tuple[tuple[ConflictKind, object, object], ...] = (
+            ("resolution_threshold", winner.resolution.merge_above, candidate.resolution.merge_above),
+            (
+                "extraction_model",
+                winner.extraction.model_id if winner.extraction is not None else None,
+                candidate.extraction.model_id if candidate.extraction is not None else None,
+            ),
+        )
+        for kind, expected, actual in checks:
+            if expected != actual and (key, kind) not in seen:
+                seen.add((key, kind))
+                conflicts.append(DerivativeConflict(provider=candidate.backend, kind=kind))

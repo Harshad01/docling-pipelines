@@ -156,6 +156,15 @@ sections.
 step before the graph and a terminal `document_set`. It needs the `kg_extract` operator, a Neo4j server and an embedding
 endpoint. A flow may hold at most one `kg_extract` node.
 
+### Vector and graph in one document set
+
+[`sample_flows/graph/dual_branch_vector_and_graph.json`](../../../sample_flows/graph/dual_branch_vector_and_graph.json)
+branches the chunks into an embeddings and `vectordb` path and a `kg_extract` and `graph_store` path. A `merge` node
+joins the two branches by columns on the document ID before `document_set`, so the set receives the IDs both branches
+produced. It needs the `kg_extract` operator, OpenSearch and a Neo4j server. The data card of the set then lists both
+stores, which [`GET /api/v1/document-sets/{set_id}/derivatives`](../../guides/DOCUMENT_SET_DATA_CARD.md#resolving-derivatives)
+returns.
+
 ### Removing deleted documents
 
 Documents that disappear from the source are removed from the graph only when the flow sets

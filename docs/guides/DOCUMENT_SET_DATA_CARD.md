@@ -245,7 +245,9 @@ refused at flow validation. A stored flow with a value that does not match is re
 
 ## Resolving derivatives
 
-In-process consumers read a document set's resolved vector stores through `DerivativeResolverPort`, computed directly from the data card at read time with nothing persisted. A document set with no card, or a card with no flows, resolves to empty `vector_stores` and `conflicts`.
+In-process consumers read a document set's resolved vector stores and graph stores through `DerivativeResolverPort`, computed directly from the data card at read time with nothing persisted. A document set with no card, or a card with no flows, resolves to empty `vector_stores`, `graph_stores` and `conflicts`.
+
+The same resolution is served as `GET /api/v1/document-sets/{set_id}/derivatives` (viewer role) with `vector_stores` and `graph_stores` side by side. The response holds provider labels, the connection label, the namespace or index name, and model names. It never holds a URI, host, port, credential, database name, file path or `embedding_provider_config`.
 
 - **Latest run per flow.** For each flow, only the run with the latest `executed_at` across all of its jobs is considered. An unparsable or missing timestamp sorts as the oldest.
 - **Union and de-duplication.** `vectordb` entries with a provider and path are merged across those runs and keyed by `(provider, connection, path)`, newest run winning. The `connection` label is carried unchanged (`null` stays `null`), so two clusters with the same provider and index remain separate entries.
@@ -253,6 +255,9 @@ In-process consumers read a document set's resolved vector stores through `Deriv
 - **Column mapping and correlation.** `column_mapping` reports only explicit `feature_mappings` (`id`, `content`, paired embedding feature, `sparse_embeddings`, `allowed_users`) with no defaults. `correlatable` is `false` only when explicit mappings exist and none maps `id`.
 - **Conflicts.** When two flows write the same `(provider, connection, path)` with different embedding `model_id` or `dimension_size`, the newest entry is kept and `conflicts` records the provider and kind (`embedding_model` or `embedding_dimension`) without model names, index, or path.
 - **ACL state.** `acl_state` maps `propagate_source_acls` to `protected` (`true`), `unprotected` (`false`), or `unknown` (`null` or no card). `acl_protected` fails closed: it is `true` for both `protected` and `unknown`, and `false` only for `unprotected`.
+- **Graph stores.** A `graph_store` entry with a provider, a namespace and a resolution is a graph store of the set, keyed by `(backend, connection, namespace)` with the newest run winning. A `null` connection stays distinct from a named one. `retrievable` is a card-level fact that is `true` for every recorded graph store, not a check that the server is reachable. `extraction` is filled only when exactly one `kg_extract` node feeds the graph store and records its model and the fact sources seen. A graph store with no extraction in front of it is lexical-only, and `resolution.embedding` is `null` when no embedding model is set.
+- **Graph conflicts.** When two flows write the same `(backend, connection, namespace)` with a different `merge_above` or extraction model, the newest entry is kept and `conflicts` records the backend and the kind (`resolution_threshold` or `extraction_model`), without the namespace, connection or model names.
+- **Shared sets in a library listing.** A set that two or more libraries list, and that resolves to two or more distinct graph targets, cannot be tied to one library. `GET /api/v1/document-libraries/{id}/document-sets` withholds its graph stores and reports an `ambiguous_library_target` conflict for each backend involved, so `is_derivative_available` is `false` for a graph-only set. The set-level route still returns every target.
 - **Descriptive hints.** `purpose`, `summary`, and `language` are passed through unchanged.
 
 ## Concurrency

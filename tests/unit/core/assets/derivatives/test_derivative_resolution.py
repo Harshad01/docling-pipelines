@@ -15,14 +15,19 @@ from docpipe.core.assets.derivatives.domain.models.derivative import (
     ColumnMapping,
     DerivativeConflict,
     EmbeddingSpec,
+    GraphExtractionSpec,
+    GraphResolutionEmbeddingSpec,
 )
 from docpipe.core.assets.document_sets.domain.models.data_card import (
     DataCard,
     DataCardDerivativeStore,
     DataCardEmbedding,
+    DataCardExtractionDetails,
     DataCardFeatureMapping,
     DataCardFlow,
     DataCardFlowDetails,
+    DataCardGraphEmbedding,
+    DataCardGraphResolution,
     DataCardJob,
     DataCardOperator,
     DataCardRun,
@@ -73,6 +78,42 @@ def _vectordb(
             feature_mappings=feature_mappings,
         ),
     )
+
+
+def _graph_store(
+    *,
+    node_id: str = "graph",
+    backend: str = "neo4j",
+    namespace: str = "kb",
+    connection: str | None = None,
+    merge_above: float = 0.88,
+    embedding: DataCardGraphEmbedding | None = None,
+    producers: list[str] | None = None,
+) -> DataCardOperator:
+    return DataCardOperator(
+        type="graph_store",
+        node_id=node_id,
+        derivative_store=DataCardDerivativeStore(
+            name=backend,
+            path=namespace,
+            connection=connection,
+            resolution=DataCardGraphResolution(merge_above=merge_above, embedding=embedding),
+            retrievable=True,
+            producing_extraction_node_ids=producers or [],
+        ),
+    )
+
+
+def _kg_extract(*, node_id: str = "extract", model_id: str | None = "model-a") -> DataCardOperator:
+    return DataCardOperator(
+        type="kg_extract",
+        node_id=node_id,
+        extraction=DataCardExtractionDetails(provider="watsonx", model_id=model_id, sources=["open_llm", "structure"]),
+    )
+
+
+def _run(*, executed_at: str, operators: list[DataCardOperator], run_id: str = "r1") -> DataCardRun:
+    return DataCardRun(id=run_id, executed_at=executed_at, operators=operators)
 
 
 def _flow(*, flow_id: str, runs: list[DataCardRun]) -> DataCardFlow:
@@ -209,6 +250,7 @@ class TestRunSelectionAndDeduplication:
         result = DerivativeResolution.resolve(card=card)
 
         assert [s.path for s in result.vector_stores] == ["valid"]
+        assert result.graph_stores == []
 
     def test_latest_run_selected_across_multiple_jobs(self) -> None:
         job_a = DataCardJob(
@@ -538,3 +580,284 @@ class TestAclHintsAndEnterpriseCard:
             model_id="ibm/slate-30m-english-rtrvr",
             dimension_size=384,
         )
+
+
+class TestGraphStoreResolution:
+    """Graph stores resolve as a sibling of vector stores with the same run and de-duplication rules."""
+
+    def test_graph_store_resolved_next_to_vector_store(self) -> None:
+        embedding = DataCardGraphEmbedding(provider="watsonx", model_id="ibm/slate-125m-english-rtrvr")
+        operators = [
+            _vectordb(path="docs"),
+            _graph_store(namespace="contracts", connection="analytics", merge_above=0.92, embedding=embedding),
+        ]
+        card = DataCard(
+            flows=[_flow(flow_id="f1", runs=[_run(executed_at="2026-01-01T00:00:00Z", operators=operators)])]
+        )
+
+        result = DerivativeResolution.resolve(card=card)
+
+        assert [s.path for s in result.vector_stores] == ["docs"]
+        (graph,) = result.graph_stores
+        assert (graph.backend, graph.connection, graph.namespace, graph.retrievable) == (
+            "neo4j",
+            "analytics",
+            "contracts",
+            True,
+        )
+        assert (graph.resolution.strategy, graph.resolution.merge_above) == ("contextual", 0.92)
+        assert graph.resolution.embedding == GraphResolutionEmbeddingSpec(
+            provider="watsonx", model_id="ibm/slate-125m-english-rtrvr"
+        )
+        assert graph.extraction is None
+
+    def test_lexical_resolution_keeps_null_embedding_and_null_connection(self) -> None:
+        card = DataCard(
+            flows=[_flow(flow_id="f1", runs=[_run(executed_at="2026-01-01T00:00:00Z", operators=[_graph_store()])])]
+        )
+
+        (graph,) = DerivativeResolution.resolve(card=card).graph_stores
+
+        assert graph.connection is None
+        assert graph.resolution.embedding is None
+
+    def test_older_run_of_same_flow_is_ignored(self) -> None:
+        older = _run(executed_at="2026-01-01T00:00:00Z", operators=[_graph_store(namespace="v1")], run_id="r1")
+        newer = _run(executed_at="2026-01-02T00:00:00Z", operators=[_graph_store(namespace="v2")], run_id="r2")
+        card = DataCard(flows=[_flow(flow_id="f1", runs=[older, newer])])
+
+        result = DerivativeResolution.resolve(card=card)
+
+        assert [g.namespace for g in result.graph_stores] == ["v2"]
+
+    def test_two_flows_with_distinct_sinks_yield_two_entries(self) -> None:
+        card = DataCard(
+            flows=[
+                _flow(
+                    flow_id="f1",
+                    runs=[_run(executed_at="2026-01-01T00:00:00Z", operators=[_graph_store(namespace="a")])],
+                ),
+                _flow(
+                    flow_id="f2",
+                    runs=[_run(executed_at="2026-01-02T00:00:00Z", operators=[_graph_store(namespace="b")])],
+                ),
+            ]
+        )
+
+        result = DerivativeResolution.resolve(card=card)
+
+        assert sorted(g.namespace for g in result.graph_stores) == ["a", "b"]
+
+    def test_same_target_from_two_flows_keeps_newest_run(self) -> None:
+        card = DataCard(
+            flows=[
+                _flow(
+                    flow_id="f1",
+                    runs=[
+                        _run(
+                            executed_at="2026-01-01T00:00:00Z",
+                            operators=[_graph_store(connection="prod", merge_above=0.8)],
+                        )
+                    ],
+                ),
+                _flow(
+                    flow_id="f2",
+                    runs=[
+                        _run(
+                            executed_at="2026-01-02T00:00:00Z",
+                            operators=[_graph_store(connection="prod", merge_above=0.9)],
+                        )
+                    ],
+                ),
+            ]
+        )
+
+        (graph,) = DerivativeResolution.resolve(card=card).graph_stores
+
+        assert graph.resolution.merge_above == 0.9
+
+    def test_null_and_named_connection_stay_distinct(self) -> None:
+        card = DataCard(
+            flows=[
+                _flow(
+                    flow_id="f1",
+                    runs=[_run(executed_at="2026-01-01T00:00:00Z", operators=[_graph_store(namespace="finance")])],
+                ),
+                _flow(
+                    flow_id="f2",
+                    runs=[
+                        _run(
+                            executed_at="2026-01-02T00:00:00Z",
+                            operators=[_graph_store(namespace="finance", connection="neo4j-analytics")],
+                        )
+                    ],
+                ),
+            ]
+        )
+
+        result = DerivativeResolution.resolve(card=card)
+
+        assert sorted((g.connection or "") for g in result.graph_stores) == ["", "neo4j-analytics"]
+
+    def test_entries_without_resolution_or_namespace_are_skipped(self) -> None:
+        bare = DataCardOperator(type="graph_store", derivative_store=DataCardDerivativeStore(name="neo4j", path="g1"))
+        no_namespace = _graph_store(namespace="")
+        no_store = DataCardOperator(type="graph_store")
+        card = DataCard(
+            flows=[
+                _flow(
+                    flow_id="f1",
+                    runs=[
+                        _run(
+                            executed_at="2026-01-01T00:00:00Z", operators=[bare, no_namespace, no_store, _graph_store()]
+                        )
+                    ],
+                )
+            ]
+        )
+
+        result = DerivativeResolution.resolve(card=card)
+
+        assert [g.namespace for g in result.graph_stores] == ["kb"]
+
+    def test_missing_card_or_flows_yield_empty_list(self) -> None:
+        assert DerivativeResolution.resolve(card=None).graph_stores == []
+        assert DerivativeResolution.resolve(card=DataCard()).graph_stores == []
+
+
+class TestGraphExtractionPairing:
+    """Extraction pairs by the card's producer ids and never by position."""
+
+    def test_producer_id_pairs_the_extraction_even_when_listed_later(self) -> None:
+        operators = [_graph_store(producers=["extract"]), _kg_extract(node_id="extract", model_id="granite")]
+        card = DataCard(
+            flows=[_flow(flow_id="f1", runs=[_run(executed_at="2026-01-01T00:00:00Z", operators=operators)])]
+        )
+
+        (graph,) = DerivativeResolution.resolve(card=card).graph_stores
+
+        assert graph.extraction == GraphExtractionSpec(
+            provider="watsonx", model_id="granite", sources=["open_llm", "structure"]
+        )
+
+    def test_empty_producer_list_is_lexical_only_even_with_an_extractor_in_the_run(self) -> None:
+        operators = [_kg_extract(), _graph_store(producers=[])]
+        card = DataCard(
+            flows=[_flow(flow_id="f1", runs=[_run(executed_at="2026-01-01T00:00:00Z", operators=operators)])]
+        )
+
+        (graph,) = DerivativeResolution.resolve(card=card).graph_stores
+
+        assert graph.extraction is None
+
+    def test_two_sinks_share_one_extractor(self) -> None:
+        operators = [
+            _kg_extract(),
+            _graph_store(node_id="g1", namespace="a", producers=["extract"]),
+            _graph_store(node_id="g2", namespace="b", producers=["extract"]),
+        ]
+        card = DataCard(
+            flows=[_flow(flow_id="f1", runs=[_run(executed_at="2026-01-01T00:00:00Z", operators=operators)])]
+        )
+
+        result = DerivativeResolution.resolve(card=card)
+
+        assert [g.extraction.model_id if g.extraction else None for g in result.graph_stores] == ["model-a", "model-a"]
+
+    def test_unknown_producer_id_gives_null_extraction(self) -> None:
+        operators = [_kg_extract(node_id="other"), _graph_store(producers=["missing"])]
+        card = DataCard(
+            flows=[_flow(flow_id="f1", runs=[_run(executed_at="2026-01-01T00:00:00Z", operators=operators)])]
+        )
+
+        (graph,) = DerivativeResolution.resolve(card=card).graph_stores
+
+        assert graph.extraction is None
+
+
+class TestGraphConflicts:
+    """Cross-flow graph conflicts carry only provider and kind."""
+
+    @staticmethod
+    def _two_flows(*, older: list[DataCardOperator], newer: list[DataCardOperator]) -> DataCard:
+        return DataCard(
+            flows=[
+                _flow(flow_id="f1", runs=[_run(executed_at="2026-01-01T00:00:00Z", operators=older)]),
+                _flow(flow_id="f2", runs=[_run(executed_at="2026-01-02T00:00:00Z", operators=newer)]),
+            ]
+        )
+
+    def test_differing_threshold_reports_resolution_threshold(self) -> None:
+        card = self._two_flows(older=[_graph_store(merge_above=0.88)], newer=[_graph_store(merge_above=0.95)])
+
+        result = DerivativeResolution.resolve(card=card)
+
+        assert result.graph_stores[0].resolution.merge_above == 0.95
+        assert result.conflicts == [DerivativeConflict(provider="neo4j", kind="resolution_threshold")]
+
+    def test_differing_extraction_model_reports_extraction_model(self) -> None:
+        card = self._two_flows(
+            older=[_kg_extract(model_id="model-a"), _graph_store(producers=["extract"])],
+            newer=[_kg_extract(model_id="model-b"), _graph_store(producers=["extract"])],
+        )
+
+        result = DerivativeResolution.resolve(card=card)
+
+        assert result.graph_stores[0].extraction is not None
+        assert result.graph_stores[0].extraction.model_id == "model-b"
+        assert result.conflicts == [DerivativeConflict(provider="neo4j", kind="extraction_model")]
+
+    def test_concordant_runs_report_no_conflict(self) -> None:
+        card = self._two_flows(
+            older=[_kg_extract(), _graph_store(producers=["extract"])],
+            newer=[_kg_extract(), _graph_store(producers=["extract"])],
+        )
+
+        assert DerivativeResolution.resolve(card=card).conflicts == []
+
+    def test_different_namespaces_do_not_conflict(self) -> None:
+        card = self._two_flows(
+            older=[_graph_store(namespace="a", merge_above=0.8)], newer=[_graph_store(namespace="b", merge_above=0.9)]
+        )
+
+        assert DerivativeResolution.resolve(card=card).conflicts == []
+
+    def test_conflict_is_reported_once_per_target_and_kind(self) -> None:
+        card = DataCard(
+            flows=[
+                _flow(
+                    flow_id=f"f{index}",
+                    runs=[
+                        _run(
+                            executed_at=f"2026-01-0{index}T00:00:00Z", operators=[_graph_store(merge_above=index / 10)]
+                        )
+                    ],
+                )
+                for index in (1, 2, 3)
+            ]
+        )
+
+        result = DerivativeResolution.resolve(card=card)
+
+        assert result.conflicts == [DerivativeConflict(provider="neo4j", kind="resolution_threshold")]
+
+
+class TestPerSetAccessControl:
+    """Each document set resolves its own ACL state, whatever graph namespace it shares."""
+
+    @staticmethod
+    def _card(*, propagate_source_acls: bool | None) -> DataCard:
+        run = _run(executed_at="2026-01-01T00:00:00Z", operators=[_graph_store(namespace="shared")])
+        return DataCard(propagate_source_acls=propagate_source_acls, flows=[_flow(flow_id="f1", runs=[run])])
+
+    @pytest.mark.parametrize(
+        ("propagate", "state", "protected"),
+        [(False, AclState.UNPROTECTED, False), (True, AclState.PROTECTED, True), (None, AclState.UNKNOWN, True)],
+    )
+    def test_sets_sharing_a_namespace_keep_their_own_state(
+        self, propagate: bool | None, state: AclState, protected: bool
+    ) -> None:
+        result = DerivativeResolution.resolve(card=self._card(propagate_source_acls=propagate))
+
+        assert [g.namespace for g in result.graph_stores] == ["shared"]
+        assert (result.acl_state, result.acl_protected) == (state, protected)

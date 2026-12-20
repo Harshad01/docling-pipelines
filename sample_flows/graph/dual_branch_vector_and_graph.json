@@ -1,0 +1,143 @@
+{
+  "flow_name": "dual-branch-vector-and-graph",
+  "description": "Index chunks in a vector store and a knowledge graph, then record both in one document set: Ingest -> Extract -> Chunk -> Branch -> (Embeddings -> Vector DB, Knowledge extraction -> Graph Store) -> Merge -> Document Set. The merge joins the two branches on the document ID, so the document set receives the IDs present in both. Needs the kg_extract operator, OpenSearch and a Neo4j server.",
+  "global_config": {
+    "doc_column": "content",
+    "disable_validation": false,
+    "force_ingest": false,
+    "storage": "in-memory",
+    "execute_type": "local"
+  },
+  "flow": [
+    {
+      "type": "ingest_source",
+      "name": "ingest_documents",
+      "config": {
+        "provider": "filesystem",
+        "provider_config": {
+          "paths": ["./sample_documents"]
+        },
+        "include_filter": "pdf,txt,docx"
+      }
+    },
+    {
+      "type": "extract_operator",
+      "name": "extract_content",
+      "config": {
+        "text_extraction": {
+          "provider": "docling_library",
+          "doc_column": "content"
+        },
+        "entity_extraction": {
+          "provider": "none"
+        }
+      },
+      "depends_on": ["ingest_documents"]
+    },
+    {
+      "type": "chunker",
+      "name": "chunk_documents",
+      "config": {
+        "chunk_type": "simple",
+        "chunk_size": 512,
+        "chunk_overlap": 50
+      },
+      "depends_on": ["extract_content"]
+    },
+    {
+      "type": "branching",
+      "name": "branch_vector_and_graph",
+      "config": {
+        "branches": {
+          "vector_branch": {},
+          "graph_branch": {}
+        }
+      },
+      "depends_on": ["chunk_documents"]
+    },
+    {
+      "type": "embeddings",
+      "name": "generate_embeddings",
+      "config": {
+        "provider": "litellm",
+        "embeddings_column": "embeddings",
+        "overlap_ratio": 0.1,
+        "provider_config": {
+          "model_id": "openai/nomic-embed-text",
+          "api_base": "http://localhost:11434/v1",
+          "api_key": "${OLLAMA_API_KEY:-ollama}"
+        }
+      },
+      "depends_on": ["branch_vector_and_graph.vector_branch"]
+    },
+    {
+      "type": "vectordb",
+      "name": "store_vectors",
+      "config": {
+        "provider": "opensearch",
+        "vector_dimension": 768,
+        "doc_id_column": "doc_id_hash",
+        "embeddings_column": "embeddings",
+        "provider_config": {
+          "index_name": "sample_library_chunks",
+          "host": "localhost",
+          "port": 9200,
+          "username": "${OPENSEARCH_USERNAME}",
+          "password": "${OPENSEARCH_PASSWORD}",
+          "use_ssl": false,
+          "verify_certs": false
+        }
+      },
+      "depends_on": ["generate_embeddings"]
+    },
+    {
+      "type": "kg_extract",
+      "name": "extract_knowledge",
+      "config": {},
+      "depends_on": ["branch_vector_and_graph.graph_branch"]
+    },
+    {
+      "type": "graph_store",
+      "name": "store_graph",
+      "config": {
+        "provider": "neo4j",
+        "connection": "analytics",
+        "namespace": "sample-library",
+        "provider_config": {
+          "uri": "bolt://localhost:7687",
+          "username": "neo4j",
+          "password": "${NEO4J_PASSWORD}"
+        },
+        "merge_above": 0.88
+      },
+      "depends_on": ["extract_knowledge"]
+    },
+    {
+      "type": "merge",
+      "name": "join_branches",
+      "config": {
+        "merge_type": "columns",
+        "column_option": "inner_join",
+        "input_links": [
+          {
+            "link_name": "store_vectors"
+          },
+          {
+            "link_name": "store_graph"
+          }
+        ]
+      },
+      "depends_on": ["store_vectors", "store_graph"]
+    },
+    {
+      "type": "document_set",
+      "name": "store_documents",
+      "config": {
+        "document_set_name": "sample-library",
+        "description": "Documents indexed in a vector store and a graph",
+        "data_backend": "duckdb"
+      },
+      "depends_on": ["join_branches"]
+    }
+  ]
+}

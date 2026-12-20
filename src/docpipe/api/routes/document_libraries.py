@@ -793,11 +793,17 @@ def list_document_sets(
     # Get document set IDs via library service
     document_set_ids = library_service.get_document_sets(library_id=library_id)
 
+    # Library-scoped resolution, so the graph targets of a set shared with another library stay withheld here.
+    derivatives = {
+        derivative.document_set_id: derivative
+        for derivative in derivative_resolver.list_for_library(library_id=library_id)
+    }
+
     # Fetch full metadata for each document set
     document_sets_metadata = []
     for doc_set_id in document_set_ids:
         doc_set = document_set_service.get_document_set(document_set_id=doc_set_id)
-        derivative = derivative_resolver.get_for_document_set(document_set_id=doc_set_id)
+        derivative = derivatives[doc_set_id]
         # Convert domain model to dict for mapper with all available fields
         doc_set_dict = {
             "id": doc_set.id,
@@ -811,7 +817,8 @@ def list_document_sets(
             "tags": doc_set.metadata.get("tags", []) if doc_set.metadata else [],
             # Derive both flags from the data card so listing matches retrieval instead of user-owned metadata.
             "propagate_source_acls": doc_set.data_card.propagate_source_acls if doc_set.data_card else None,
-            "is_derivative_available": bool(derivative.vector_stores),
+            "is_derivative_available": bool(derivative.vector_stores)
+            or any(store.retrievable for store in derivative.graph_stores),
             "created_at": doc_set.created_at,
             "updated_at": doc_set.updated_at,
         }
