@@ -13,6 +13,7 @@ from typing import Any
 from docpipe.core.constants.constants import LLMConstants, ServiceConstants
 from docpipe.core.ports.llm_embedding_port import LLMEmbeddingPort
 from docpipe.core.ports.llm_inference_port import LLMInferencePort
+from docpipe.core.ports.llm_tool_calling_port import LLMToolCallingPort, ToolChatReply
 from docpipe.integrations.litellm.client import LiteLLMLLMClient
 
 # Validation Messages
@@ -20,7 +21,7 @@ MSG_MODEL_NAME_REQUIRED = "model_name is required"
 MSG_API_KEY_VALIDATION_FAILED = "API key validation failed: {error}"  # pragma: allowlist secret
 
 
-class LiteLLMAdapter(LLMInferencePort, LLMEmbeddingPort):
+class LiteLLMAdapter(LLMInferencePort, LLMToolCallingPort, LLMEmbeddingPort):
     """Unified LiteLLM adapter for all LLM capabilities.
 
     This adapter provides a single interface for LiteLLM operations including
@@ -137,6 +138,31 @@ class LiteLLMAdapter(LLMInferencePort, LLMEmbeddingPort):
             self.client.model_name = effective_model
 
         return self.client.chat(messages=messages, **kwargs)
+
+    def chat_with_tools(
+        self,
+        *,
+        model_name: str | None = None,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        **kwargs: Any,
+    ) -> ToolChatReply:
+        """Run one chat turn that may call tools. One request, no retry.
+
+        Args:
+            model_name: Model identifier (uses default if not provided)
+            messages: Chat messages, including earlier tool calls and their ``tool`` answers
+            tools: Function tool schemas; an empty list sends none
+            **kwargs: ``timeout`` in seconds and provider parameters
+
+        Returns:
+            The model turn: text, tool calls, or both
+        """
+        effective_model = model_name or self.model_name
+        if effective_model and effective_model != self.client.model_name:
+            self.client.model_name = effective_model
+
+        return self.client.chat_with_tools(messages=messages, tools=tools, **kwargs)
 
     def generate(
         self,
