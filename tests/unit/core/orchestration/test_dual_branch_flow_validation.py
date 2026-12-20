@@ -17,7 +17,7 @@ import pytest
 from docpipe.lib.docpipe_flow_manager import DocpipeFlowManager
 
 _SAMPLE = Path(__file__).resolve().parents[4] / "sample_flows" / "graph" / "dual_branch_vector_and_graph.json"
-_SECRET_HOST = "bolt://secret-host.internal:7687"
+_SECRET_HOST = "bolt://secret-host.internal:7687"  # pragma: allowlist secret
 
 
 @pytest.fixture(autouse=True)

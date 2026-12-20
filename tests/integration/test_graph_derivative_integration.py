@@ -13,7 +13,7 @@ HTTP routes, all on DuckDB files in ``tmp_path``.
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -101,7 +101,7 @@ class _StatsFactory:
 
 
 @pytest.fixture(autouse=True)
-def isolated_environment(tmp_path, monkeypatch) -> Clock:
+def isolated_environment(tmp_path, monkeypatch) -> Iterator[Clock]:
     DocpipeConfigLoader.reset()
     monkeypatch.setenv("DOCPIPE_DATA_PATH", str(tmp_path / "data"))
     clock = Clock()
@@ -189,7 +189,7 @@ class Pipeline:
             {"provider": "watsonx", "model_name": "granite-extract"},
             "branch" if self.vector else parent,
         )
-        extract["config"]["provider_config"] = {"api_key": "canary-extract-secret"}
+        extract["config"]["provider_config"] = {"api_key": "canary-extract-secret"}  # pragma: allowlist secret
         if self.vector:
             nodes += [
                 self._node("branch", "branching", {"branches": {"vector": {}, "graph": {}}}, parent),
@@ -204,8 +204,8 @@ class Pipeline:
                         "provider_config": {
                             "index_name": "chunks",
                             "host": "canary-host",
-                            "password": "canary-password",
-                            "api_key": "canary-index-key",
+                            "password": "canary-password",  # pragma: allowlist secret
+                            "api_key": "canary-index-key",  # pragma: allowlist secret
                         },
                     },
                     "embed",

@@ -167,7 +167,7 @@ class TestRedaction:
                 },
                 "uri": "bolt://canary-host.internal:7687",
                 "username": "canary-user",
-                "password": "canary-password",
+                "password": "canary-password",  # pragma: allowlist secret
                 "token": "canary-token",
                 "database": "canary-database",
                 "storage_path": "/canary/storage/path",

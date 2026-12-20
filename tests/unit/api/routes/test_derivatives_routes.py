@@ -75,10 +75,10 @@ _GRAPH_CARD: dict[str, Any] = {
                         "embedding": {"provider": "watsonx", "model_id": "slate"},
                     },
                     "uri": "bolt://canary-host:7687",
-                    "password": "canary-password",
+                    "password": "canary-password",  # pragma: allowlist secret
                     "database": "canary-database",
                     "storage_path": "/canary/path",
-                    "embedding_provider_config": {"api_key": "canary-api-key"},
+                    "embedding_provider_config": {"api_key": "canary-api-key"},  # pragma: allowlist secret
                 },
             },
         )
