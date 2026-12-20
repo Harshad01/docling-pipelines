@@ -60,12 +60,14 @@ _STRICT_CONFIG = ConfigDict(strict=True, extra="forbid")
 
 
 def _require_non_blank(value: str) -> str:
+    """Reject empty or whitespace-only strings."""
     if not value.strip():
         raise ValueError("must be non-blank")
     return value
 
 
 def _require_unique_ids(values: list[str]) -> list[str]:
+    """Reject duplicate fact IDs within a single selector."""
     if len(set(values)) != len(values):
         raise ValueError("must be unique")
     return values
@@ -121,18 +123,21 @@ class GraphToolBundle:
 
 
 def _validate_find_path(model: Any) -> Any:
+    """Require distinct start and end entity IDs."""
     if model.start_entity_id == model.end_entity_id:
         raise ValueError(_DISTINCT_ENDPOINTS_MSG)
     return model
 
 
 def _validate_get_facts(model: Any) -> Any:
+    """Require exactly one of ``fact_ids`` or ``document_id``."""
     if (model.fact_ids is not None) == (model.document_id is not None):
         raise ValueError(_EXACTLY_ONE_SELECTOR_MSG)
     return model
 
 
 def _build_chunk_ref_model() -> type[BaseModel]:
+    """Build a strict Pydantic input model matching domain ``ChunkRef`` fields."""
     field_types: dict[str, Any] = {
         "document_id": (ToolId, ...),
         "chunk_sequence_number": (NonNegativeInt, ...),
@@ -159,6 +164,8 @@ def _replace_chunk_ref(*, annotation: Any, chunk_ref_model: type[BaseModel]) -> 
 
 
 class _GraphArgsBase(BaseModel):
+    """Shared strict base model carrying the target ``graph_id`` handle."""
+
     model_config = _STRICT_CONFIG
     graph_id: ToolId
 
@@ -187,6 +194,7 @@ def _model_from_signature(
 
 
 def _validation_error(*, tool: GraphToolName, exc: ValidationError) -> GraphToolError:
+    """Convert a Pydantic ``ValidationError`` into a safe error without echoing inputs."""
     for err in exc.errors(include_input=False):
         ctx_err = err.get("ctx", {}).get("error")
         if isinstance(ctx_err, ValueError) and str(ctx_err) in _FIXED_VALIDATION_MESSAGES:
@@ -215,6 +223,7 @@ def _invoke_tool(
     deadline: CallDeadline,
     call_port: Callable[[GraphToolTarget, _GraphArgsBase, GraphId], ReadEnvelope[Any]],
 ) -> ReadEnvelope[Any] | GraphToolError:
+    """Validate arguments, resolve the handle, check deadline, and delegate to the port."""
     try:
         validated = model.model_validate(raw_args)
     except ValidationError as exc:
@@ -246,6 +255,7 @@ def _call_find_entities(
     deadline: CallDeadline,
     budget: RecordBudget,
 ) -> ReadEnvelope[EntityItem]:
+    """Forward validated ``find_entities`` arguments to the graph port."""
     return target.graph_port.find_entities(
         graph_id=graph_id,
         scope=target.scope,
@@ -266,6 +276,7 @@ def _call_expand_entity(
     deadline: CallDeadline,
     budget: RecordBudget,
 ) -> ReadEnvelope[GraphFact]:
+    """Forward validated ``expand_entity`` arguments to the graph port."""
     return target.graph_port.expand_entity(
         graph_id=graph_id,
         scope=target.scope,
@@ -286,6 +297,7 @@ def _call_find_path(
     deadline: CallDeadline,
     budget: RecordBudget,
 ) -> ReadEnvelope[PathItem]:
+    """Forward validated ``find_path`` arguments to the graph port."""
     return target.graph_port.find_path(
         graph_id=graph_id,
         scope=target.scope,
@@ -306,6 +318,7 @@ def _call_get_facts(
     deadline: CallDeadline,
     budget: RecordBudget,
 ) -> ReadEnvelope[GraphFact]:
+    """Forward validated ``get_facts`` selector arguments to the graph port."""
     selector: FactSelector = (
         FactIds(tuple(args.fact_ids)) if args.fact_ids is not None else DocumentId(args.document_id)
     )
@@ -327,6 +340,7 @@ def _call_get_chunk_context(
     deadline: CallDeadline,
     budget: RecordBudget,
 ) -> ReadEnvelope[ChunkItem]:
+    """Forward validated ``get_chunk_context`` references to the graph port."""
     chunks = tuple(
         ChunkRef(document_id=item.document_id, chunk_sequence_number=item.chunk_sequence_number) for item in args.chunks
     )
@@ -346,9 +360,12 @@ def _build_runners(
     deadline: CallDeadline,
     budget: RecordBudget,
 ) -> dict[GraphToolName, Callable[[GraphToolTarget, Any, GraphId], ReadEnvelope[Any]]]:
+    """Bind call deadline and record budget to each port-forwarding helper."""
+
     def _bind(
         fn: Callable[..., ReadEnvelope[Any]],
     ) -> Callable[[GraphToolTarget, Any, GraphId], ReadEnvelope[Any]]:
+        """Close over deadline and budget for one port call helper."""
         return lambda target, args, graph_id: fn(
             target=target, args=args, graph_id=graph_id, deadline=deadline, budget=budget
         )
@@ -365,6 +382,7 @@ def _build_runners(
 def _build_tool_models(
     *, callables: Mapping[GraphToolName, Callable[..., Any]]
 ) -> dict[GraphToolName, type[_GraphArgsBase]]:
+    """Generate one strict Pydantic input model per graph tool callable."""
     chunk_ref_model = _build_chunk_ref_model()
     spec_table: tuple[tuple[GraphToolName, str, Callable[[Any], Any] | None], ...] = (
         ("find_entities", "FindEntitiesArgs", None),
@@ -499,6 +517,7 @@ class _GraphToolSet:
         return self._run(tool=typed_name, raw_args=arguments)
 
     def _run(self, *, tool: GraphToolName, raw_args: Mapping[str, Any]) -> GraphToolResult:
+        """Delegate one tool call through validation, resolution, and port execution."""
         return _invoke_tool(
             tool=tool,
             model=self._models[tool],

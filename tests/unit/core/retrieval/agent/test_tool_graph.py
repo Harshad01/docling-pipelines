@@ -62,7 +62,7 @@ from tests.unit.core.operators.graph.domain.boundary_fixtures import (
 
 OTHER_GRAPH_ID = GraphId("graph-other")
 RAW_CYPHER = "MATCH (n) RETURN n"
-SECRET_ERR = "bolt://neo4j:super-secret@internal-host:7687/prod"
+SECRET_ERR = "driver-detail-internal-host-7687-private-db"
 
 
 class _FakeVerifier:
