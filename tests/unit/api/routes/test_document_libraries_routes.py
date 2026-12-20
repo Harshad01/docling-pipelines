@@ -41,6 +41,7 @@ from docpipe.core.assets.document_sets.domain.models.data_card import (
     DataCardDerivativeStore,
     DataCardFlow,
     DataCardFlowDetails,
+    DataCardGraphResolution,
     DataCardJob,
     DataCardOperator,
     DataCardRun,
@@ -87,6 +88,10 @@ class FakeDataCardSource(DataCardSourcePort):
     def list_document_set_ids(self, *, library_id: str) -> list[str]:
         return self._library_service.get_document_sets(library_id=library_id)
 
+    def is_shared_document_set(self, *, document_set_id: str) -> bool:
+        libraries = self._library_service.list_libraries()
+        return sum(document_set_id in library.document_set_ids for library in libraries) >= 2
+
 
 def _card(*, path: str | None = None, propagate_source_acls: bool | None = None) -> DataCard:
     flows = []
@@ -106,6 +111,28 @@ def _card(*, path: str | None = None, propagate_source_acls: bool | None = None)
             )
         )
     return DataCard(propagate_source_acls=propagate_source_acls, flows=flows)
+
+
+def _graph_card(*namespaces: str) -> DataCard:
+    """Card whose latest run writes one persistent graph store per namespace."""
+    operators = [
+        DataCardOperator(
+            type="graph_store",
+            node_id=f"graph-{namespace}",
+            derivative_store=DataCardDerivativeStore(
+                name="neo4j",
+                path=namespace,
+                resolution=DataCardGraphResolution(merge_above=0.88),
+                retrievable=True,
+            ),
+        )
+        for namespace in namespaces
+    ]
+    run = DataCardRun(id="r1", executed_at="2026-01-01T00:00:00Z", operators=operators)
+    flow = DataCardFlow(
+        type="docpipe_flow", details=DataCardFlowDetails(id="f1", jobs=[DataCardJob(id="j1", runs=[run])])
+    )
+    return DataCard(flows=[flow])
 
 
 @pytest.fixture
@@ -333,6 +360,39 @@ class TestListingCardDerivedFields:
         listed = client.get(f"{_BASE}/{library_id}/document-sets").json()["document_sets"]
 
         assert [item["is_derivative_available"] for item in listed] == [True, False]
+
+    def test_graph_only_set_is_available(self, library_service: DocumentLibraryService) -> None:
+        sets = [DocumentSet(asset_id=_SET_1, name="Graph", data_card=_graph_card("kb"))]
+        client = self._client_for(library_service, sets)
+        library_id = _create(client)["library_id"]
+        client.put(f"{_BASE}/{library_id}/document-sets", params={"document_sets_ids": _SET_1})
+
+        item = client.get(f"{_BASE}/{library_id}/document-sets").json()["document_sets"][0]
+
+        assert item["is_derivative_available"] is True
+
+    def test_shared_graph_only_set_with_two_targets_is_unavailable_in_both_libraries(
+        self, library_service: DocumentLibraryService
+    ) -> None:
+        sets = [DocumentSet(asset_id=_SET_1, name="Shared", data_card=_graph_card("ns_a", "ns_b"))]
+        client = self._client_for(library_service, sets)
+        library_ids = [_create(client, name=f"Library {index}")["library_id"] for index in (1, 2)]
+        for library_id in library_ids:
+            client.put(f"{_BASE}/{library_id}/document-sets", params={"document_sets_ids": _SET_1})
+
+        for library_id in library_ids:
+            item = client.get(f"{_BASE}/{library_id}/document-sets").json()["document_sets"][0]
+            assert item["is_derivative_available"] is False
+
+    def test_unshared_set_with_two_targets_is_available(self, library_service: DocumentLibraryService) -> None:
+        sets = [DocumentSet(asset_id=_SET_1, name="Own", data_card=_graph_card("ns_a", "ns_b"))]
+        client = self._client_for(library_service, sets)
+        library_id = _create(client)["library_id"]
+        client.put(f"{_BASE}/{library_id}/document-sets", params={"document_sets_ids": _SET_1})
+
+        item = client.get(f"{_BASE}/{library_id}/document-sets").json()["document_sets"][0]
+
+        assert item["is_derivative_available"] is True
 
     def test_metadata_does_not_decide_availability(self, library_service: DocumentLibraryService) -> None:
         sets = [

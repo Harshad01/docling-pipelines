@@ -12,8 +12,15 @@ import docpipe.core.assets.document_sets.adapters.duckdb  # noqa: F401
 from docpipe.api.auth.actor import get_actor_context
 from docpipe.api.auth.guards import require_role
 from docpipe.api.auth.roles import Role
-from docpipe.api.dependencies import get_data_card_service, get_document_set_service, get_flow_service
+from docpipe.api.dependencies import (
+    get_data_card_service,
+    get_derivative_resolver,
+    get_document_set_service,
+    get_flow_service,
+)
 from docpipe.api.dto.data_card_dto import DataCardResponse, DataCardUpdateRequest
+from docpipe.api.dto.derivative_dto import DocumentSetDerivativesResponse
+from docpipe.api.dto.derivative_mapper import DerivativeMapper
 from docpipe.api.dto.document_set_dto import (
     DocumentSetCreateRequest,
     DocumentSetListResponse,
@@ -33,6 +40,7 @@ from docpipe.api.routes.document_set_utils import (
     document_set_to_response,
     table_to_preview_response,
 )
+from docpipe.core.assets.derivatives.domain.ports.derivative_resolver import DerivativeResolverPort
 from docpipe.core.assets.document_sets.application.services.data_card_service import DataCardService
 from docpipe.core.assets.document_sets.application.services.document_set_service import (
     DocumentSetService,
@@ -104,6 +112,7 @@ DocumentSetServiceDep = Annotated[DocumentSetService, Depends(get_document_set_s
 PaginationDep = Annotated[tuple[int, int], Depends(get_pagination_params)]
 DataCardServiceDep = Annotated[DataCardService, Depends(get_data_card_service)]
 FlowServiceDep = Annotated[FlowService, Depends(get_flow_service)]
+DerivativeResolverDep = Annotated[DerivativeResolverPort, Depends(get_derivative_resolver)]
 ActorDep = Annotated[ActorContext, Depends(get_actor_context)]
 
 
@@ -497,3 +506,25 @@ async def update_document_set_data_card(
     flow_names = current_flow_names(card=card, flow_service=flow_service)
     logger.info("Successfully updated data card of document set %s", document_set_id)
     return DataCardMapper.to_response(card=card, flow_names=flow_names)
+
+
+@document_sets_router.get(
+    "/{document_set_id}/derivatives",
+    response_model=DocumentSetDerivativesResponse,
+    operation_id="get_document_set_derivatives",
+    summary="Get document set derivatives",
+    responses={
+        200: {"description": "Derivatives resolved from the data card. A set without a card returns empty lists."},
+        400: {"model": ErrorResponse, "description": "Validation error"},
+        404: {"model": ErrorResponse, "description": "Document set not found"},
+        500: {"model": ErrorResponse, "description": "Internal server error"},
+    },
+)
+async def get_document_set_derivatives(
+    derivative_resolver: DerivativeResolverDep,
+    document_set_id: DocumentSetIdPath,
+) -> DocumentSetDerivativesResponse:
+    """Return the vector and graph stores a document set resolves to, without connection details."""
+    logger.debug("Resolving derivatives of document set: %s", document_set_id)
+    derivative = derivative_resolver.get_for_document_set(document_set_id=document_set_id)
+    return DerivativeMapper.to_response(derivative=derivative)
