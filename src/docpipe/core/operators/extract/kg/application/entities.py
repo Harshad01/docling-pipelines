@@ -25,7 +25,17 @@ REASON_QUOTE_NOT_FOUND = "quote_not_found"
 # A defined term such as "Lessor" is judged a label by admission; only the other drops make a bad short name.
 _USABLE_SHORT_NAME_DROP = "label"
 # A short name is defined when the quote sets it off in quotation marks or brackets.
-_DELIMITERS = ('""', "\u201c\u201d", "\u201e\u201c", "''", "\u2018\u2019", "\u00ab\u00bb", "\u2039\u203a", "()", "[]")
+_DELIMITERS = (
+    ('"', '"'),
+    ("\u201c", "\u201d"),
+    ("\u201e", "\u201c"),
+    ("'", "'"),
+    ("\u2018", "\u2019"),
+    ("\u00ab", "\u00bb"),
+    ("\u2039", "\u203a"),
+    ("(", ")"),
+    ("[", "]"),
+)
 
 
 @dataclass

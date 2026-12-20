@@ -11,7 +11,9 @@ CHUNK = "Intro.\nThe Lessor  leases\tUnit 12\u00a0to the Lessee. The Lessor leas
 
 
 def test_whitespace_variation_returns_the_raw_span():
-    start, end = locate_quote(chunk_text=CHUNK, quote="The Lessor leases Unit 12 to the Lessee.")
+    span = locate_quote(chunk_text=CHUNK, quote="The Lessor leases Unit 12 to the Lessee.")
+    assert span is not None
+    start, end = span
 
     assert CHUNK[start:end] == "The Lessor  leases\tUnit 12\u00a0to the Lessee."
     assert start == 7

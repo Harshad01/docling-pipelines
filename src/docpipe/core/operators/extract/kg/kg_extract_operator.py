@@ -120,8 +120,8 @@ class KGExtractOperator(AbstractOperator):
 
     def __init__(
         self,
-        config: FlowConfig,
         *,
+        config: FlowConfig,
         inference_port: LLMInferencePort | None = None,
         document_class_provider: DocumentClassProvider | None = None,
     ) -> None:
@@ -142,7 +142,11 @@ class KGExtractOperator(AbstractOperator):
 
     @staticmethod
     def get_required_features() -> list[str]:
-        """Return the columns every input needs, with the default chunks column name."""
+        """Return the columns every input needs, with the default chunks column name.
+
+        shortcut: discovery calls this on the class, so it cannot read a configured chunks column. `validate` checks
+        the configured column. Upgrade when discovery can instantiate operators.
+        """
         return [OperatorConstants.Columns.ID, DEFAULT_CHUNKS_COLUMN]
 
     @staticmethod
@@ -255,7 +259,10 @@ class KGExtractOperator(AbstractOperator):
             },
         }
 
-    def validate(self, errors: list[str], warnings: list[str], available_features: list[str]) -> None:
+    # The base signature is positional; every framework caller passes keywords, as the design requires here.
+    def validate(  # type: ignore[override]
+        self, *, errors: list[str], warnings: list[str], available_features: list[str]
+    ) -> None:
         """Check the settings and the input columns, both at flow validation and before execution."""
         errors.extend(self._setting_errors())
         required = [OperatorConstants.Columns.ID, self.chunks_column] if isinstance(self.chunks_column, str) else []

@@ -125,7 +125,7 @@ def make_operator(port: ScriptedPort, classes: DocumentClassProvider | None = No
     from docpipe.core.operators.extract.kg.kg_extract_operator import KGExtractOperator
 
     settings = {"provider": "litellm", "model_name": "test-model", **config}
-    return KGExtractOperator(settings, inference_port=port, document_class_provider=classes or FixedClasses())
+    return KGExtractOperator(config=settings, inference_port=port, document_class_provider=classes or FixedClasses())
 
 
 def run(operator, *rows: dict[str, Any]):

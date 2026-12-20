@@ -4,7 +4,6 @@
 """Facts that code proposes from native tables and checkboxes, quoted from the chunk that holds their text."""
 
 import json
-from dataclasses import dataclass, field
 
 from docpipe.core.operators.extract.kg.application.document_structure import Checkbox, DocumentStructure, TableInfo
 from docpipe.core.operators.extract.kg.application.structure_source import propose_structure
@@ -12,18 +11,18 @@ from docpipe.core.operators.extract.kg.application.table_shape import TableShape
 from tests.unit.operators.extract.kg.rows import recorded_row, text_row, to_document
 
 
-@dataclass
-class FakeStructure:
+class FakeStructure(DocumentStructure):
     """The two lookups the structure source makes, for tables written by hand."""
 
-    table_list: list[TableInfo] = field(default_factory=list)
-    box_list: list[Checkbox] = field(default_factory=list)
+    def __init__(self, table_list: list[TableInfo]) -> None:
+        super().__init__(chunks=(), document=None)
+        self._table_list = table_list
 
-    def tables(self):
-        return self.table_list
+    def tables(self) -> list[TableInfo]:
+        return self._table_list
 
-    def checkboxes(self):
-        return self.box_list
+    def checkboxes(self) -> list[Checkbox]:
+        return []
 
 
 def cell(row: int, col: int, text: str, **extra) -> dict:
