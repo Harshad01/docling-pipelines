@@ -87,6 +87,7 @@ class DocumentExtractor:
             shapes = classify_tables(tables=tables, ask=self._model.ask) if tables else TableShapes()
             structured = propose_structure(document=document, structure=structure, shapes=shapes)
         result.call_counts["table_shape"] = shapes.calls
+        result.counts["ambiguous_table_rows"] = structured.ambiguous_rows
         result.warnings += [*shapes.warnings, *structured.warnings]
 
         contents = {chunk.sequence for chunk in document.chunks if structure.is_table_of_contents(chunk=chunk)}

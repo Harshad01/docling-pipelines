@@ -100,6 +100,7 @@ _COUNTERS = (
     "admitted_names",
     "rejected_names",
     "alias_conflicts",
+    "ambiguous_table_rows",
     "chunks_extracted",
     "chunks_empty",
     "chunks_failed",

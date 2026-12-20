@@ -164,6 +164,7 @@ class TestMetadata:
         assert (report["accepted_facts"], report["flagged_facts"]) == (2, 1)
         assert (report["entity_anchored_facts"], report["document_anchored_facts"]) == (3, 0)
         assert (report["admitted_names"], report["rejected_names"]) == (3, 0)
+        assert report["ambiguous_table_rows"] == 0
         assert report["calls"] == {"table_shape": 0, "extraction": 1, "admission": 1, "card": 1}
         assert report["sources"] == {"open_llm": 3}
         assert (report["chunks_extracted"], report["chunks_empty"], report["chunks_failed"]) == (1, 1, 0)

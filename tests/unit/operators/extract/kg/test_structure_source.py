@@ -123,6 +123,45 @@ class TestRowSpans:
         spans = [(fact.evidence.quote_start, fact.evidence.quote_end) for fact in result.proposals.facts]
         assert spans == [(0, 6), (7, 13)]
 
+    def test_a_row_with_two_plausible_spans_emits_nothing_and_is_counted(self):
+        table = hand_table([["Item", "Qty"], ["Pump", "5"]])
+
+        result, _ = propose(["Pump 5. Later prose: Pump 5."], table, "headed")
+
+        assert result.proposals.facts == []
+        assert result.ambiguous_rows == 1
+
+    def test_a_row_is_never_quoted_through_the_next_row(self):
+        table = hand_table([["Item", "Qty"], ["Pump", "5"], ["Valve", "5"]])
+
+        result, _ = propose(["Pump 9 Valve 5"], table, "headed")
+
+        rows = [fact for fact in result.proposals.facts if fact.predicate == "table row"]
+        assert [fact.evidence.quote for fact in rows] == ["Valve 5"]
+        assert all(
+            "Pump" not in fact.evidence.quote or fact.evidence.quote == "Pump" for fact in result.proposals.facts
+        )
+
+    def test_a_fallback_cell_is_searched_after_the_previous_row_and_never_in_it(self):
+        table = hand_table([["Item", "Qty"], ["Pump", "5"], ["Pump", "6"]])
+        text = "Pump 5. 6 of Pump."
+
+        result, _ = propose([text], table, "headed")
+
+        second_row = [fact for fact in result.proposals.facts if fact.predicate != "table row"]
+        assert [(fact.statement, fact.evidence.quote_start) for fact in second_row] == [
+            ("Pump", text.rindex("Pump")),
+            ("6", text.index("6")),
+        ]
+
+    def test_a_fallback_cell_that_occurs_twice_is_withheld_and_counted(self):
+        table = hand_table([["Item", "Qty"], ["Pump", "5"]])
+
+        result, _ = propose(["5 spares, 5 units of Pump"], table, "headed")
+
+        assert [fact.statement for fact in result.proposals.facts] == ["Pump"]
+        assert result.ambiguous_rows == 1
+
     def test_a_cell_is_never_found_inside_a_longer_word_or_number(self):
         table = hand_table([["Item", "Qty"], ["Pump", "5"]])
 
