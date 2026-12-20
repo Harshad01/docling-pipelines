@@ -143,8 +143,9 @@ def _role_support_problems(*, claim: FactClaim, roles: list[tuple[str, str]], in
     The first role is the subject. It must be the first role entity named in the quote, and the statement must name
     the entities in the quote's order.
 
-    shortcut: only the first role and the statement are checked against the quote, so a swap among later roles passes,
-    and a passive restatement of the quote is flagged although it is right. Upgrade with a model check.
+    shortcut: only the first role and the statement are checked against the quote. Role labels are free text, so two
+    labels swapped between entities that are listed in quote order pass, a swap among later roles passes, and a passive
+    restatement of the quote is flagged although it is right. Upgrade with a model check of each role.
     """
     problems = []
     quote = claim.evidence.quote

@@ -21,7 +21,7 @@ from tests.unit.operators.extract.kg.fakes import (
     none_for_every_chunk,
     run,
 )
-from tests.unit.operators.extract.kg.rows import recorded_row
+from tests.unit.operators.extract.kg.rows import recorded_row, text_row
 
 SCHEMA = {
     "fields": [
@@ -634,6 +634,20 @@ class TestMergingIdenticalStatements:
             (5, 1),
         ]
 
+    def test_a_table_row_and_a_model_proposal_with_other_literals_conflict_on_one_fact(self):
+        row = recorded_row(name="invoice.pdf")
+        quote = "Consulting, Qty = 10. Consulting, Unit price = 120.00. Consulting, Amount = 1200.00."
+        answer = f'FACT|f1|1|line item|Consulting, 10, 120.00, 1200.00|"{quote}"\nNONE|0\nNONE|2\nEND\n'
+        port = lease_port(extraction=lambda user: answer, admission=keep_every_name, table_shape=headed_tables)
+
+        rows, _ = run(make_operator(port), row)
+
+        (fact,) = [f for f in rows[0]["kg_facts"] if f["statement"] == "Consulting, 10, 120.00, 1200.00"]
+        proposals = envelope(fact)["diagnostics"]["conflicting_proposals"]
+        assert fact["disposition"] == "flagged" and "conflicting_proposals" in fact["flag_reasons"]
+        assert [proposal["source"] for proposal in proposals] == ["structure", "open_llm"]
+        assert all(len(proposal["evidence"]) == 1 for proposal in proposals)
+
     @pytest.mark.parametrize(
         "second",
         [
@@ -773,6 +787,42 @@ class TestFailureHandling:
 
         assert [doc["id"] for doc in metadata["failed_docs"]] == ["invoice.pdf"]
         assert {outcome["status"] for outcome in rows[0]["kg_chunk_status"]} == {"failed"}
+
+    def test_two_failed_chunks_among_thirty_fail_only_those_chunks(self):
+        def extraction(user):
+            number = chunk_numbers(user)[0]
+            if number in (7, 21):
+                raise TimeoutError("down")
+            return (
+                f'FACT|f1|{number}|costs|Item {number} costs EUR {number}.|"Item {number} costs EUR {number}."\nEND\n'
+            )
+
+        row = text_row(texts=[f"Item {number} costs EUR {number}." for number in range(30)])
+        port = lease_port(extraction=extraction)
+
+        rows, metadata = run(make_operator(port, batch_chars=1), row)
+
+        statuses = [(o["chunk_sequence_number"], o["status"]) for o in rows[0]["kg_chunk_status"]]
+        assert [number for number, status in statuses if status == "failed"] == [7, 21]
+        assert [status for _, status in statuses].count("extracted") == 28
+        assert len(rows[0]["kg_facts"]) == 28
+        assert metadata["kg_extraction"]["chunks_failed"] == 2
+        assert metadata["failed_docs"][0]["reason"].startswith("2 chunk(s) failed")
+
+    @pytest.mark.parametrize("damage", ["table", "lead_in"])
+    def test_an_unresolved_table_or_lead_in_ref_fails_its_row_and_the_next_row_still_runs(self, damage):
+        broken = recorded_row(name="invoice.pdf")
+        structure = broken["chunked_content"][1]["structure"]
+        if damage == "table":
+            structure["tables"][0]["ref"] = "#/tables/99"
+        else:
+            structure["elements"][0]["list_info"] = {"lead_in_ref": "#/texts/999", "lead_in_text": "Intro:"}
+
+        rows, metadata = run(make_operator(lease_port()), broken, lease_row())
+
+        assert [doc["id"] for doc in metadata["failed_docs"]] == ["invoice.pdf"]
+        assert {o["status"] for o in rows[0]["kg_chunk_status"]} == {"failed"}
+        assert rows[1]["kg_chunk_status"][0]["status"] == "extracted"
 
     def test_the_second_half_is_still_asked_when_the_first_half_fails(self):
         row = lease_row()
