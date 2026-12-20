@@ -611,12 +611,13 @@ def _ordered_evidence_document():
     )
     flagged = replace(nary, fact_id="flagged", disposition="flagged")
     observer = replace(original.entities[1], entity_id="observer", name="Observer")
-    provenance = {"elements": [{"ref": ref, "provenance": [{"page_no": 7}]}]}
+    # Pages come from structure.pages, not from elements[*].provenance (parity with the file reader).
+    structure = {"pages": [{"page_no": 7}], "elements": [{"ref": ref, "provenance": [{"page_no": 99}]}]}
     return replace(
         original,
         entities=(*original.entities, observer),
         facts=(nary, flagged),
-        chunks=(replace(original.chunks[0], text=second.quote), replace(original.chunks[1], structure=provenance)),
+        chunks=(replace(original.chunks[0], text=second.quote), replace(original.chunks[1], structure=structure)),
     )
 
 
@@ -632,6 +633,7 @@ def test_nary_fact_keeps_native_provenance_and_evidence_indices(neo4j_backend):
     assert len(result.items) == 1
     fact = result.items[0]
     assert [role.role for role in fact.roles] == ["carrier", "vendor", "observer"]
+    # Pages come from structure.pages (page_no 7), not from element provenance (page_no 99).
     assert [(item.chunk_sequence_number, item.pages) for item in fact.evidence] == [(11, (7,)), (3, None)]
     attachments.texts[(document.document_id, document.source_revision, 3)] = "different text"
     stale = read(**args, selector=selector)

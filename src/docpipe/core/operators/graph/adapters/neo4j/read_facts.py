@@ -11,6 +11,7 @@ from typing import Any
 from docpipe.core.operators.graph.adapters.neo4j import read_queries as cypher
 from docpipe.core.operators.graph.adapters.neo4j.read_identity import ReadIdentity
 from docpipe.core.operators.graph.adapters.neo4j.read_session import ProvedChunk, ReadSession, Row
+from docpipe.core.operators.graph.domain.chunk_pages import pages_from_structure
 from docpipe.core.operators.graph.domain.read_contract import (
     MAX_EXPANSION_FANOUT,
     EntityId,
@@ -33,16 +34,9 @@ def _evidence_key(row: Row) -> tuple[int, str, int | None, int | None, tuple[str
 
 
 def _pages(*, chunk: ProvedChunk, refs: tuple[str, ...]) -> tuple[int, ...] | None:
-    """Use page numbers from the cited native elements."""
+    """Use page numbers from the chunk's structure.pages list."""
     structure = json.loads(chunk.row.get("structure_json") or "{}")
-    pages = {
-        box["page_no"]
-        for element in structure.get("elements") or ()
-        if element.get("ref") in refs
-        for box in element.get("provenance") or ()
-        if type(box.get("page_no")) is int
-    }
-    return tuple(sorted(pages)) or None
+    return pages_from_structure(structure)
 
 
 def _ordered_groundings(*, fact: Row, rows: list[Row]) -> list[Row | None]:
