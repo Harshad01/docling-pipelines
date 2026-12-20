@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from docpipe.core.assets.common.domain.models.attachment_ref import AttachmentRef
+from docpipe.core.assets.common.domain.ports.attachment_repository import AttachmentRepository
 from docpipe.core.operators.graph.domain.ports.library_membership import (
     LibraryMembershipPort,
     MembershipLimitExceededError,
@@ -16,6 +18,25 @@ from docpipe.core.operators.graph.domain.read_contract import CallDeadline, Read
 NAMESPACE = "library-ns"
 CALLER = "alice"
 LOCAL_PRINCIPAL = "<local-principal>"
+
+
+class InMemoryAttachments(AttachmentRepository):
+    """Attachment references keyed by document set ID."""
+
+    def __init__(self, *, refs: dict[str, AttachmentRef]) -> None:
+        self._refs = refs
+
+    def save(self, *, asset_id: str, data: AttachmentRef) -> None:
+        self._refs[asset_id] = data
+
+    def get(self, *, asset_id: str) -> AttachmentRef | None:
+        return self._refs.get(asset_id)
+
+    def delete(self, *, asset_id: str) -> bool:
+        return self._refs.pop(asset_id, None) is not None
+
+    def exists(self, *, asset_id: str) -> bool:
+        return asset_id in self._refs
 
 
 @dataclass
