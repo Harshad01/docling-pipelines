@@ -12,7 +12,8 @@ so a document that failed is simply extracted again the next time it arrives. Th
 Facts come from two kinds of source, and every proposal from every source goes through the same checks:
 
 - **Structure.** Where a chunk carries native Docling structure, code reads table rows, label/value tables and
-  checkboxes directly. A row is quoted as one contiguous span of the chunk text.
+  checkboxes directly. A row is quoted as one contiguous span of the chunk text. A row whose cells fit more than one
+  span, or whose span would run through a cell of another row, is not emitted and is counted in `ambiguous_table_rows`.
 - **Model.** The configured model reads the chunk text. Open extraction is the default. When the upstream classifier
   supplies a `document_type` with a class schema that lists fields, those fields guide the model and the facts carry
   `schema_llm` instead of `open_llm` as their source.
@@ -22,8 +23,11 @@ Checks run in code, with no further model call:
 - **Quotes.** A quote must occur in the chunk that produced it, ignoring only differences in white space. Context shown
   to the model is never quotable.
 - **Numbers and dates.** Every number and date a fact asserts must occur, by value, in each of its quotes. This is a
-  check that a value is present. It does not judge whether a quote entails a fact.
-- **Roles.** Each entity in a role must be named in the quote, directly or through a proved alias.
+  check that a value is present. It does not judge whether a quote entails a fact. Month names are read in English
+  only. A date written as a day, another word and a year, such as `6 juin 2024`, is flagged `value_uncheckable` and is
+  never certified by its digits.
+- **Roles.** Each entity in a role must be named in the quote, directly or through a proved alias. The entity of the
+  first role must also be the first role entity the quote names.
 
 A fact that fails a check is not dropped. It stays in the output as `flagged`, with its reasons, and is left out of the
 card and of ordinary graph use.
@@ -34,7 +38,8 @@ card and of ordinary graph use.
 - Open extraction by default, class-field guidance when a document type is supplied
 - Native table rows, label/value tables and checkboxes as code-made facts, with a bounded table-shape check
 - One admission check, in batches of 100 names, for every proposed name from every source
-- Document-scoped aliases, proved by a quote that holds both names
+- Document-scoped aliases, proved by a quote that holds the full name and sets the short name off in quotation marks
+  or brackets
 - Code-only number and date value checks, separate from quote checks
 - Identical statements within a document share one fact id and keep all of their evidence
 - One outcome per chunk (`extracted`, `empty` or `failed`); a failed chunk fails its document so the sink keeps the
@@ -52,8 +57,8 @@ card and of ordinary graph use.
     "provider": "litellm",
     "model_name": "openai/granite4:latest",
     "provider_config": {
-      "api_base": "http://localhost:11434/v1",
-      "api_key": "${OLLAMA_API_KEY:-ollama}"
+      "api_base": "${OLLAMA_API_BASE}",
+      "api_key": "${OLLAMA_API_KEY}"
     }
   },
   "depends_on": ["chunk_documents"]
@@ -159,13 +164,13 @@ The Arrow types are defined once, in `docpipe.core.operators.graph.domain.arrow_
 | `value_not_in_quote` | A number or date of the fact is not in one of its quotes |
 | `value_uncheckable` | A value cannot be compared, such as a scale word or an ambiguous format |
 | `role_not_in_quote` | A role entity, or a proved alias of it, is not named in the quote |
-| `role_order_unsupported` | The entities appear in another order in the statement than in the quote, which can mean swapped roles |
+| `role_order_unsupported` | The first role entity is not the first one the quote names, or the statement names the entities in another order than the quote. Both can mean swapped roles |
 | `unresolved_role` | A role names an entity that was rejected by admission; its name stays a literal |
 | `role_reference_malformed` | A role names an id the answer never declared |
 | `admission_failed` | The admission batch of a name failed |
-| `schema_violation` | A key is not a class field, or a value is outside the field's closed options |
+| `schema_violation` | A key is not a class field, a value is outside the field's closed options, or a fact about a closed-choice field has no value |
 | `conflicting_proposals` | One statement was proposed with incompatible content |
-| `alias_unproved` | The quote does not hold both names, or the short name is not a usable name |
+| `alias_unproved` | The quote does not hold the full name, does not set the short name off in quotation marks or brackets, or the short name is not a usable name |
 | `alias_conflict` | One short name was defined for two entities in the document |
 
 ### Auditing flagged facts
@@ -194,6 +199,8 @@ Standard keys (`documents_in_scope`, `processed_docs`, `failed_docs_count`, `fai
 | `accepted_facts`, `flagged_facts` | Unique facts of all documents |
 | `entity_anchored_facts`, `document_anchored_facts` | Anchors, counted separately |
 | `admitted_names`, `rejected_names`, `alias_conflicts` | Admission and alias results |
+| `name_rejection_reasons` | Rejected names per reason given by the admission check |
+| `ambiguous_table_rows` | Table rows, or cells of a row, withheld because their evidence span was not unique |
 | `chunks_extracted`, `chunks_empty`, `chunks_failed` | Chunk outcomes |
 | `sources` | Facts per source |
 | `calls` | Model calls per stage: `table_shape`, `extraction`, `admission`, `card` |
@@ -239,8 +246,9 @@ Larger chunks per call, with more context, for a model with a long window:
 }
 ```
 
-A complete flow, `ingest_source -> extract_operator -> chunker -> kg_extract -> graph_store`, is in
-`sample_flows/operators/kg_extract.json`.
+A flow, `ingest_source -> extract_operator -> chunker -> kg_extract`, is in `sample_flows/operators/kg_extract.json`.
+It reads the model endpoint from `OLLAMA_API_BASE` and `OLLAMA_API_KEY`. Validation warns that the flow does not end in a
+storage operator; add [graph_store](../storage/graph_store_readme.md) after `kg_extract` to keep the result.
 
 ## Troubleshooting
 
@@ -253,7 +261,8 @@ A complete flow, `ingest_source -> extract_operator -> chunker -> kg_extract -> 
 | Chunk `failed` with `the model answer was malformed` | The model broke the answer format twice, once on the batch and once on the smaller retry | Use a more capable model or a smaller `batch_chars` |
 | Chunk `failed` with `admission_failed` | The admission batch of a name failed | Check the provider. Names of other batches keep their decisions |
 | Many facts flagged `value_not_in_quote` | The model rewrote numbers or dates | Inspect `attributes_json.diagnostics.value_checks`; there is no model repair of a failed check |
-| Many facts flagged `role_order_unsupported` | The statement is a passive restatement of the quote | This check compares the order of names and cannot tell a passive restatement from a swap. Inspect the quote |
+| Many facts flagged `role_order_unsupported` | The statement is a passive restatement of the quote | This check compares the order of names and cannot tell a passive restatement from a swap. Only the first role and the statement order are compared, so a swap among later roles is not caught. Inspect the quote |
+| `ambiguous_table_rows` is above zero | A row's text occurs twice in its chunk, or its cells are not in column order | The row is left out rather than quoted from a guessed span. Fix the chunking or the table structure upstream |
 | Null `kg_document_card` | The card call failed or returned a malformed answer, or the document has no accepted facts and no entities | A warning is in `kg_extraction.warnings`. The extraction itself is unaffected |
 | A document is extracted again every run | By design: nothing is remembered between runs, and there is no permanent skip of a failing document | Fix the cause; the next run extracts the document in full |
 
