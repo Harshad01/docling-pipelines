@@ -57,7 +57,7 @@ def test_vector_search_returns_flat_hit_items_with_their_set():
     searcher = FakeSearcher(hits={"index-1": [hit("d1", 0.9), hit("d2", 0.4)]})
     tools = build(derivative(vector_store(), set_id="set-9"), searcher=searcher)
 
-    outcome = tools["vector_search"].run({"query": "what"}, CallDeadline.start())
+    outcome = tools["vector_search"].run(raw_arguments={"query": "what"}, deadline=CallDeadline.start())
 
     assert outcome.items == [
         {"document_set_id": "set-9", "document_id": "d1", "text": "text d1", "score": 0.9},
@@ -70,9 +70,9 @@ def test_the_request_limit_is_the_default_and_the_ceiling_of_the_per_store_limit
     searcher = FakeSearcher()
     tools = build(derivative(vector_store()), searcher=searcher)
 
-    tools["vector_search"].run({"query": "a"}, CallDeadline.start())
-    tools["vector_search"].run({"query": "a", "limit": 2}, CallDeadline.start())
-    tools["vector_search"].run({"query": "a", "limit": 50}, CallDeadline.start())
+    tools["vector_search"].run(raw_arguments={"query": "a"}, deadline=CallDeadline.start())
+    tools["vector_search"].run(raw_arguments={"query": "a", "limit": 2}, deadline=CallDeadline.start())
+    tools["vector_search"].run(raw_arguments={"query": "a", "limit": 50}, deadline=CallDeadline.start())
 
     assert [search[2] for search in searcher.searches] == [3, 2, 3]
 
@@ -81,7 +81,7 @@ def test_the_search_runs_for_the_requesting_user():
     searcher = FakeSearcher()
     tools = build(derivative(vector_store(), protected=True), searcher=searcher)
 
-    tools["vector_search"].run({"query": "a"}, CallDeadline.start())
+    tools["vector_search"].run(raw_arguments={"query": "a"}, deadline=CallDeadline.start())
 
     assert searcher.searches[0][1] == CALLER
     assert searcher.searches[0][0].acl_field == "allowed_users"
@@ -94,7 +94,7 @@ def test_bad_arguments_are_refused_before_any_search(arguments):
     searcher = FakeSearcher()
     tools = build(derivative(vector_store()), searcher=searcher)
 
-    outcome = tools["vector_search"].run(arguments, CallDeadline.start())
+    outcome = tools["vector_search"].run(raw_arguments=arguments, deadline=CallDeadline.start())
 
     assert (outcome.error, searcher.searches) == ("invalid_arguments", [])
 
@@ -105,7 +105,7 @@ def test_describe_library_lists_sets_without_naming_a_store():
     unreachable = derivative(vector_store(provider="milvus"), set_id="set-2")
     tools = build(described, unreachable)
 
-    outcome = tools["describe_library"].run({}, CallDeadline.start())
+    outcome = tools["describe_library"].run(raw_arguments={}, deadline=CallDeadline.start())
 
     assert [(item["document_set_id"], item["vector_search"]) for item in outcome.items] == [
         ("set-1", "available"),
@@ -117,6 +117,6 @@ def test_describe_library_lists_sets_without_naming_a_store():
 
 
 def test_describe_library_of_a_fully_searchable_library_is_complete():
-    outcome = build(derivative(vector_store()))["describe_library"].run({}, CallDeadline.start())
+    outcome = build(derivative(vector_store()))["describe_library"].run(raw_arguments={}, deadline=CallDeadline.start())
 
     assert (outcome.incomplete, outcome.reasons, outcome.notes) == (False, (), ())

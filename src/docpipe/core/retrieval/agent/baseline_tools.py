@@ -37,7 +37,7 @@ class BaselineTools:
     def build(*, retriever: VectorRetriever, request: AgentRunRequest) -> list[AgentTool]:
         """Return ``describe_library`` and ``vector_search`` for this run."""
 
-        def describe_library(_arguments: DescribeLibraryArguments, deadline: CallDeadline) -> ToolOutcome:
+        def describe_library(*, arguments: DescribeLibraryArguments, deadline: CallDeadline) -> ToolOutcome:
             if deadline.expired():
                 return ToolOutcome(incomplete=True, reasons=("deadline",))
             description = retriever.describe(library_id=request.document_library_id)
@@ -58,7 +58,7 @@ class BaselineTools:
                 notes=description.notes,
             )
 
-        def vector_search(arguments: VectorSearchArguments, deadline: CallDeadline) -> ToolOutcome:
+        def vector_search(*, arguments: VectorSearchArguments, deadline: CallDeadline) -> ToolOutcome:
             limit = min(arguments.limit or request.limit, request.limit)
             outcome = retriever.search(
                 library_id=request.document_library_id,

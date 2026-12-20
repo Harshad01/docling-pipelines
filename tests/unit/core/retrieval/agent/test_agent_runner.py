@@ -59,7 +59,7 @@ def run(subject, request=REQUEST):
 
 
 def search_then(answer: str):
-    return ScriptedLLM(asks(call("vector_search", {"query": "supplier"})), says(answer))
+    return ScriptedLLM(asks(call("vector_search", arguments={"query": "supplier"})), says(answer))
 
 
 class TestBaselineRun:
@@ -92,7 +92,7 @@ class TestBaselineRun:
         assert result.trace[0].incomplete is True
 
     def test_the_budget_that_ends_exploration_makes_the_answer_partial(self):
-        llm = ScriptedLLM(asks(call("vector_search", {"query": "a"})), says("Best effort [doc:d1]."))
+        llm = ScriptedLLM(asks(call("vector_search", arguments={"query": "a"})), says("Best effort [doc:d1]."))
 
         result = run(runner(llm, max_llm_calls=2))
 
@@ -100,7 +100,7 @@ class TestBaselineRun:
         assert llm.requests[1]["tools"] == []
 
     def test_a_failed_model_call_after_retrieval_keeps_the_hits_and_is_partial(self):
-        llm = ScriptedLLM(asks(call("vector_search", {"query": "a"})), RuntimeError("model host down"))
+        llm = ScriptedLLM(asks(call("vector_search", arguments={"query": "a"})), RuntimeError("model host down"))
 
         result = run(runner(llm))
 
@@ -115,8 +115,8 @@ class TestBaselineRun:
 
     def test_repeated_searches_keep_each_passage_once_with_its_best_score_and_at_most_limit_per_set(self):
         llm = ScriptedLLM(
-            asks(call("vector_search", {"query": "a"}, call_id="1")),
-            asks(call("vector_search", {"query": "b"}, call_id="2")),
+            asks(call("vector_search", arguments={"query": "a"}, call_id="1")),
+            asks(call("vector_search", arguments={"query": "b"}, call_id="2")),
             says("Done [doc:d1]."),
         )
         searcher = RescoringSearcher(

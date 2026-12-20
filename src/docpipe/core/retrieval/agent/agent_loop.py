@@ -183,7 +183,8 @@ class AgentLoop:
         deadline = CallDeadline.start(remaining_seconds=self._remaining_seconds(state=state))
         try:
             return await asyncio.wait_for(
-                asyncio.to_thread(tool.run, arguments, deadline), timeout=max(deadline.remaining(), 0.001)
+                asyncio.to_thread(tool.run, raw_arguments=arguments, deadline=deadline),
+                timeout=max(deadline.remaining(), 0.001),
             )
         except TimeoutError:
             return ToolOutcome(incomplete=True, reasons=("deadline",))

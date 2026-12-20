@@ -111,7 +111,7 @@ def submit_and_poll(client: TestClient, *, query: str = QUESTION):
 
 
 def search_then(answer: str) -> ScriptedLLM:
-    return ScriptedLLM(asks(call("vector_search", {"query": "supplier of Northwind"})), says(answer))
+    return ScriptedLLM(asks(call("vector_search", arguments={"query": "supplier of Northwind"})), says(answer))
 
 
 class TestBaselineArm:

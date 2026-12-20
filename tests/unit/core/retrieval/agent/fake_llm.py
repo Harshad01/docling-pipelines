@@ -16,7 +16,7 @@ from docpipe.core.retrieval.agent.agent_tool import AgentTool, ToolOutcome
 from docpipe.core.retrieval.application.agent_host_settings import AgentLimits
 
 
-def call(name: str, arguments: dict[str, Any] | str | None = None, *, call_id: str | None = None) -> ToolCall:
+def call(name: str, *, arguments: dict[str, Any] | str | None = None, call_id: str | None = None) -> ToolCall:
     raw = arguments if isinstance(arguments, str) else json.dumps(arguments or {})
     return ToolCall(id=call_id or f"call-{name}", name=name, arguments=raw)
 
@@ -74,7 +74,7 @@ class FakeTool:
         self,
         name: str = "vector_search",
         *,
-        outcome: ToolOutcome | Callable[[Any, CallDeadline], ToolOutcome] | None = None,
+        outcome: ToolOutcome | Callable[..., ToolOutcome] | None = None,
         takes_query: bool = False,
     ) -> None:
         self.name = name
@@ -87,10 +87,10 @@ class FakeTool:
             handler=self._handle,
         )
 
-    def _handle(self, arguments: Any, deadline: CallDeadline) -> ToolOutcome:
+    def _handle(self, *, arguments: Any, deadline: CallDeadline) -> ToolOutcome:
         self.calls.append(arguments)
         if callable(self._outcome):
-            return self._outcome(arguments, deadline)
+            return self._outcome(arguments=arguments, deadline=deadline)
         return self._outcome or ToolOutcome(items=[hit_item("d1")])
 
 

@@ -4,9 +4,9 @@
 """What a tool of the agent loop looks like: a schema for the model and a bounded call."""
 
 import json
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Protocol
 
 from pydantic import BaseModel, ValidationError
 
@@ -36,16 +36,6 @@ class ToolOutcome:
         """A call that was refused before it ran."""
         return cls(error=error)
 
-    def with_reason(self, *, reason: str) -> "ToolOutcome":
-        """Return the outcome marked incomplete for one more reason."""
-        return ToolOutcome(
-            items=self.items,
-            incomplete=True,
-            reasons=tuple(dict.fromkeys((*self.reasons, reason))),
-            notes=self.notes,
-            error=self.error,
-        )
-
     def to_json(self) -> str:
         """Serialize the envelope that the model reads."""
         if self.error is not None:
@@ -56,6 +46,18 @@ class ToolOutcome:
         return json.dumps(envelope)
 
 
+class ToolRunner(Protocol):
+    """A bounded tool call: the model's raw arguments in, an outcome out."""
+
+    def __call__(self, *, raw_arguments: Mapping[str, Any], deadline: CallDeadline) -> ToolOutcome: ...
+
+
+class TypedHandler(Protocol):
+    """The body of a typed tool. It only sees arguments that already passed validation."""
+
+    def __call__(self, *, arguments: Any, deadline: CallDeadline) -> ToolOutcome: ...
+
+
 @dataclass(frozen=True, kw_only=True)
 class AgentTool:
     """One function the model may call. ``run`` blocks, so the loop calls it in a worker thread."""
@@ -63,7 +65,7 @@ class AgentTool:
     name: str
     description: str
     parameters: Mapping[str, Any]
-    run: Callable[[Mapping[str, Any], CallDeadline], ToolOutcome]
+    run: ToolRunner
 
     @classmethod
     def typed(
@@ -72,7 +74,7 @@ class AgentTool:
         name: str,
         description: str,
         arguments: type[BaseModel],
-        handler: Callable[[Any, CallDeadline], ToolOutcome],
+        handler: TypedHandler,
     ) -> "AgentTool":
         """Build a tool whose arguments are validated by a Pydantic model, which also supplies the schema.
 
@@ -80,12 +82,12 @@ class AgentTool:
         repeat what the model sent.
         """
 
-        def run(raw_arguments: Mapping[str, Any], deadline: CallDeadline) -> ToolOutcome:
+        def run(*, raw_arguments: Mapping[str, Any], deadline: CallDeadline) -> ToolOutcome:
             try:
                 parsed = arguments.model_validate(raw_arguments)
             except ValidationError:
                 return ToolOutcome.failed(error=INVALID_ARGUMENTS)
-            return handler(parsed, deadline)
+            return handler(arguments=parsed, deadline=deadline)
 
         schema = arguments.model_json_schema()
         schema.pop("title", None)

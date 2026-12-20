@@ -90,10 +90,10 @@ class TestPairedToolCalls:
         search = FakeTool(takes_query=True)
         llm = ScriptedLLM(
             asks(
-                call("vector_search", {"query": "ok"}, call_id="a"),
+                call("vector_search", arguments={"query": "ok"}, call_id="a"),
                 call("no_such_tool", call_id="b"),
-                call("vector_search", "not json", call_id="c"),
-                call("vector_search", {"query": 5, "extra": 1}, call_id="d"),
+                call("vector_search", arguments="not json", call_id="c"),
+                call("vector_search", arguments={"query": 5, "extra": 1}, call_id="d"),
             ),
             says("Done."),
         )
@@ -110,7 +110,9 @@ class TestPairedToolCalls:
         assert [step.tool for step in result.trace] == ["vector_search", "vector_search", "vector_search"]
 
     def test_a_refused_call_does_not_echo_what_the_model_sent(self):
-        llm = ScriptedLLM(asks(call("vector_search", {"query": 5, "secret-key": "secret-value"})), says("Done."))
+        llm = ScriptedLLM(
+            asks(call("vector_search", arguments={"query": 5, "secret-key": "secret-value"})), says("Done.")
+        )
 
         run_loop(llm, [FakeTool(takes_query=True)])
 
@@ -177,7 +179,7 @@ class TestBudgets:
         assert result.budget.elapsed_ms == 200_000
 
     def test_a_slow_tool_is_stopped_at_the_deadline_and_reported_incomplete(self):
-        def slow(_arguments, _deadline):
+        def slow(*, arguments, deadline):
             import time
 
             time.sleep(1.5)
@@ -208,7 +210,7 @@ class TestFailures:
         assert (llm.calls, result.answer, len(result.records)) == (2, None, 1)
 
     def test_a_failing_tool_is_unavailable_and_its_error_text_is_not_sent_to_the_model(self):
-        def broken(_arguments, _deadline):
+        def broken(*, arguments, deadline):
             raise RuntimeError("password=hunter2 at http://search.internal")
 
         llm = ScriptedLLM(asks(call("vector_search")), says("Done."))
