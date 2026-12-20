@@ -6,6 +6,7 @@
 No live model is called: a scripted port answers. The recorded documents carry real chunk structure and content_json.
 """
 
+import json
 import subprocess
 import sys
 from unittest.mock import patch
@@ -92,6 +93,23 @@ def test_the_invoice_combines_structure_and_model_facts_and_keeps_the_acl_column
         for e in fact["evidence"]
         for source_ref in e["source_refs"]
     )
+
+
+def test_chunk_structure_and_page_grades_pass_through_and_no_quality_count_is_added():
+    row = recorded_row(name="invoice.pdf")
+    row["chunked_content"][0]["structure"]["low_grade"] = None
+    port = ScriptedPort(
+        extraction=none_for_every_chunk,
+        admission=keep_every_name,
+        table_shape=headed_tables,
+        card=lambda user: "KIND|invoice\nEND\n",
+    )
+
+    (out,), metadata = run(make_operator(port), row)
+
+    assert out["chunked_content"] == row["chunked_content"]
+    assert "low_quality" not in json.dumps(metadata, default=str)
+    assert out["kg_chunk_status"][0]["reason"] == "no facts found"
 
 
 def test_the_operator_module_never_loads_a_graph_adapter_or_client():

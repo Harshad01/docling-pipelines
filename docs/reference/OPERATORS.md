@@ -17,6 +17,7 @@ title: Operator Reference
       - [IngestSourceOperator](#ingestsourceoperator)
     - [Extract Operators](#extract-operators)
       - [ExtractOperator](#extractoperator)
+      - [KGExtractOperator](#kgextractoperator)
     - [Quality Operators](#quality-operators)
       - [DocumentClassifierOperator](#documentclassifieroperator)
       - [LanguageDetect](#languagedetect)
@@ -738,6 +739,35 @@ The ExtractOperator uses hexagonal architecture (ports and adapters pattern) wit
   - `docling_serve`: PDF, DOCX, PPTX, XLSX, MD, TXT, HTML and the original image formats; no added document formats or audio/video
   - `docling` entity extraction: PDF, DOCX, PPTX, HTML, images (excludes XLSX, TXT, MD, WEBP)
 - See [ExtractOperator](../operators/extract/extract_operator_readme.md) for complete documentation including detailed extension support
+
+---
+
+#### KGExtractOperator
+
+**Purpose:** Extract source-backed entities, facts and document-scoped aliases from the chunks of each document with a model and native Docling structure, check every quote, role, number and date in code, and add the results as typed `kg_*` columns. The operator reads and writes no graph and keeps no state between runs.
+
+**Category:** Extract
+
+**Class:** `core.operators.extract.kg.kg_extract_operator.KGExtractOperator`
+
+| Parameter              | Type    | Required | Default            | Description                                                                                       |
+| ---------------------- | ------- | -------: | ------------------ | ------------------------------------------------------------------------------------------------- |
+| `provider`             | string  |      Yes | -                  | `litellm` or `watsonx`                                                                            |
+| `model_name`           | string  |      Yes | -                  | Model identifier; every call of the operator uses this one model                                  |
+| `provider_config`      | object  |       No | `{}`               | Provider connection settings; `api_key`, `api_base` and `url` may be secret references            |
+| `chunks_column`        | string  |       No | `chunked_content`  | Column that holds the chunk records                                                               |
+| `entities_column`      | string  |       No | `entities`         | Upstream entities, used as hints only; a missing column means no hints                            |
+| `document_type_column` | string  |       No | `document_type`    | Classified document type; a missing column or null value means open extraction                    |
+| `context_chars`        | integer |       No | `300`              | Characters of the previous chunk shown as context, at least `0`; context is never quotable        |
+| `max_output_tokens`    | integer |       No | `2048`             | Output token limit of every call, above `0`                                                       |
+| `temperature`          | number  |       No | `0`                | Sampling temperature from `0` to `1`                                                              |
+| `batch_chars`          | integer |       No | `8000`             | Target characters of chunk text per extraction call; a longer chunk is sent alone and never cut   |
+
+**Output columns:** `kg_entities`, `kg_facts`, `kg_aliases`, `kg_chunk_status` and `kg_document_card`, with the Arrow types of `docpipe.core.operators.graph.domain.arrow_schema`. Input columns pass through unchanged. A document with any failed chunk is recorded as failed and keeps its failed chunk outcomes, so `graph_store` leaves its previous revision in place.
+
+**Compute and store boundary:** The operator only computes the columns. `graph_store` owns namespaces, writes, entity resolution across documents, replacement and deletion. Obsolete options of earlier designs, such as `mode`, `schema_path`, `skip_known_chunks` and `graph_connection`, are rejected by name.
+
+Flow validation returns a warning for the node when the upstream extract nodes do not request `json` in `text_extraction.provider_config.additional_formats`. See [KG Extract README](../operators/extract/kg_extract_readme.md).
 
 ---
 

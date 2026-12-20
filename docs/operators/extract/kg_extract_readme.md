@@ -1,0 +1,274 @@
+# KGExtractOperator
+
+Extracts source-backed entities, facts and document-scoped aliases from the chunks of each document, and adds them to the table as typed columns. Short name: `kg_extract` · Category: Extract
+
+## Overview
+
+`KGExtractOperator` reads the `chunked_content` column of the chunker and the Docling JSON of each row (`content_json`),
+and returns the same table with five added `kg_*` columns. It reads and writes no graph and keeps nothing between runs,
+so a document that failed is simply extracted again the next time it arrives. The
+[graph_store](../storage/graph_store_readme.md) operator stores the columns.
+
+Facts come from two kinds of source, and every proposal from every source goes through the same checks:
+
+- **Structure.** Where a chunk carries native Docling structure, code reads table rows, label/value tables and
+  checkboxes directly. A row is quoted as one contiguous span of the chunk text.
+- **Model.** The configured model reads the chunk text. Open extraction is the default. When the upstream classifier
+  supplies a `document_type` with a class schema that lists fields, those fields guide the model and the facts carry
+  `schema_llm` instead of `open_llm` as their source.
+
+Checks run in code, with no further model call:
+
+- **Quotes.** A quote must occur in the chunk that produced it, ignoring only differences in white space. Context shown
+  to the model is never quotable.
+- **Numbers and dates.** Every number and date a fact asserts must occur, by value, in each of its quotes. This is a
+  check that a value is present. It does not judge whether a quote entails a fact.
+- **Roles.** Each entity in a role must be named in the quote, directly or through a proved alias.
+
+A fact that fails a check is not dropped. It stays in the output as `flagged`, with its reasons, and is left out of the
+card and of ordinary graph use.
+
+## Key Features
+
+- Typed output columns that match the shared knowledge-graph Arrow payload
+- Open extraction by default, class-field guidance when a document type is supplied
+- Native table rows, label/value tables and checkboxes as code-made facts, with a bounded table-shape check
+- One admission check, in batches of 100 names, for every proposed name from every source
+- Document-scoped aliases, proved by a quote that holds both names
+- Code-only number and date value checks, separate from quote checks
+- Identical statements within a document share one fact id and keep all of their evidence
+- One outcome per chunk (`extracted`, `empty` or `failed`); a failed chunk fails its document so the sink keeps the
+  previous revision
+- One smaller retry with the same model; retries of the provider itself stay in the provider adapter
+- Inspectable run metadata under `kg_extraction`
+
+## Operator Configuration
+
+```json
+{
+  "type": "kg_extract",
+  "name": "extract_knowledge",
+  "config": {
+    "provider": "litellm",
+    "model_name": "openai/granite4:latest",
+    "provider_config": {
+      "api_base": "http://localhost:11434/v1",
+      "api_key": "${OLLAMA_API_KEY:-ollama}"
+    }
+  },
+  "depends_on": ["chunk_documents"]
+}
+```
+
+Request Docling JSON in the upstream extract node so structure facts can be produced:
+
+```json
+{
+  "type": "extract_operator",
+  "name": "extract_content",
+  "config": {
+    "text_extraction": {
+      "provider": "docling_serve",
+      "provider_config": {
+        "base_url": "http://localhost:5001",
+        "additional_formats": ["json"]
+      }
+    }
+  }
+}
+```
+
+Flow validation reads `text_extraction.provider_config.additional_formats` of the extract nodes that feed this node.
+When `json` is missing, or the chunks come from a source whose JSON production cannot be confirmed, it returns a
+warning for the node. A declared `content_json` feature alone does not count as proof. The warning does not reject a
+text-only flow.
+
+## Parameters
+
+| Parameter | Type | Required | Default | Description |
+| --- | --- | --- | --- | --- |
+| `provider` | string | Yes | — | `litellm` or `watsonx` |
+| `model_name` | string | Yes | — | Model identifier of the provider. Every call of the operator uses this one model |
+| `provider_config` | object | No | `{}` | Connection settings from the shared provider schema. `api_key`, `api_base` and `url` may be secret references |
+| `chunks_column` | string | No | `chunked_content` | Column that holds the chunk records |
+| `entities_column` | string | No | `entities` | Upstream entities. Their text values are hints that become name candidates when they occur in a chunk. A missing column means no hints |
+| `document_type_column` | string | No | `document_type` | Classified document type. A missing column or a null value means open extraction |
+| `context_chars` | integer | No | `300` | Characters of the previous chunk shown as context. At least `0`. Context is never quotable |
+| `max_output_tokens` | integer | No | `2048` | Output token limit of every call. Above `0` |
+| `temperature` | number | No | `0` | Sampling temperature of every call, from `0` to `1` |
+| `batch_chars` | integer | No | `8000` | Target characters of chunk text per extraction call. A longer chunk is sent alone and never cut. Above `0` |
+
+Settings that belonged to other designs are rejected by name: `mode`, `from_entities`, `schema_path`, `template`,
+`templates`, `docling_graph`, `graph`, `graph_connection`, `connection`, `skip_known_chunks`, `max_chunk_failures`,
+`max_retries`, `retries`, `nli`, `pair_gap`, `repair_model`, `estimate_only` and `caption_model`. Keys the framework adds,
+such as the job id, are accepted. Invalid settings fail the node before any model call.
+
+The batch sizes of the table-shape check (20 tables, 5 rows, 8 columns, 60 characters per cell), of the admission check
+(100 names) and of the card (40 entities and 40 facts) are fixed and are not settings.
+
+## Output Columns
+
+The input columns are returned unchanged and in order, including the ACL column. Existing `kg_*` columns are replaced.
+
+| Column | Content |
+| --- | --- |
+| `kg_entities` | List of `entity_id`, `name`, `entity_type`, `evidence` and `party_roles`. Ids are deterministic and local to the document. Only names that pass the admission check become entities |
+| `kg_facts` | List of facts with `fact_id`, `statement`, `predicate`, ordered `roles`, `attributes_json`, `anchor_kind`, `anchor_id`, `sources`, `evidence`, `disposition` and `flag_reasons` |
+| `kg_aliases` | List of short names a document defines for an entity, each with its quote, `disposition` and `flag_reasons` |
+| `kg_chunk_status` | One outcome per chunk: `status`, `sources`, `accepted_facts`, `flagged_facts` and `reason` |
+| `kg_document_card` | One generated card per document, or null |
+
+The Arrow types are defined once, in `docpipe.core.operators.graph.domain.arrow_schema`, and are shared with
+`graph_store`.
+
+### Facts
+
+- `fact_id` is a hash of the document id and the normalized statement (case and every Unicode space folded). Identical
+  statements in one document are one fact. Their evidence is merged in chunk order when the predicate, anchor, ordered
+  roles, literals and time agree. Otherwise the fact is flagged `conflicting_proposals` and every proposal stays in the
+  diagnostics with its own evidence.
+- `anchor_kind` is `entity` when the fact has a role for an admitted entity, anchored on the first such role, and
+  `document` otherwise. Values that belong to no entity stay literals; no placeholder entity is created.
+- `attributes_json` always has exactly three keys. Model and class keys live only under `literals`, so a class field named
+  `time` or `diagnostics` cannot overwrite anything:
+
+```json
+{
+  "literals": {"rent": "EUR 1,200 per month"},
+  "time": "from 1 May 2025",
+  "diagnostics": {
+    "rejected_roles": [],
+    "value_checks": [],
+    "conflicting_proposals": []
+  }
+}
+```
+
+- Evidence holds the chunk, the quote as written in the chunk, its zero-based span in the chunk text and the native
+  element references the quote contains. A quote that is not found keeps the proposed text with null offsets. It is
+  evidence for inspection and never grounds an accepted fact.
+- Table rows use the predicate `table row`, with the cell texts keyed by their column header path. Label/value rows use
+  the label as the predicate. Checkboxes give the fact `option <text>: selected` or `unselected`, anchored on the
+  document. Code never attaches a checkbox to a question.
+
+### Flag reasons
+
+| Reason | Meaning |
+| --- | --- |
+| `quote_not_found` | A quote is not in its chunk |
+| `value_not_in_quote` | A number or date of the fact is not in one of its quotes |
+| `value_uncheckable` | A value cannot be compared, such as a scale word or an ambiguous format |
+| `role_not_in_quote` | A role entity, or a proved alias of it, is not named in the quote |
+| `role_order_unsupported` | The entities appear in another order in the statement than in the quote, which can mean swapped roles |
+| `unresolved_role` | A role names an entity that was rejected by admission; its name stays a literal |
+| `role_reference_malformed` | A role names an id the answer never declared |
+| `admission_failed` | The admission batch of a name failed |
+| `schema_violation` | A key is not a class field, or a value is outside the field's closed options |
+| `conflicting_proposals` | One statement was proposed with incompatible content |
+| `alias_unproved` | The quote does not hold both names, or the short name is not a usable name |
+| `alias_conflict` | One short name was defined for two entities in the document |
+
+### Chunk outcomes
+
+Each chunk has exactly one outcome with the precedence `failed`, then `extracted`, then `empty`. A chunk is `extracted`
+when any source proposed something for it, accepted or flagged. A model `NONE` does not turn a chunk with structure
+facts into `empty`. A chunk whose elements are all table-of-contents entries is `empty` with the reason `table of
+contents` and makes no call. When a chunk has a supplied page grade in `structure.low_grade`, the reason of a `failed` or
+`empty` outcome names it, as `low_grade poor`. The grade is copied and never recomputed.
+
+### Metadata
+
+Standard keys (`documents_in_scope`, `processed_docs`, `failed_docs_count`, `failed_docs`, `skipped_docs_count`,
+`skipped_docs`, `node_status`) follow the other operators. A run with any failed document ends as
+`COMPLETED_WITH_ERRORS`. Extra counts are under `kg_extraction`:
+
+| Key | Meaning |
+| --- | --- |
+| `accepted_facts`, `flagged_facts` | Unique facts of all documents |
+| `entity_anchored_facts`, `document_anchored_facts` | Anchors, counted separately |
+| `admitted_names`, `rejected_names`, `alias_conflicts` | Admission and alias results |
+| `chunks_extracted`, `chunks_empty`, `chunks_failed` | Chunk outcomes |
+| `sources` | Facts per source |
+| `calls` | Model calls per stage: `table_shape`, `extraction`, `admission`, `card` |
+| `timings_seconds` | Seconds per stage |
+| `warnings` | Degradation warnings, such as `missing_structure`, uncertain tables or a failed card |
+| `prompt_versions` | Version of each prompt in use |
+
+Supplied page grades and the `low_quality_docs` count stay with the extract node; this operator adds no copy of them.
+
+## Examples
+
+Classified documents with class-field guidance need no extra setting. Put a classifier before the chunker, and keep
+the default `document_type_column`:
+
+```json
+{
+  "type": "document_classifier",
+  "name": "classify",
+  "config": {
+    "provider": "litellm",
+    "provider_config": {"model_id": "openai/granite4:latest", "api_base": "http://localhost:11434/v1"},
+    "document_types": {"invoice": "Business invoice with line items and totals"}
+  },
+  "depends_on": ["extract_content"]
+}
+```
+
+Larger chunks per call, with more context, for a model with a long window:
+
+```json
+{
+  "type": "kg_extract",
+  "name": "extract_knowledge",
+  "config": {
+    "provider": "watsonx",
+    "model_name": "ibm/granite-3-8b-instruct",
+    "provider_config": {"url": "https://us-south.ml.cloud.ibm.com", "api_key": "${WATSONX_API_KEY}"},
+    "batch_chars": 24000,
+    "context_chars": 600,
+    "max_output_tokens": 4096
+  },
+  "depends_on": ["chunk_documents"]
+}
+```
+
+A complete flow, `ingest_source -> extract_operator -> chunker -> kg_extract -> graph_store`, is in
+`sample_flows/operators/kg_extract.json`.
+
+## Troubleshooting
+
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| Validation warning that native structure cannot be confirmed | The extract node does not request `json`, or the chunks come from an external source | Add `json` to `text_extraction.provider_config.additional_formats`. Text-only extraction still runs, without table and checkbox facts, and each document adds a `missing_structure` warning |
+| `<setting> is not supported` | An option of another design is in the config | Remove it; see the list under Parameters |
+| Document failed with `structure_json_missing`, `structure_json_unloadable` or `structure_ref_unresolved` | A row has chunk structure but its `content_json` is absent, broken or lacks a referenced item | Fix the upstream extract and chunk steps. Other documents continue |
+| Document failed with `schema: ...` | The document type has no readable class schema with a field list | Fix the class definition or the classification; the operator does not fall back to open extraction |
+| Chunk `failed` with `the model answer was malformed` | The model broke the answer format twice, once on the batch and once on the smaller retry | Use a more capable model or a smaller `batch_chars` |
+| Chunk `failed` with `admission_failed` | The admission batch of a name failed | Check the provider. Names of other batches keep their decisions |
+| Many facts flagged `value_not_in_quote` | The model rewrote numbers or dates | Inspect `attributes_json.diagnostics.value_checks`; there is no model repair of a failed check |
+| Many facts flagged `role_order_unsupported` | The statement is a passive restatement of the quote | This check compares the order of names and cannot tell a passive restatement from a swap. Inspect the quote |
+| Null `kg_document_card` | The card call failed or returned a malformed answer, or the document has no accepted facts and no entities | A warning is in `kg_extraction.warnings`. The extraction itself is unaffected |
+| A document is extracted again every run | By design: nothing is remembered between runs, and there is no permanent skip of a failing document | Fix the cause; the next run extracts the document in full |
+
+The operator opens no graph connection, so a missing graph server cannot fail it. Timeouts and rate limits are retried by
+the provider adapter, not by this operator. After the provider gives up, the chunk is retried once more on a smaller
+piece, and a failure then fails the chunk.
+
+## Architecture
+
+```mermaid
+graph LR
+    A[chunker] --> B[kg_extract]
+    B --> C[graph_store]
+    B -.-> D[model provider]
+```
+
+For each document the operator loads `content_json` once and resolves every native reference before any model call. It
+checks the shape of the document's tables in batches of 20. Code then proposes table rows and checkboxes, and the model
+proposes entities, aliases, party roles and facts for the chunks in batches. Every proposed name goes through one admission
+check. Code assembles entities, aliases and facts, checks quotes, roles and values, merges identical statements and
+assigns anchors. One short card call summarizes accepted facts.
+
+Fact sources compose without a mode switch. Template-based extraction is not part of this release. Provider
+JSON-schema output, a model verification of failed value checks and a pairing of checkboxes with questions are also not
+part of it.
