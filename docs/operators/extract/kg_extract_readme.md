@@ -173,7 +173,7 @@ The Arrow types are defined once, in `docpipe.core.operators.graph.domain.arrow_
 | `conflicting_proposals` | One statement was proposed with incompatible content |
 | `alias_unproved` | The quote does not hold the full name, does not set the short name off in quotation marks or brackets, or the short name is not a usable name |
 | `alias_conflict` | One short name was defined for two entities in the document |
-| `alias_matches_entity` | The short name equals the normalized name of another admitted entity in the same document |
+| `alias_matches_entity` | The short name equals the normalized name of another admitted entity in the same document. An alias and an entity with the same name are never linked, so a model that lists both for one company needs a manual look |
 
 ### Auditing flagged facts
 
@@ -287,9 +287,14 @@ piece, and a failure then fails the chunk.
   are flagged `alias_unproved`.
 - A quoted second company that shares no word with the full name, or is a single word (such as
   `Acme Holding, or "Beta"` or `Acme Holding, "Beta", signs`), is still accepted on a bare comma or `or` shape when
-  the model proposes it as an alias and does not admit it as its own entity. Multi-word sibling names that share a
-  word and add a capitalized word (such as `Acme Labs` for `Acme Holding`) are rejected on those shapes, and any alias
-  equal to another admitted entity name is flagged `alias_matches_entity`.
+  the model proposes it as an alias and does not list it under that exact name as an entity. Multi-word sibling names
+  that share a word and add a capitalized word (such as `Acme Labs` for `Acme Holding`) are flagged `alias_unproved` on
+  those shapes, and any alias equal to another admitted entity name is flagged `alias_matches_entity`.
+- The same flag hits a real short name that adds a capitalized word, such as `Acme Corp` for `Acme Corporation` or
+  `The Bank` for `Acme Bank Ltd`. Put it in brackets or use `hereinafter` to have it accepted.
+- The sibling check reads capitalization from the proposed short name, so a lowercase added word slips. A prefix or
+  trailing-dot variant of another listed entity (such as `Beta` for `Beta Ltd`) is not caught by the collision check.
+  Bare brackets such as `Acme Holding ("Acme Labs")` stay accepted as a defined term unless `Acme Labs` is also an entity.
 
 ## Architecture
 
