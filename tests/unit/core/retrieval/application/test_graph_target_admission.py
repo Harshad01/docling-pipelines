@@ -3,6 +3,7 @@
 
 """Unit tests for graph target admission."""
 
+import logging
 from dataclasses import replace
 
 import pytest
@@ -10,6 +11,7 @@ import pytest
 from docpipe.core.assets.derivatives.application.services.derivative_resolution import DerivativeResolution
 from docpipe.core.assets.derivatives.domain.models.derivative import (
     DocumentSetDerivative,
+    GraphResolutionEmbeddingSpec,
     GraphResolutionSpec,
     GraphStoreDerivative,
 )
@@ -25,6 +27,7 @@ from docpipe.core.assets.document_sets.domain.models.data_card import (
 )
 from docpipe.core.retrieval.application.graph_connections import GraphConnection, GraphConnectionMap
 from docpipe.core.retrieval.application.graph_target_admission import GraphTargetAdmission
+from docpipe.core.retrieval.domain.embedding_allowlist import EmbeddingAllowlist
 
 SERVER_CONNECTIONS = {
     "neo4j": {
@@ -42,12 +45,13 @@ def graph_store(
     connection: str | None = None,
     namespace: str = "kb",
     retrievable: bool = True,
+    embedding: GraphResolutionEmbeddingSpec | None = None,
 ) -> GraphStoreDerivative:
     return GraphStoreDerivative(
         backend=backend,
         connection=connection,
         namespace=namespace,
-        resolution=GraphResolutionSpec(strategy="contextual", merge_above=0.88),
+        resolution=GraphResolutionSpec(strategy="contextual", merge_above=0.88, embedding=embedding),
         retrievable=retrievable,
     )
 
@@ -56,9 +60,15 @@ def derivative(*stores: GraphStoreDerivative, set_id: str = "set-1") -> Document
     return DocumentSetDerivative(document_set_id=set_id, graph_stores=list(stores))
 
 
-def admit(*derivatives: DocumentSetDerivative, graph_stores=SERVER_CONNECTIONS):
+def admit(
+    *derivatives: DocumentSetDerivative,
+    graph_stores=SERVER_CONNECTIONS,
+    allowlist: EmbeddingAllowlist | None = None,
+):
     return GraphTargetAdmission.admit(
-        derivatives=list(derivatives), connections=GraphConnectionMap(graph_stores=graph_stores)
+        derivatives=list(derivatives),
+        connections=GraphConnectionMap(graph_stores=graph_stores),
+        allowlist=allowlist or EmbeddingAllowlist(),
     )
 
 
@@ -141,7 +151,9 @@ def test_sets_sharing_backend_connection_and_namespace_become_one_target():
 def test_an_unmapped_label_is_unavailable_and_never_reaches_default():
     spy = SpyConnectionMap(graph_stores=SERVER_CONNECTIONS)
 
-    admission = GraphTargetAdmission.admit(derivatives=[derivative(graph_store(connection="finance"))], connections=spy)
+    admission = GraphTargetAdmission.admit(
+        derivatives=[derivative(graph_store(connection="finance"))], connections=spy, allowlist=EmbeddingAllowlist()
+    )
 
     assert admission.targets == ()
     assert admission.reasons == ("unavailable",)
@@ -214,7 +226,9 @@ class TestPersistedRetrievableFlag:
     def test_explicit_false_is_skipped_without_resolving_a_connection(self):
         spy = SpyConnectionMap(graph_stores=SERVER_CONNECTIONS)
 
-        admission = GraphTargetAdmission.admit(derivatives=[resolved_from_card(retrievable=False)], connections=spy)
+        admission = GraphTargetAdmission.admit(
+            derivatives=[resolved_from_card(retrievable=False)], connections=spy, allowlist=EmbeddingAllowlist()
+        )
 
         assert admission.targets == ()
         assert admission.reasons == ("unavailable",)
@@ -227,3 +241,105 @@ class TestPersistedRetrievableFlag:
         (target,) = admission.targets
         assert target.namespace == "kb"
         assert not admission.incomplete
+
+
+class TestEmbeddingAllowlist:
+    """A graph store with an embedding record is admitted only when the allowlist covers its model."""
+
+    ALLOWLIST = EmbeddingAllowlist(
+        allowed_models={"watsonx": frozenset({"ibm/slate-125m"}), "litellm": frozenset({"*"})},
+        default_provider="litellm",
+    )
+
+    @staticmethod
+    def embedding_store(*, provider: str | None, model_id: str | None) -> GraphStoreDerivative:
+        return graph_store(embedding=GraphResolutionEmbeddingSpec(provider=provider, model_id=model_id))
+
+    @pytest.mark.parametrize(
+        ("provider", "model_id"),
+        [
+            ("watsonx", "ibm/slate-125m"),
+            ("litellm", "any/model"),
+            (None, "any/model"),
+        ],
+        ids=["exact_entry", "wildcard_entry", "null_provider_uses_default_provider"],
+    )
+    def test_an_allowed_model_is_admitted(self, provider, model_id):
+        admission = admit(
+            derivative(self.embedding_store(provider=provider, model_id=model_id)), allowlist=self.ALLOWLIST
+        )
+
+        assert len(admission.targets) == 1
+        assert not admission.incomplete
+        assert admission.notes == ()
+
+    @pytest.mark.parametrize(
+        ("provider", "model_id"),
+        [
+            ("watsonx", "ibm/other-model"),
+            ("huggingface", "org/private-model"),
+            ("litellm", None),
+            ("watsonx", None),
+        ],
+        ids=[
+            "model_not_listed",
+            "provider_without_entry",
+            "null_model_id_with_wildcard",
+            "null_model_id_exact_provider",
+        ],
+    )
+    def test_a_rejected_model_withholds_the_target_with_a_note(self, provider, model_id):
+        spy = SpyConnectionMap(graph_stores=SERVER_CONNECTIONS)
+
+        admission = GraphTargetAdmission.admit(
+            derivatives=[derivative(self.embedding_store(provider=provider, model_id=model_id))],
+            connections=spy,
+            allowlist=self.ALLOWLIST,
+        )
+
+        assert admission.targets == ()
+        assert admission.reasons == ("unavailable",)
+        assert admission.notes == ("embedding_model_not_allowed",)
+        assert spy.resolved == []
+
+    def test_a_null_provider_is_rejected_when_no_default_provider_is_configured(self):
+        allowlist = EmbeddingAllowlist(allowed_models={"litellm": frozenset({"*"})})
+
+        admission = admit(derivative(self.embedding_store(provider=None, model_id="any/model")), allowlist=allowlist)
+
+        assert admission.targets == ()
+        assert admission.notes == ("embedding_model_not_allowed",)
+
+    def test_a_missing_allowlist_rejects_every_embedding_record(self):
+        admission = admit(derivative(self.embedding_store(provider="litellm", model_id="any/model")))
+
+        assert admission.targets == ()
+        assert admission.notes == ("embedding_model_not_allowed",)
+
+    def test_a_lexical_only_target_is_admitted_with_an_empty_allowlist(self):
+        admission = admit(derivative(graph_store(embedding=None)), allowlist=EmbeddingAllowlist())
+
+        assert len(admission.targets) == 1
+        assert not admission.incomplete
+        assert admission.notes == ()
+
+    def test_a_rejected_target_does_not_hide_other_targets(self):
+        rejected = self.embedding_store(provider="huggingface", model_id="org/private-model")
+        lexical = graph_store(connection="lib-a", namespace="other")
+
+        admission = admit(derivative(rejected, lexical), allowlist=self.ALLOWLIST)
+
+        assert [t.namespace for t in admission.targets] == ["other"]
+        assert admission.reasons == ("unavailable",)
+        assert admission.notes == ("embedding_model_not_allowed",)
+
+    def test_a_rejection_exposes_no_model_name_provider_or_credential(self, caplog):
+        store = self.embedding_store(provider="huggingface", model_id="org/private-model")
+
+        with caplog.at_level(logging.DEBUG):
+            admission = admit(derivative(store), allowlist=self.ALLOWLIST)
+
+        exposed = repr(admission) + caplog.text
+        assert "org/private-model" not in exposed
+        assert "huggingface" not in exposed
+        assert "bolt://" not in exposed
