@@ -4,7 +4,8 @@
 """Narrow ID/revision and exact chunk reads over a document set's current attachment table.
 
 The two ports never load a whole table and never use ``preview_data``: membership selects only the
-``id`` and ``doc_id_hash`` columns, and the exact reads address one document by ``id``.
+``id``, ``doc_id_hash`` and ``allowed_users`` columns, and the exact reads address one document by ``id``.
+A chunk column is selected only for a row that passed the caller's guard.
 """
 
 from __future__ import annotations
@@ -98,22 +99,22 @@ class DuckDBSourceReader(LibraryMembershipPort, SourceChunkReadPort):
         is_authorized: Callable[[SourceRow], bool],
         deadline: CallDeadline,
     ) -> str | None:
-        """Select one row, let ``is_authorized`` judge its revision and users, then resolve its chunks.
+        """Return one chunk's text, selecting the chunk column only for a row ``is_authorized`` accepts.
 
-        The chunk column of a refused row is never parsed and its chunk file is never opened.
+        Storage gives no transaction across two selects, so the row that carries the chunks is judged
+        again; a row that changed in between is refused and its text discarded.
         """
         try:
-            rows = self._select_document(
-                set_id=set_id,
-                document_id=document_id,
-                wanted=(_HASH_COLUMN, _USERS_COLUMN, _CHUNKS_COLUMN),
-                deadline=deadline,
-            )
-            if len(rows) > 1:
-                raise _AttachmentUnreadableError("document has more than one attachment row")
-            if not rows or not is_authorized(self._source_row(row=rows[0])):
+            table, columns = self._open(set_id=set_id, deadline=deadline)
+            access_row = self._read_access(table=table, columns=columns, document_id=document_id, deadline=deadline)
+            if access_row is None or not is_authorized(self._source_row(row=access_row)):
                 return None
-            chunks = self._chunks(value=rows[0][_CHUNKS_COLUMN], deadline=deadline)
+            chunk_row = self._read_access_and_chunks(
+                table=table, columns=columns, document_id=document_id, deadline=deadline
+            )
+            if chunk_row is None or not is_authorized(self._source_row(row=chunk_row)):
+                return None
+            chunks = self._chunks(value=chunk_row[_CHUNKS_COLUMN], deadline=deadline)
             text = self._chunk_text(chunks=chunks, sequence=chunk_sequence_number)
             if deadline.expired():
                 raise _AttachmentUnreadableError("deadline reached")
@@ -123,6 +124,8 @@ class DuckDBSourceReader(LibraryMembershipPort, SourceChunkReadPort):
 
     def _open(self, *, set_id: str, deadline: CallDeadline) -> tuple[str, set[str]]:
         """Return the attachment's validated table name and its column names, which include ``id``."""
+        if deadline.expired():
+            raise _AttachmentUnreadableError("deadline reached")
         try:
             reference = self._attachments.get(asset_id=set_id)
         except DocpipeException as error:
@@ -140,17 +143,38 @@ class DuckDBSourceReader(LibraryMembershipPort, SourceChunkReadPort):
             raise _AttachmentUnreadableError("attachment table does not exist or has no id column")
         return table, columns
 
-    def _select_document(
-        self, *, set_id: str, document_id: str, wanted: tuple[str, ...], deadline: CallDeadline
-    ) -> list[dict[str, Any]]:
-        """Select ``wanted`` columns for one ID, with absent columns read as NULL; two rows at most."""
-        table, columns = self._open(set_id=set_id, deadline=deadline)
-        selected = ", ".join(f"{self._column_or_null(columns=columns, name=name)} AS {name}" for name in wanted)
-        return self._query(
-            query=f'SELECT {selected} FROM "{table}" WHERE "id" = ? LIMIT 2',  # nosec B608 - names are validated
+    def _read_access(
+        self, *, table: str, columns: set[str], document_id: str, deadline: CallDeadline
+    ) -> dict[str, Any] | None:
+        """Select only the revision and users of one row; no chunk column is part of this query."""
+        hash_column = self._column_or_null(columns=columns, name=_HASH_COLUMN)
+        users_column = self._column_or_null(columns=columns, name=_USERS_COLUMN)
+        rows = self._query(
+            query=(
+                f"SELECT {hash_column} AS doc_id_hash, {users_column} AS allowed_users "  # nosec B608
+                f'FROM "{table}" WHERE "id" = ? LIMIT 2'
+            ),
             params=[document_id],
             deadline=deadline,
         )
+        return self._single_row(rows=rows)
+
+    def _read_access_and_chunks(
+        self, *, table: str, columns: set[str], document_id: str, deadline: CallDeadline
+    ) -> dict[str, Any] | None:
+        """Select the revision, users and chunk column of one row together, so they describe the same row."""
+        hash_column = self._column_or_null(columns=columns, name=_HASH_COLUMN)
+        users_column = self._column_or_null(columns=columns, name=_USERS_COLUMN)
+        chunks_column = self._column_or_null(columns=columns, name=_CHUNKS_COLUMN)
+        rows = self._query(
+            query=(
+                f"SELECT {hash_column} AS doc_id_hash, {users_column} AS allowed_users, "  # nosec B608
+                f'{chunks_column} AS chunked_content FROM "{table}" WHERE "id" = ? LIMIT 2'
+            ),
+            params=[document_id],
+            deadline=deadline,
+        )
+        return self._single_row(rows=rows)
 
     def _query(self, *, query: str, params: list[Any], deadline: CallDeadline) -> list[dict[str, Any]]:
         """Run one read query; the deadline must hold before it starts and after its rows arrive."""
@@ -168,6 +192,13 @@ class DuckDBSourceReader(LibraryMembershipPort, SourceChunkReadPort):
     def _column_or_null(*, columns: Iterable[str], name: str) -> str:
         """Quote a column that exists, or select NULL so older tables without it read as missing data."""
         return f'"{name}"' if name in columns else "NULL"
+
+    @staticmethod
+    def _single_row(*, rows: list[dict[str, Any]]) -> dict[str, Any] | None:
+        """Return the only row, None when there is none; two rows for one ID cannot be told apart."""
+        if len(rows) > 1:
+            raise _AttachmentUnreadableError("document has more than one attachment row")
+        return rows[0] if rows else None
 
     @staticmethod
     def _revision(*, doc_hash: Any) -> str | None:
@@ -232,6 +263,8 @@ class DuckDBSourceReader(LibraryMembershipPort, SourceChunkReadPort):
     @staticmethod
     def _file_chunks(*, path: str, deadline: CallDeadline) -> Iterator[Any]:
         """Yield the chunks of a chunk file, stopping at the deadline instead of finishing the file."""
+        if deadline.expired():
+            raise _AttachmentUnreadableError("deadline reached")
         for serialized in yield_chunks_from_file(path):
             if deadline.expired():
                 raise _AttachmentUnreadableError("deadline reached")

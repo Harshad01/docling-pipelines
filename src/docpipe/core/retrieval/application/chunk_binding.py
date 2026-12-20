@@ -17,8 +17,8 @@ class AttachmentChunkBinding:
     """Proves graph chunks against each set's own current attachment, one chunk and one set at a time.
 
     The attachment row, not the copy stored in the graph, is the access authority: a protected set
-    grants only when the row's current ``allowed_users`` lists the caller, and the chunk text of a
-    denied set is never read.
+    grants only when the row's current ``allowed_users`` lists the caller. The reader selects the chunk
+    column only for a row this check accepts, and checks the row that carries the text a second time.
     """
 
     def __init__(self, *, caller: str, reader: SourceChunkReadPort, reserved_principals: frozenset[str]) -> None:

@@ -33,15 +33,46 @@ TABLE = "docs_one"
 
 
 class _RecordingStorage:
-    """Delegates to the real storage and keeps every SQL text it was asked to run."""
+    """Delegates to the real storage and keeps every SQL text and the column names it returned."""
 
     def __init__(self, *, inner: Any) -> None:
         self._inner = inner
         self.queries: list[str] = []
+        self.returned_columns: list[str] = []
 
     def execute_query(self, *, query: str, params: list[Any] | None = None) -> pa.Table:
         self.queries.append(query)
-        return self._inner.execute_query(query=query, params=params)
+        table = self._inner.execute_query(query=query, params=params)
+        self.returned_columns.extend(table.column_names)
+        return table
+
+
+class _ChangingStorage:
+    """Delegates to the real storage and runs ``change`` once, right after the first row-by-ID query returned."""
+
+    def __init__(self, *, inner: Any, change: Callable[[], None]) -> None:
+        self._inner = inner
+        self._change = change
+        self._changed = False
+
+    def execute_query(self, *, query: str, params: list[Any] | None = None) -> pa.Table:
+        table = self._inner.execute_query(query=query, params=params)
+        if '"id" = ?' in query and not self._changed:
+            self._changed = True
+            self._change()
+        return table
+
+
+class _CountingAttachments(InMemoryAttachments):
+    """Counts attachment lookups so tests can prove none was made."""
+
+    def __init__(self, *, refs: dict[str, AttachmentRef]) -> None:
+        super().__init__(refs=refs)
+        self.lookups = 0
+
+    def get(self, *, asset_id: str) -> AttachmentRef | None:
+        self.lookups += 1
+        return super().get(asset_id=asset_id)
 
 
 class _CannedStorage:
@@ -267,6 +298,17 @@ class TestListRevisions:
 
         assert recording.queries == []
 
+    def test_expired_deadline_does_not_look_up_the_attachment_for_a_list_or_a_count(self, storage: Any) -> None:
+        attachments = _CountingAttachments(refs={SET_ID: _ref()})
+        reader = DuckDBSourceReader(table_storage=storage, attachment_repository=attachments)
+
+        with pytest.raises(MembershipUnavailableError):
+            _list(reader=reader, deadline=_deadline(remaining=0))
+        with pytest.raises(MembershipUnavailableError):
+            reader.count_documents(set_id=SET_ID, deadline=_deadline(remaining=0))
+
+        assert attachments.lookups == 0
+
     def test_unsafe_table_name_is_rejected_before_any_query(self, storage: Any) -> None:
         recording = _RecordingStorage(inner=storage)
         reader = _reader(storage=recording, refs={SET_ID: _ref(table='docs"; DROP TABLE x; --')})
@@ -291,7 +333,7 @@ class TestReadAuthorizedChunk:
 
         assert _read(reader=_reader(storage=storage), sequence=1) == "one"
 
-    def test_reads_the_chunk_from_a_memmap_reference(self, storage: Any, tmp_path: Path) -> None:
+    def test_reads_the_chunk_from_a_memmap_reference(self, *, storage: Any, tmp_path: Path) -> None:
         chunk_file = tmp_path / "a_chunks.bin"
         write_chunks_to_file(chunks_list=_inline("zero", "one"), filepath=str(chunk_file))
         reference = {"chunks_memmap_file": str(chunk_file)}
@@ -299,7 +341,7 @@ class TestReadAuthorizedChunk:
 
         assert _read(reader=_reader(storage=storage)) == "zero"
 
-    def test_the_guard_sees_the_revision_and_current_users_of_the_same_row(self, storage: Any) -> None:
+    def test_the_guard_sees_the_revision_and_current_users_before_and_with_the_chunks(self, storage: Any) -> None:
         _store(storage=storage, rows=[_row(doc_id="a", doc_hash="h1", users=["u1", "u2"], chunks=_inline("x"))])
         seen: list[SourceRow] = []
 
@@ -309,10 +351,11 @@ class TestReadAuthorizedChunk:
 
         _read(reader=_reader(storage=storage), allow=allow)
 
-        assert seen == [SourceRow(revision="content:h1", allowed_users=("u1", "u2"))]
+        row = SourceRow(revision="content:h1", allowed_users=("u1", "u2"))
+        assert seen == [row, row]
 
     def test_a_refused_row_returns_nothing_and_its_chunk_file_is_never_opened(
-        self, storage: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self, *, storage: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         reference = {"chunks_memmap_file": str(tmp_path / "secret.bin")}
         _store(storage=storage, rows=[_row(doc_id="a", doc_hash="h1", users=None, chunks=reference)])
@@ -327,15 +370,48 @@ class TestReadAuthorizedChunk:
         assert _read(reader=_reader(storage=storage), allow=lambda row: False) is None
         assert opened == []
 
-    def test_one_row_query_serves_the_guard_and_the_text(self, storage: Any) -> None:
+    def test_the_access_query_comes_first_and_the_chunk_query_repeats_it_for_the_same_id(self, storage: Any) -> None:
         _store(storage=storage, rows=[_row(doc_id="a", doc_hash="h1", users=None, chunks=_inline("zero"))])
         recording = _RecordingStorage(inner=storage)
 
         _read(reader=_reader(storage=recording))
 
-        row_queries = [query for query in recording.queries if '"id" = ?' in query]
-        assert len(row_queries) == 1
-        assert all(column in row_queries[0] for column in ("doc_id_hash", "allowed_users", "chunked_content"))
+        access_query, chunk_query = [query for query in recording.queries if '"id" = ?' in query]
+        assert "chunked_content" not in access_query
+        assert all(column in chunk_query for column in ("doc_id_hash", "allowed_users", "chunked_content"))
+
+    def test_a_refused_inline_row_never_returns_its_chunk_column_from_storage(self, storage: Any) -> None:
+        _store(storage=storage, rows=[_row(doc_id="a", doc_hash="h1", users=["u"], chunks=_inline("secret"))])
+        recording = _RecordingStorage(inner=storage)
+
+        assert _read(reader=_reader(storage=recording), allow=lambda row: False) is None
+
+        assert "chunked_content" not in recording.returned_columns
+
+    def test_an_accepted_row_returns_its_chunk_column_only_after_the_guard_ran(self, storage: Any) -> None:
+        _store(storage=storage, rows=[_row(doc_id="a", doc_hash="h1", users=["u"], chunks=_inline("zero"))])
+        recording = _RecordingStorage(inner=storage)
+        columns_at_guard: list[list[str]] = []
+
+        def allow(row: SourceRow) -> bool:
+            columns_at_guard.append(list(recording.returned_columns))
+            return True
+
+        assert _read(reader=_reader(storage=recording), allow=allow) == "zero"
+        assert "chunked_content" not in columns_at_guard[0]
+
+    def test_a_row_replaced_after_the_access_check_is_refused_and_its_text_discarded(self, storage: Any) -> None:
+        _store(storage=storage, rows=[_row(doc_id="a", doc_hash="h1", users=["u"], chunks=_inline("secret"))])
+
+        def revoke() -> None:
+            replaced = pa.Table.from_pylist([_row(doc_id="a", doc_hash="h1", users=["x"], chunks=_inline("secret"))])
+            storage.upsert_data(table_name=TABLE, data=replaced)
+
+        changing = _ChangingStorage(inner=storage, change=revoke)
+
+        result = _read(reader=_reader(storage=changing), allow=lambda row: row.allowed_users == ("u",))
+
+        assert result is None
 
     def test_unknown_id_has_no_row(self, storage: Any) -> None:
         _store(storage=storage, rows=[_row(doc_id="a", doc_hash="h1", users=None, chunks=_inline("zero"))])
@@ -358,7 +434,7 @@ class TestReadAuthorizedChunk:
         with pytest.raises(SourceReadError):
             _read(reader=_reader(storage=storage, refs={}))
 
-    def test_missing_memmap_file_is_an_error(self, storage: Any, tmp_path: Path) -> None:
+    def test_missing_memmap_file_is_an_error(self, *, storage: Any, tmp_path: Path) -> None:
         reference = {"chunks_memmap_file": str(tmp_path / "gone.bin")}
         _store(storage=storage, rows=[_row(doc_id="a", doc_hash="h1", users=None, chunks=reference)])
 
@@ -388,6 +464,15 @@ class TestReadAuthorizedChunk:
 
         assert recording.queries == []
 
+    def test_expired_deadline_does_not_even_look_up_the_attachment(self, storage: Any) -> None:
+        attachments = _CountingAttachments(refs={SET_ID: _ref()})
+        reader = DuckDBSourceReader(table_storage=storage, attachment_repository=attachments)
+
+        with pytest.raises(SourceReadError):
+            _read(reader=reader, deadline=_deadline(remaining=0))
+
+        assert attachments.lookups == 0
+
     def test_deadline_that_expires_during_the_row_query_is_an_error(self, storage: Any) -> None:
         _store(storage=storage, rows=[_row(doc_id="a", doc_hash="h1", users=None, chunks=_inline("zero"))])
         deadline = _deadline()
@@ -398,7 +483,7 @@ class TestReadAuthorizedChunk:
             _read(reader=_reader(storage=expiring), deadline=deadline)
 
     def test_deadline_that_expires_while_the_chunk_file_is_read_is_an_error(
-        self, storage: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self, *, storage: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         reference = {"chunks_memmap_file": str(tmp_path / "a_chunks.bin")}
         _store(storage=storage, rows=[_row(doc_id="a", doc_hash="h1", users=None, chunks=reference)])

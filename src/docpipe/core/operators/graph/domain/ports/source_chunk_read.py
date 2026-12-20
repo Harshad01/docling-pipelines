@@ -37,11 +37,12 @@ class SourceChunkReadPort(ABC):
         is_authorized: Callable[[SourceRow], bool],
         deadline: CallDeadline,
     ) -> str | None:
-        """Return the chunk text of one row, or None when that same row is not authorized for the caller.
+        """Return the chunk text of one row, or None when that row is not authorized for the caller.
 
-        The row is read once. ``is_authorized`` sees its revision and current ``allowed_users`` before any
-        chunk content is resolved, so the access decision and the text always come from one row.
-        None means: no row for the ID, ``is_authorized`` refused it, or the sequence is absent.
+        ``is_authorized`` first judges the row's revision and current ``allowed_users`` read without any chunk
+        column. Only an accepted row has its chunks selected, and the row that carries them is judged again,
+        so text from a row that changed in between is discarded. ``is_authorized`` may therefore be called
+        twice. None means: no row for the ID, ``is_authorized`` refused it, or the sequence is absent.
 
         Raises:
             SourceReadError: When the row is duplicated, the stored row or chunks are malformed,
