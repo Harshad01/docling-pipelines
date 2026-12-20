@@ -36,10 +36,25 @@ def test_agent_is_disabled_and_limits_are_defaults_without_a_retrieval_block():
         {"enabled": True, "agent": {"enabled": False}},
         {"agent": {"enabled": True}},
         {"enabled": False, "agent": {"enabled": True}},
+        True,
+        "on",
+        100,
+        [1, 2],
+        {"enabled": True, "agent": True},
+        {"enabled": True, "agent": "on"},
+        {"enabled": True, "agent": 123},
+        {"enabled": True, "agent": [1]},
+        {"enabled": True, "agent": {"enabled": True}, "async_queue": 100},
+        {"enabled": True, "agent": {"enabled": True}, "async_queue": "bad"},
+        {"enabled": True, "agent": {"enabled": True}, "async_queue": [1]},
     ],
 )
-def test_agent_needs_both_retrieval_and_agent_enabled(retrieval):
-    assert load_with(config={"retrieval": retrieval}).enabled is False
+def test_agent_is_disabled_and_never_crashes_on_malformed_non_dict_config(retrieval):
+    settings = load_with(config={"retrieval": retrieval})
+    assert settings.enabled is False
+    assert settings.default_limit == 10
+    assert settings.max_pending_jobs == 100
+    assert settings.max_concurrent_runs == 4
 
 
 def test_agent_is_enabled_when_both_switches_are_true():

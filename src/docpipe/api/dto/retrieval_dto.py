@@ -6,7 +6,15 @@
 from enum import StrEnum
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, SerializerFunctionWrapHandler, field_validator, model_serializer
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
 
 AgentToolName = Literal[
     "describe_library",
@@ -119,6 +127,16 @@ class AgentAdditionalInfoResponse(BaseModel):
     agent_budget: AgentBudgetResponse
     graph_evidence: list[dict[str, Any]] | None = None
     graph_coverage: dict[str, Any] | None = None
+
+    @model_validator(mode="after")
+    def _check_graph_fields_pair(self) -> "AgentAdditionalInfoResponse":
+        """Refuse a half-set pair of graph fields: both must be present or both None."""
+        has_evidence = self.graph_evidence is not None
+        has_coverage = self.graph_coverage is not None
+        if has_evidence != has_coverage:
+            msg = "graph_evidence and graph_coverage must either both be present or both be None"
+            raise ValueError(msg)
+        return self
 
     @model_serializer(mode="wrap")
     def _omit_absent_graph_fields(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:

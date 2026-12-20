@@ -26,7 +26,9 @@ import docpipe.api.main as api_main
 from docpipe.api.auth.dependencies import LOCAL_PRINCIPAL_USERNAME, get_current_user
 from docpipe.api.auth.jwt_handler import JWTConfig, create_access_token
 from docpipe.api.auth.models import User
+from docpipe.api.dto.retrieval_dto import AgentAdditionalInfoResponse, AgentBudgetResponse
 from docpipe.api.middleware.error_handler import (
+    docpipe_exception_handler,
     generic_exception_handler,
     http_exception_handler,
     validation_exception_handler,
@@ -48,6 +50,7 @@ from docpipe.core.retrieval.domain.agent_run import (
 )
 from docpipe.exceptions.docpipe_exceptions import DocpipeException
 from docpipe.utils.infrastructure.config_utils import DocpipeConfigLoader
+from tests.unit.core.retrieval.fake_clock import FakeClock
 
 SUBMIT = "/v2/retrieval/agent/search"
 POLL = "/v2/retrieval/agent/search/result"
@@ -137,14 +140,6 @@ def body_of(*, query: str = "What is it?", library: str = LIBRARY, **extra: Any)
     return {"document_library_id": library, "query": query, **extra}
 
 
-class FakeClock:
-    def __init__(self) -> None:
-        self.now = 0.0
-
-    def __call__(self) -> float:
-        return self.now
-
-
 @pytest.fixture
 def make_client(monkeypatch):
     """Build a client on a small app with the agent router, the production lifespan and a fake library lookup."""
@@ -167,6 +162,7 @@ def make_client(monkeypatch):
         app.include_router(retrieval_agent_router)
         app.add_exception_handler(StarletteHTTPException, http_exception_handler)
         app.add_exception_handler(RequestValidationError, validation_exception_handler)
+        app.add_exception_handler(DocpipeException, docpipe_exception_handler)
         app.add_exception_handler(Exception, generic_exception_handler)
         app.dependency_overrides[get_library_exists] = lambda: lambda library_id: library_id in libraries
         if user is not None:
@@ -301,6 +297,20 @@ class TestSubmit:
         assert_error(response=response, status_code=404, code="not_found", message=GENERIC_NOT_FOUND)
         assert run.requests == []
 
+    def test_storage_docpipe_exception_answers_generic_500_without_internal_text(self, make_client, run):
+        client = make_client(run=run)
+
+        def raising_exists(_id: str) -> bool:
+            raise DocpipeException("duckdb failed at /secret/internal/path.duckdb", status_code=500)
+
+        client.app.dependency_overrides[get_library_exists] = lambda: raising_exists
+
+        response = client.post(SUBMIT, json=body_of())
+
+        assert_error(response=response, status_code=500, code="internal_error", message="The search failed.")
+        assert "duckdb" not in response.text
+        assert "secret" not in response.text
+
     def test_a_full_queue_refuses_the_submit_with_queue_full_and_starts_nothing(self, make_client):
         run = FakeRun(hold=True)
         client = make_client(run=run, retrieval={**ENABLED, "async_queue": {"max_depth": 2}})
@@ -338,6 +348,14 @@ class TestDisabled:
             pytest.param({"enabled": True}, True, id="agent block missing"),
             pytest.param(ENABLED, False, id="no run wired"),
             pytest.param({"enabled": True, "default_limit": 0, "agent": {"enabled": True}}, True, id="invalid setting"),
+            pytest.param(True, True, id="retrieval is bool"),
+            pytest.param("on", True, id="retrieval is str"),
+            pytest.param(100, True, id="retrieval is int"),
+            pytest.param([1, 2], True, id="retrieval is list"),
+            pytest.param({"enabled": True, "agent": True}, True, id="agent is bool"),
+            pytest.param({"enabled": True, "agent": "on"}, True, id="agent is str"),
+            pytest.param({"enabled": True, "agent": {"enabled": True}, "async_queue": 100}, True, id="queue is int"),
+            pytest.param({"enabled": True, "agent": {"enabled": True}, "async_queue": [1]}, True, id="queue is list"),
         ],
     )
     def test_both_routes_answer_retrieval_disabled(self, make_client, retrieval, wired):
@@ -472,6 +490,56 @@ class TestPoll:
         assert "db.internal" not in response.text
         assert "hunter2" not in response.text
 
+    def test_a_run_with_invalid_tool_name_answers_generic_500_without_internal_text(self, make_client):
+        bad_step = AgentTraceStep(
+            step=1,
+            tool="secret_internal_tool_xyz",  # type: ignore[arg-type]
+            item_count=1,
+            incomplete=False,
+            duration_ms=5,
+        )
+        base = finished_result()
+        result = AgentRunResult(
+            generated_text=base.generated_text,
+            results=base.results,
+            status=base.status,
+            trace=[bad_step],
+            budget=base.budget,
+        )
+        client = make_client(run=FakeRun(result=result))
+        query_id = client.post(SUBMIT, json=body_of()).json()["query_id"]
+
+        response = poll_until_finished(client=client, query_id=query_id)
+
+        assert_error(response=response, status_code=500, code="internal_error", message="The search failed.")
+        assert "secret_internal_tool_xyz" not in response.text
+        assert "validation error" not in response.text.lower()
+
+    @pytest.mark.parametrize(
+        ("evidence", "coverage"),
+        [
+            ([{"graph_id": "g1"}], None),
+            (None, {"incomplete": False}),
+        ],
+    )
+    def test_half_set_graph_fields_raise_validation_error(self, evidence, coverage):
+        with pytest.raises(ValueError, match="graph_evidence and graph_coverage"):
+            AgentAdditionalInfoResponse(
+                agent_trace=[],
+                agent_budget=AgentBudgetResponse(
+                    llm_calls=1,
+                    max_llm_calls=2,
+                    tool_calls=1,
+                    max_tool_calls=2,
+                    input_tokens=10,
+                    output_tokens=10,
+                    elapsed_ms=100,
+                    max_elapsed_ms=1000,
+                ),
+                graph_evidence=evidence,
+                graph_coverage=coverage,
+            )
+
     def test_execution_time_is_the_run_time_in_whole_milliseconds(self, make_client):
         clock = FakeClock()
 
@@ -585,11 +653,14 @@ class TestAuthentication:
 
     def test_an_invalid_token_is_refused_with_401(self, make_client, run, auth_enabled, jwt_secret):
         client = make_client(run=run)
+        bad_auth = {"Authorization": "Bearer not-a-token"}
 
-        response = client.post(SUBMIT, json=body_of(), headers={"Authorization": "Bearer not-a-token"})
+        submit = client.post(SUBMIT, json=body_of(), headers=bad_auth)
+        poll = client.get(f"{POLL}/{uuid.uuid4()}", headers=bad_auth)
 
-        assert response.status_code == 401
-        assert response.json()["errors"][0]["code"] == "unauthorized"
+        for response in (submit, poll):
+            assert response.status_code == 401
+            assert response.json()["errors"][0]["code"] == "unauthorized"
         assert run.requests == []
 
     def test_a_viewer_token_can_submit_and_poll_and_owns_the_job(self, make_client, run, auth_enabled, jwt_secret):

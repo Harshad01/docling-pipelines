@@ -26,6 +26,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from pydantic import BaseModel
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from docpipe.api.auth.dependencies import get_current_user
 from docpipe.api.auth.guards import require_role
@@ -42,7 +43,7 @@ from docpipe.core.assets.document_libraries.application.services.document_librar
 from docpipe.core.retrieval.application.agent_host_settings import RetrievalAgentSettings
 from docpipe.core.retrieval.application.job_queue import JobState, QueueFullError, SearchJobQueue
 from docpipe.core.retrieval.domain.agent_run import AgentRunCallback, AgentRunRequest, AgentRunResult
-from docpipe.exceptions.docpipe_exceptions import DocpipeException
+from docpipe.exceptions.docpipe_exceptions import DocpipeException, PermissionDeniedException
 from docpipe.utils.infrastructure.logging import get_logger
 
 logger = get_logger()
@@ -96,6 +97,16 @@ class _AgentRoute(APIRoute):
                 return _error_response(request=request, error=error)
             except RequestValidationError:
                 return _error_response(request=request, error=_AgentApiError("invalid_request"))
+            except (StarletteHTTPException, PermissionDeniedException):
+                raise
+            except DocpipeException as exc:
+                if exc.status_code in (401, 403):
+                    raise
+                logger.error("Unexpected retrieval agent error: %s", type(exc).__name__)
+                return _error_response(request=request, error=_AgentApiError("internal_error"))
+            except Exception as exc:
+                logger.error("Unexpected retrieval agent error: %s", type(exc).__name__)
+                return _error_response(request=request, error=_AgentApiError("internal_error"))
 
         return handle
 
@@ -112,7 +123,7 @@ def _build_host(*, run: AgentRunCallback | None) -> _AgentHost | None:
     """Build the host, or None when the routes must answer retrieval_disabled."""
     try:
         settings = RetrievalAgentSettings.load()
-    except ValueError:
+    except Exception:
         logger.error("The retrieval settings are invalid, the agent routes stay disabled")
         return None
     if not settings.enabled:
@@ -193,6 +204,7 @@ _ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
         202: {"description": "Search accepted", "model": AgentJobResponse},
         400: {"description": "Invalid request", "model": ErrorResponse},
         404: {"description": "Unknown document library", "model": ErrorResponse},
+        503: {"description": "Retrieval is disabled or queue is full", "model": ErrorResponse},
     },
 )
 async def submit_agent_search(

@@ -118,21 +118,28 @@ class SearchJobQueue[RequestT, ResultT]:
     async def _execute(self, *, query_id: str, request: RequestT) -> None:
         """Run one job under a concurrency slot and record how it ended."""
         job = self._jobs[query_id]
-        async with self._slots:
-            started = self._clock()
-            try:
-                job.result = await self._run(request)
-                job.state = JobState.SUCCEEDED
-            except Exception as exc:
-                # Only the type is logged: the message may carry a host, path or credential.
-                logger.error("Retrieval agent run failed: %s", type(exc).__name__)
-                job.state = JobState.FAILED
+        started = self._clock()
+        try:
+            async with self._slots:
+                started = self._clock()
+                try:
+                    job.result = await self._run(request)
+                    job.state = JobState.SUCCEEDED
+                except Exception as exc:
+                    # Only the type is logged: the message may carry a host, path or credential.
+                    logger.error("Retrieval agent run failed: %s", type(exc).__name__)
+                    job.state = JobState.FAILED
+                except BaseException as exc:
+                    logger.error("Retrieval agent run failed: %s", type(exc).__name__)
+                    job.state = JobState.FAILED
+                    raise
+        finally:
             job.run_ms = int((self._clock() - started) * 1000)
-        job.finished_at = self._clock()
-        self._pending -= 1
-        self._finished_ids.append(query_id)
-        while len(self._finished_ids) > self._max_results:
-            del self._jobs[self._finished_ids.popleft()]
+            job.finished_at = self._clock()
+            self._pending -= 1
+            self._finished_ids.append(query_id)
+            while len(self._finished_ids) > self._max_results:
+                del self._jobs[self._finished_ids.popleft()]
 
     def _drop_expired(self) -> None:
         """Forget finished jobs whose result outlived the TTL."""

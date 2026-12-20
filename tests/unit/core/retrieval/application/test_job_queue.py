@@ -8,19 +8,9 @@ import asyncio
 import pytest
 
 from docpipe.core.retrieval.application.job_queue import JobState, QueueFullError, SearchJobQueue
+from tests.unit.core.retrieval.fake_clock import FakeClock
 
 OWNER = "alice"
-
-
-class FakeClock:
-    def __init__(self) -> None:
-        self.now = 0.0
-
-    def __call__(self) -> float:
-        return self.now
-
-    def advance(self, *, seconds: float) -> None:
-        self.now += seconds
 
 
 class GatedRun:
@@ -118,6 +108,28 @@ async def test_failed_run_is_a_failed_job_without_result(caplog):
     assert snapshot.state is JobState.FAILED
     assert snapshot.result is None
     assert "db.internal" not in caplog.text
+
+
+class CustomBaseException(BaseException):
+    """Custom non-Exception base error for failure-path tests."""
+
+
+async def base_exception_failing_run(request: str) -> str:
+    msg = f"fatal base signal on {request}"
+    raise CustomBaseException(msg)
+
+
+async def test_failed_run_with_base_exception_marks_job_failed_and_clears_pending(caplog):
+    queue = SearchJobQueue(run=base_exception_failing_run)
+    query_id = queue.submit(owner=OWNER, request="q")
+    await settle()
+
+    snapshot = queue.poll(owner=OWNER, query_id=query_id)
+
+    assert snapshot is not None
+    assert snapshot.state is JobState.FAILED
+    assert snapshot.result is None
+    assert queue._pending == 0
 
 
 async def test_submit_is_refused_when_max_pending_jobs_are_pending():

@@ -33,14 +33,29 @@ class RetrievalAgentSettings:
             ValueError: If a limit is not a positive integer.
         """
         retrieval = DocpipeConfigLoader.get(key="retrieval", default={})
-        agent = retrieval.get("agent") or {}
-        queue = retrieval.get("async_queue") or {}
+        if not isinstance(retrieval, dict):
+            return cls(
+                enabled=False,
+                default_limit=DEFAULT_LIMIT,
+                max_pending_jobs=DEFAULT_MAX_PENDING_JOBS,
+                max_concurrent_runs=DEFAULT_MAX_CONCURRENT_RUNS,
+            )
+        agent = retrieval.get("agent")
+        queue = retrieval.get("async_queue")
+        agent_dict = agent if isinstance(agent, dict) else {}
+        queue_dict = queue if isinstance(queue, dict) else {}
+        is_enabled = (
+            retrieval.get("enabled") is True
+            and isinstance(agent, dict)
+            and agent.get("enabled") is True
+            and (queue is None or isinstance(queue, dict))
+        )
         return cls(
-            enabled=retrieval.get("enabled") is True and agent.get("enabled") is True,
+            enabled=is_enabled,
             default_limit=cls._positive_int(value=retrieval.get("default_limit"), default=DEFAULT_LIMIT),
-            max_pending_jobs=cls._positive_int(value=queue.get("max_depth"), default=DEFAULT_MAX_PENDING_JOBS),
+            max_pending_jobs=cls._positive_int(value=queue_dict.get("max_depth"), default=DEFAULT_MAX_PENDING_JOBS),
             max_concurrent_runs=cls._positive_int(
-                value=agent.get("max_concurrent_runs"), default=DEFAULT_MAX_CONCURRENT_RUNS
+                value=agent_dict.get("max_concurrent_runs"), default=DEFAULT_MAX_CONCURRENT_RUNS
             ),
         )
 
