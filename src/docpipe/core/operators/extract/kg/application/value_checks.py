@@ -21,6 +21,7 @@ KIND_NUMBER = "number"
 KIND_DATE = "date"
 
 _CURRENCY = "currency"
+_PERCENT_SIGN = "%"
 _PERCENT = "percent"
 _MEASURE = "measure"
 
@@ -315,7 +316,7 @@ def _unit_near(*, text: str, start: int, end: int) -> Unit | None:
     if after is None:
         return None
     if after.group("percent"):
-        return Unit(kind=_PERCENT, token="%", attached=True)
+        return Unit(kind=_PERCENT, token=_PERCENT_SIGN, attached=True)
     word = (after.group("attached") or after.group("spaced")).strip()
     kind = _CURRENCY if word == "Rs" or (len(word) == 3 and word.isupper()) else _MEASURE
     return Unit(kind=kind, token=word.lower(), attached=after.group("attached") is not None)

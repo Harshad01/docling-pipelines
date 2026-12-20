@@ -17,20 +17,23 @@ def table(number: int, rows: list[list[str]] | None = None) -> TableInfo:
     return TableInfo(ref=f"#/tables/{number}", owner_chunk=0, num_rows=len(rows), cells=cells, chunks=(0,))
 
 
-def asking(*answers):
-    """Return an `ask` that gives each answer in turn and records its messages. An exception is raised."""
-    queue = list(answers)
-    seen: list[str] = []
+class Asker:
+    """An `ask` that gives each answer in turn and records the user messages. An exception answer is raised."""
 
-    def ask(*, system: str, user: str) -> str:
-        seen.append(user)
-        answer = queue.pop(0)
+    def __init__(self, answers):
+        self.queue = list(answers)
+        self.seen: list[str] = []
+
+    def __call__(self, *, system: str, user: str) -> str:
+        self.seen.append(user)
+        answer = self.queue.pop(0)
         if isinstance(answer, Exception):
             raise answer
         return answer
 
-    ask.seen = seen
-    return ask
+
+def asking(*answers):
+    return Asker(answers)
 
 
 def all_headed(count: int) -> str:
