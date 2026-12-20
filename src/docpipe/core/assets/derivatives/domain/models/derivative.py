@@ -98,7 +98,9 @@ class GraphResolutionSpec:
 class GraphStoreDerivative:
     """Resolved summary of one graph store declared in a document set's data card.
 
-    ``connection`` is None for the default connection and is never the string ``"default"``.
+    ``connection`` is the non-secret label of a named server connection. None (omitted or null) and the
+    string ``"default"`` both select the ``default`` connection; a label with no server mapping is unavailable
+    and never falls back to ``default``.
     ``retrievable`` is a static card-level fact, not a live reachability check.
     """
 
