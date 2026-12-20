@@ -23,7 +23,6 @@ from tests.unit.operators.extract.kg.fakes import (
 )
 from tests.unit.operators.extract.kg.rows import recorded_row
 
-
 SCHEMA = {
     "fields": [
         {"name": "monthly_rent", "description": "rent"},

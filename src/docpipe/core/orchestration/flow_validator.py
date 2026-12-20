@@ -547,6 +547,7 @@ class FlowValidator:
         self._validate_acl_operator_placement(dag=dag, validate_results=validate_results)
         self._validate_storage_output_operator_placement(dag=dag, validate_results=validate_results)
         self._validate_single_kg_extract(dag=dag, validate_results=validate_results)
+        self._validate_kg_extract_json_production(dag=dag, validate_results=validate_results)
         self._validate_disjoint_operators(dag=dag, validate_results=validate_results)
         self._validate_no_cycles(dag=dag, validate_results=validate_results)
         self._validate_operator_availability(dag=dag, global_config=global_config, validate_results=validate_results)
@@ -1458,6 +1459,53 @@ class FlowValidator:
                 op_def=node,
                 alerts=validate_results.errors,
             )
+
+    @staticmethod
+    def _validate_kg_extract_json_production(*, dag: list, validate_results: ValidateStepResults):
+        """Warn when the extract nodes feeding a kg_extract node do not request Docling JSON.
+
+        A declared `content_json` feature does not prove JSON was requested, so the configuration of every upstream
+        extract_operator is read. A source with no extract_operator upstream cannot be confirmed either.
+        """
+        by_id = {node["id"]: node for node in dag}
+        for node in dag:
+            if node.get(OperatorConstants.Misc.OPERATOR) != OperatorConstants.Operators.KG_EXTRACT:
+                continue
+            extractors = [
+                upstream
+                for upstream in FlowValidator._upstream_nodes(node=node, by_id=by_id)
+                if upstream.get(OperatorConstants.Misc.OPERATOR) == OperatorConstants.Operators.EXTRACT_OPERATOR
+            ]
+            if extractors and all(FlowValidator._requests_json(extract_node=upstream) for upstream in extractors):
+                continue
+            add_validation_alert(
+                message=ValidationMessage(
+                    message=ValidationCodeMessages.KG_EXTRACT_JSON_NOT_CONFIRMED.value,
+                    message_code=ValidationCodeMessages.KG_EXTRACT_JSON_NOT_CONFIRMED.name,
+                ),
+                op_def=node,
+                alerts=validate_results.warnings,
+            )
+
+    @staticmethod
+    def _upstream_nodes(*, node: dict, by_id: dict) -> list[dict]:
+        """Return every node that feeds a node, directly or through others."""
+        found: dict[str, dict] = {}
+        pending = [edge[DocpipeConstants.NODE_ID_REF] for edge in node.get(DocpipeConstants.INPUT_EDGES, [])]
+        while pending:
+            node_id = pending.pop()
+            if node_id in found or node_id not in by_id:
+                continue
+            found[node_id] = by_id[node_id]
+            pending += [edge[DocpipeConstants.NODE_ID_REF] for edge in by_id[node_id].get(DocpipeConstants.INPUT_EDGES, [])]
+        return list(found.values())
+
+    @staticmethod
+    def _requests_json(*, extract_node: dict) -> bool:
+        """Tell whether an extract node's configuration requests Docling JSON output."""
+        provider_config = (extract_node.get(OperatorConstants.Config.CONFIG) or {}).get("text_extraction", {})
+        formats = (provider_config.get("provider_config") or {}).get("additional_formats") or []
+        return "json" in formats
 
     @staticmethod
     def _build_graph(*, dag: list) -> dict:

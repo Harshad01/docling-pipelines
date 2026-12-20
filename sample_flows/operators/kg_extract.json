@@ -1,0 +1,87 @@
+{
+  "flow_name": "knowledge extraction",
+  "description": "Extract source-backed entities, facts and aliases from chunked documents: Ingest -> Extract (with Docling JSON) -> Chunk -> Knowledge extraction -> Graph store. The kg_extract node adds typed kg_* columns and calls the configured model; the graph_store node, here on the file provider, is what stores them.",
+  "global_config": {
+    "doc_column": "content",
+    "disable_validation": false,
+    "force_ingest": true,
+    "storage": "in-memory",
+    "execute_type": "local"
+  },
+  "flow": [
+    {
+      "name": "ingest",
+      "type": "ingest_source",
+      "config": {
+        "provider": "filesystem",
+        "provider_config": {
+          "paths": ["./tests/fixtures/docling_structure/sources"]
+        },
+        "include_filter": "pdf,docx"
+      }
+    },
+    {
+      "name": "extract",
+      "type": "extract_operator",
+      "config": {
+        "doc_format": "markdown",
+        "text_extraction": {
+          "provider": "docling_serve",
+          "doc_column": "content",
+          "provider_config": {
+            "base_url": "http://localhost:5001",
+            "additional_formats": ["json"]
+          }
+        }
+      },
+      "depends_on": ["ingest"]
+    },
+    {
+      "name": "chunk",
+      "type": "chunker",
+      "config": {
+        "doc_column": "content",
+        "doc_format": "markdown",
+        "chunk_type": "hybrid",
+        "chunk_size": 512,
+        "chunk_overlap": 50
+      },
+      "depends_on": ["extract"]
+    },
+    {
+      "name": "knowledge",
+      "type": "kg_extract",
+      "config": {
+        "provider": "litellm",
+        "model_name": "openai/granite4:latest",
+        "provider_config": {
+          "api_base": "http://localhost:11434/v1",
+          "api_key": "${OLLAMA_API_KEY:-ollama}"
+        },
+        "context_chars": 300,
+        "max_output_tokens": 2048,
+        "temperature": 0,
+        "batch_chars": 8000
+      },
+      "depends_on": ["chunk"]
+    },
+    {
+      "name": "store",
+      "type": "graph_store",
+      "config": {
+        "provider": "file",
+        "namespace": "kg-extract-sample",
+        "provider_config": {
+          "storage_path": "./data/duckdb/kg_extract_sample.duckdb"
+        },
+        "embedding_provider": "litellm",
+        "embedding_model": "openai/nomic-embed-text",
+        "embedding_provider_config": {
+          "api_base": "http://localhost:11434/v1",
+          "api_key": "${OLLAMA_API_KEY:-ollama}"
+        }
+      },
+      "depends_on": ["knowledge"]
+    }
+  ]
+}
