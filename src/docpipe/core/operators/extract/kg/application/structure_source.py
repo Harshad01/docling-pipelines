@@ -190,24 +190,44 @@ def _column_key(*, cell: dict[str, Any], headers: dict[int, list[str]]) -> str:
 
 
 def _place_row(*, row: _Row, holders: list[_ChunkText], first: int, cursor: int) -> tuple[int, int, int] | None:
-    """Find the one contiguous span holding the row's cells in column order, in the chunk that holds its text.
+    """Find the span that holds the row's cells in column order, in the first chunk that holds one.
 
     The search starts where the previous row ended, so repeated identical rows take their own successive spans.
-    Returns the holder index and the span in collapsed text, or None when the cells are not found in order in one span.
+    Where the first cell occurs more than once, the shortest span wins.
+    Returns the holder index and the span in collapsed text, or None when no chunk holds the cells in order.
     """
     for index in range(first, len(holders)):
-        position = cursor if index == first else 0
-        span_start = None
-        for cell in row.cells:
-            hit = holders[index].find(text=cell["text"], start=position)
-            if hit is None:
-                break
-            span_start = hit[0] if span_start is None else span_start
-            position = hit[1]
-        else:
-            if span_start is not None and _is_tight(row=row, length=position - span_start):
-                return index, span_start, position
+        span = _shortest_span(row=row, holder=holders[index], start=cursor if index == first else 0)
+        if span is not None:
+            return index, span[0], span[1]
     return None
+
+
+def _shortest_span(*, row: _Row, holder: _ChunkText, start: int) -> tuple[int, int] | None:
+    """Return the shortest tight span that starts at an occurrence of the row's first cell and holds the rest in order."""
+    best = None
+    hit = holder.find(text=row.cells[0]["text"], start=start)
+    while hit is not None:
+        end = _follow(row=row, holder=holder, after=hit[1])
+        if (
+            end is not None
+            and _is_tight(row=row, length=end - hit[0])
+            and (best is None or end - hit[0] < best[1] - best[0])
+        ):
+            best = (hit[0], end)
+        hit = holder.find(text=row.cells[0]["text"], start=hit[0] + 1)
+    return best
+
+
+def _follow(*, row: _Row, holder: _ChunkText, after: int) -> int | None:
+    """Find the remaining cells one after another from `after`. Return where the last one ends."""
+    position = after
+    for cell in row.cells[1:]:
+        hit = holder.find(text=cell["text"], start=position)
+        if hit is None:
+            return None
+        position = hit[1]
+    return position
 
 
 def _is_tight(*, row: _Row, length: int) -> bool:

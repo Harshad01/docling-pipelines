@@ -1497,7 +1497,9 @@ class FlowValidator:
             if node_id in found or node_id not in by_id:
                 continue
             found[node_id] = by_id[node_id]
-            pending += [edge[DocpipeConstants.NODE_ID_REF] for edge in by_id[node_id].get(DocpipeConstants.INPUT_EDGES, [])]
+            pending += [
+                edge[DocpipeConstants.NODE_ID_REF] for edge in by_id[node_id].get(DocpipeConstants.INPUT_EDGES, [])
+            ]
         return list(found.values())
 
     @staticmethod
