@@ -145,19 +145,19 @@ class TestProviderSwitch:
         assert port.of_kind("extraction")
 
     def test_a_provider_that_cannot_be_opened_fails_the_node_without_leaking_its_error(self):
-        settings = {"provider": "watsonx", "model_name": "m", "provider_config": {"api_key": "secret-key-1"}}
+        settings = {"provider": "watsonx", "model_name": "m", "provider_config": {"url": "host-marker-1"}}
         operator = KGExtractOperator(config=settings, document_class_provider=FixedClasses())
 
         with (
             patch(
                 "docpipe.core.operators.extract.kg.kg_extract_operator.LLMAdapterFactory.create_inference_adapter",
-                side_effect=ConnectionError("bad key secret-key-1"),
+                side_effect=ConnectionError("cannot reach host-marker-1"),
             ),
             pytest.raises(FlowExecutionFailedException) as raised,
         ):
             operator.transform(pa.Table.from_pylist([lease_row()]))
 
-        assert "secret-key-1" not in str(raised.value)
+        assert "host-marker-1" not in str(raised.value)
 
 
 class TestInput:
