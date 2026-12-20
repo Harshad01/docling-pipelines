@@ -173,6 +173,7 @@ The Arrow types are defined once, in `docpipe.core.operators.graph.domain.arrow_
 | `conflicting_proposals` | One statement was proposed with incompatible content |
 | `alias_unproved` | The quote does not hold the full name, does not set the short name off in quotation marks or brackets, or the short name is not a usable name |
 | `alias_conflict` | One short name was defined for two entities in the document |
+| `alias_matches_entity` | The short name equals the normalized name of another admitted entity in the same document |
 
 ### Auditing flagged facts
 
@@ -284,11 +285,11 @@ piece, and a failure then fails the chunk.
 - Role labels swapped between entities that stay in quote order pass the order check because labels are free text.
 - Alias definitions with an intervening descriptor phrase such as `Acme Corp, a Delaware corporation (the "Lessor")`
   are flagged `alias_unproved`.
-- A quoted name set off after a full name with a comma or `or` (such as `Acme Holding, or "Acme Labs"` or
-  `Acme Holding, "Acme Labs", signs`) is accepted as an alias when the model proposes it, even if the text means two
-  different companies. The shape is the same as a legitimate defined term such as `Acme Corp, "Lessor", signs`, and code
-  cannot tell them apart. This only happens when the model's alias line proposes it. An alias equal to another entity of
-  the same document is not flagged yet.
+- A quoted second company that shares no word with the full name, or is a single word (such as
+  `Acme Holding, or "Beta"` or `Acme Holding, "Beta", signs`), is still accepted on a bare comma or `or` shape when
+  the model proposes it as an alias and does not admit it as its own entity. Multi-word sibling names that share a
+  word and add a capitalized word (such as `Acme Labs` for `Acme Holding`) are rejected on those shapes, and any alias
+  equal to another admitted entity name is flagged `alias_matches_entity`.
 
 ## Architecture
 
