@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from docpipe.core.operators.graph.domain.ports.graph_read import ChunkBindingVerifier
-from docpipe.core.operators.graph.domain.projection import ACL_PROTECTED, ACL_UNKNOWN, ACL_UNPROTECTED
+from docpipe.core.operators.graph.domain.projection import ACL_PROTECTED, ACL_UNKNOWN, ACL_UNPROTECTED, SetGrant
 from docpipe.core.operators.graph.domain.read_contract import CallDeadline, SourceGrant
 from docpipe.core.retrieval.application.chunk_binding import AttachmentChunkBinding
 from tests.unit.core.retrieval.application.fakes import (
@@ -44,11 +44,11 @@ def _store(**sets: FakeDocument) -> FakeSourceStore:
     return store
 
 
-def _open_grant(set_id: str = "open") -> object:
+def _open_grant(set_id: str = "open") -> SetGrant:
     return make_grant(set_id, ACL_UNPROTECTED, **{DOC: REVISION})
 
 
-def _protected_grant(set_id: str = "prot") -> object:
+def _protected_grant(set_id: str = "prot") -> SetGrant:
     return make_grant(set_id, ACL_PROTECTED, **{DOC: REVISION})
 
 
