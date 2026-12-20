@@ -8,6 +8,7 @@ are patched, so the connection settings and the transport retry setting are chec
 """
 
 import logging
+from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -39,8 +40,8 @@ class Search:
 
     def __init__(self, *, hits) -> None:
         self.hits = hits
-        self.client: OpenSearch | None = None
-        self.body: dict | None = None
+        self.client: Any = None
+        self.body: Any = None
         self.closed = False
 
 
