@@ -59,7 +59,7 @@ class FakeSourceStore(LibraryMembershipPort, SourceChunkReadPort):
         self.row_reads: list[tuple[str, str]] = []
         self.chunk_reads: list[tuple[str, str, int]] = []
 
-    def add(self, set_id: str, document_id: str, document: FakeDocument) -> None:
+    def add(self, *, set_id: str, document_id: str, document: FakeDocument) -> None:
         self.sets.setdefault(set_id, {})[document_id] = document
 
     def list_revisions(self, *, set_id: str, max_documents: int, deadline: CallDeadline) -> dict[str, str | None]:
@@ -99,9 +99,8 @@ def _revision(doc_hash: str | None) -> str | None:
     return None if doc_hash is None else f"content:{doc_hash}"
 
 
-def make_grant(set_id: str, acl_state: str, **revisions: str | None) -> SetGrant:
-    """Build a set grant whose documents map each keyword name to its revision."""
-    return SetGrant(set_id=set_id, acl_state=acl_state, documents=dict(revisions))
+def make_grant(*, set_id: str, acl_state: str, documents: dict[str, str | None] | None = None) -> SetGrant:
+    return SetGrant(set_id=set_id, acl_state=acl_state, documents=documents or {})
 
 
 def make_scope(*grants: SetGrant, caller: str = CALLER) -> ReadScope:

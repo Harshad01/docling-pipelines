@@ -54,7 +54,7 @@ class DuckDBSourceReader(LibraryMembershipPort, SourceChunkReadPort):
     def list_revisions(self, *, set_id: str, max_documents: int, deadline: CallDeadline) -> dict[str, str | None]:
         try:
             table, columns = self._open(set_id=set_id, deadline=deadline)
-            hash_column = self._column_or_null(columns, _HASH_COLUMN)
+            hash_column = self._column_or_null(columns=columns, name=_HASH_COLUMN)
             rows = self._query(
                 query=f'SELECT "id", {hash_column} AS doc_id_hash FROM "{table}" ORDER BY "id" LIMIT ?',  # nosec B608
                 params=[max_documents + 1],
@@ -114,7 +114,7 @@ class DuckDBSourceReader(LibraryMembershipPort, SourceChunkReadPort):
     ) -> list[dict[str, Any]]:
         """Select ``wanted`` columns for one ID, with absent columns read as NULL; two rows at most."""
         table, columns = self._open(set_id=set_id, deadline=deadline)
-        selected = ", ".join(f"{self._column_or_null(columns, name)} AS {name}" for name in wanted)
+        selected = ", ".join(f"{self._column_or_null(columns=columns, name=name)} AS {name}" for name in wanted)
         return self._query(
             query=f'SELECT {selected} FROM "{table}" WHERE "id" = ? LIMIT 2',  # nosec B608 - names are validated
             params=[document_id],
@@ -134,7 +134,7 @@ class DuckDBSourceReader(LibraryMembershipPort, SourceChunkReadPort):
         raise _AttachmentUnreadableError(reason)
 
     @staticmethod
-    def _column_or_null(columns: Iterable[str], name: str) -> str:
+    def _column_or_null(*, columns: Iterable[str], name: str) -> str:
         return f'"{name}"' if name in columns else "NULL"
 
     @staticmethod

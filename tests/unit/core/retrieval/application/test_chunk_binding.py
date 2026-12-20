@@ -26,7 +26,9 @@ def _binding(store: FakeSourceStore) -> AttachmentChunkBinding:
     return AttachmentChunkBinding(caller=CALLER, reader=store, reserved_principals=frozenset({LOCAL_PRINCIPAL}))
 
 
-def _prove(store: FakeSourceStore, grant, *, graph_text: str | None = GRAPH_TEXT, sequence: int = 0, deadline=None):
+def _prove(
+    *, store: FakeSourceStore, grant: SetGrant, graph_text: str | None = GRAPH_TEXT, sequence: int = 0, deadline=None
+):
     return _binding(store).prove_chunk(
         grant=grant,
         document_id=DOC,
@@ -40,16 +42,16 @@ def _prove(store: FakeSourceStore, grant, *, graph_text: str | None = GRAPH_TEXT
 def _store(**sets: FakeDocument) -> FakeSourceStore:
     store = FakeSourceStore()
     for set_id, document in sets.items():
-        store.add(set_id, DOC, document)
+        store.add(set_id=set_id, document_id=DOC, document=document)
     return store
 
 
 def _open_grant(set_id: str = "open") -> SetGrant:
-    return make_grant(set_id, ACL_UNPROTECTED, **{DOC: REVISION})
+    return make_grant(set_id=set_id, acl_state=ACL_UNPROTECTED, documents={DOC: REVISION})
 
 
 def _protected_grant(set_id: str = "prot") -> SetGrant:
-    return make_grant(set_id, ACL_PROTECTED, **{DOC: REVISION})
+    return make_grant(set_id=set_id, acl_state=ACL_PROTECTED, documents={DOC: REVISION})
 
 
 class TestProveChunk:
@@ -61,7 +63,7 @@ class TestProveChunk:
     def test_sole_eligible_attachment_proves_its_own_grant(self) -> None:
         store = _store(open=FakeDocument("h1"))
 
-        proved = _prove(store, _open_grant())
+        proved = _prove(store=store, grant=_open_grant())
 
         assert proved == (SourceGrant(set_id="open", document_id=DOC, source_revision=REVISION), GRAPH_TEXT)
 
@@ -69,85 +71,88 @@ class TestProveChunk:
     def test_graph_chunk_without_text_is_denied_without_reading_attachments(self, graph_text: str | None) -> None:
         store = _store(open=FakeDocument("h1"))
 
-        assert _prove(store, _open_grant(), graph_text=graph_text) is None
+        assert _prove(store=store, grant=_open_grant(), graph_text=graph_text) is None
         assert store.row_reads == []
         assert store.chunk_reads == []
 
     def test_rechunked_attachment_under_an_unchanged_hash_is_denied(self) -> None:
         store = _store(open=FakeDocument("h1", chunks=("other text",)))
 
-        assert _prove(store, _open_grant()) is None
+        assert _prove(store=store, grant=_open_grant()) is None
 
     def test_unmoved_chunk_of_a_rechunked_attachment_is_still_proved(self) -> None:
         store = _store(open=FakeDocument("h1", chunks=("moved", GRAPH_TEXT)))
 
-        assert _prove(store, _open_grant(), sequence=1) is not None
-        assert _prove(store, _open_grant(), sequence=0) is None
+        assert _prove(store=store, grant=_open_grant(), sequence=1) is not None
+        assert _prove(store=store, grant=_open_grant(), sequence=0) is None
 
     def test_sequence_missing_from_the_attachment_is_denied(self) -> None:
         store = _store(open=FakeDocument("h1", chunks=(GRAPH_TEXT,)))
 
-        assert _prove(store, _open_grant(), sequence=4) is None
+        assert _prove(store=store, grant=_open_grant(), sequence=4) is None
 
     @pytest.mark.parametrize("attachment_text", ["chunk  zero", "Chunk zero", "chunk zero ", ""])
     def test_text_must_match_exactly_without_normalization(self, attachment_text: str) -> None:
         store = _store(open=FakeDocument("h1", chunks=(attachment_text,)))
 
-        assert _prove(store, _open_grant()) is None
+        assert _prove(store=store, grant=_open_grant()) is None
 
     def test_attachment_hash_that_changed_is_denied_and_its_text_not_read(self) -> None:
         store = _store(open=FakeDocument("h2"))
 
-        assert _prove(store, _open_grant()) is None
+        assert _prove(store=store, grant=_open_grant()) is None
         assert store.chunk_reads == []
 
     def test_missing_attachment_hash_is_denied(self) -> None:
         store = _store(open=FakeDocument(None))
 
-        assert _prove(store, _open_grant()) is None
+        assert _prove(store=store, grant=_open_grant()) is None
 
     def test_grant_with_another_revision_for_the_document_is_denied_without_reads(self) -> None:
         store = _store(open=FakeDocument("h1"))
-        grant = make_grant("open", ACL_UNPROTECTED, **{DOC: "content:other"})
+        grant = make_grant(set_id="open", acl_state=ACL_UNPROTECTED, documents={DOC: "content:other"})
 
-        assert _prove(store, grant) is None
+        assert _prove(store=store, grant=grant) is None
         assert store.row_reads == []
 
     def test_grant_without_the_document_is_denied_without_reads(self) -> None:
         store = _store(open=FakeDocument("h1"))
 
-        assert _prove(store, make_grant("open", ACL_UNPROTECTED)) is None
+        assert _prove(store=store, grant=make_grant(set_id="open", acl_state=ACL_UNPROTECTED)) is None
         assert store.row_reads == []
 
     def test_unknown_acl_state_is_denied_without_reads(self) -> None:
         store = _store(unk=FakeDocument("h1"))
 
-        assert _prove(store, make_grant("unk", ACL_UNKNOWN, **{DOC: REVISION})) is None
+        assert (
+            _prove(store=store, grant=make_grant(set_id="unk", acl_state=ACL_UNKNOWN, documents={DOC: REVISION}))
+            is None
+        )
         assert store.row_reads == []
 
     def test_attachment_row_that_vanished_is_denied(self) -> None:
         store = _store(open=FakeDocument("h1"))
         store.vanished_rows.add(("open", DOC))
 
-        assert _prove(store, _open_grant()) is None
+        assert _prove(store=store, grant=_open_grant()) is None
 
     def test_unreadable_row_is_denied(self) -> None:
         store = _store(open=FakeDocument("h1"))
         store.unreadable_rows.add(("open", DOC))
 
-        assert _prove(store, _open_grant()) is None
+        assert _prove(store=store, grant=_open_grant()) is None
         assert store.chunk_reads == []
 
     def test_unreadable_chunk_is_denied(self) -> None:
         store = _store(open=FakeDocument("h1"))
         store.unreadable_chunks.add(("open", DOC))
 
-        assert _prove(store, _open_grant()) is None
+        assert _prove(store=store, grant=_open_grant()) is None
 
     def test_expired_deadline_is_denied_without_reads(self) -> None:
         store = _store(open=FakeDocument("h1"))
 
-        assert _prove(store, _open_grant(), deadline=CallDeadline.start(remaining_seconds=0)) is None
+        assert _prove(store=store, grant=_open_grant(), deadline=CallDeadline.start(remaining_seconds=0)) is None
         assert store.row_reads == []
 
 
@@ -155,13 +160,13 @@ class TestProtectedSets:
     def test_listed_caller_is_proved(self) -> None:
         store = _store(prot=FakeDocument("h1", users=("bob", CALLER)))
 
-        assert _prove(store, _protected_grant()) is not None
+        assert _prove(store=store, grant=_protected_grant()) is not None
 
     @pytest.mark.parametrize("users", [None, (), ("bob",)])
     def test_missing_empty_or_other_users_deny_and_the_text_is_never_read(self, users: tuple[str, ...] | None) -> None:
         store = _store(prot=FakeDocument("h1", users=users))
 
-        assert _prove(store, _protected_grant()) is None
+        assert _prove(store=store, grant=_protected_grant()) is None
         assert store.chunk_reads == []
 
     def test_reserved_local_principal_is_denied_even_when_listed(self) -> None:
@@ -185,7 +190,7 @@ class TestProtectedSets:
     def test_unprotected_set_needs_no_user_check(self) -> None:
         store = _store(open=FakeDocument("h1", users=("bob",)))
 
-        assert _prove(store, _open_grant()) is not None
+        assert _prove(store=store, grant=_open_grant()) is not None
 
     def test_revoked_caller_with_unchanged_text_and_hash_is_denied_on_the_next_proof(self) -> None:
         store = _store(prot=FakeDocument("h1", users=(CALLER,)))
@@ -256,7 +261,7 @@ class TestGrantingSets:
             _open_grant("open"),
             _protected_grant("ok"),
             _protected_grant("denied"),
-            make_grant("unk", ACL_UNKNOWN, **{DOC: REVISION}),
+            make_grant(set_id="unk", acl_state=ACL_UNKNOWN, documents={DOC: REVISION}),
         )
 
         granted = self._granting(store, *grants)
@@ -267,7 +272,7 @@ class TestGrantingSets:
 
     def test_foreign_document_outside_every_allowlist_is_never_read(self) -> None:
         store = _store(open=FakeDocument("h1"))
-        store.add("open", "foreign-doc", FakeDocument("h9"))
+        store.add(set_id="open", document_id="foreign-doc", document=FakeDocument("h9"))
 
         granted = self._granting(store, _open_grant("open"), document_id="foreign-doc")
 
@@ -282,7 +287,7 @@ class TestGrantingSets:
 
     def test_set_holding_a_different_revision_of_the_same_id_grants_nothing(self) -> None:
         store = _store(a=FakeDocument("h1"), b=FakeDocument("h2"))
-        grants = (_open_grant("a"), make_grant("b", ACL_UNPROTECTED, **{DOC: "content:h2"}))
+        grants = (_open_grant("a"), make_grant(set_id="b", acl_state=ACL_UNPROTECTED, documents={DOC: "content:h2"}))
 
         granted = self._granting(store, *grants)
 
@@ -311,8 +316,14 @@ def _granting_set_ids(*, set_ids: tuple[str, ...], document_id: str) -> list[str
     for set_id in set_ids:
         acl_state, documents = _COMBINATION_SETS[set_id]
         for doc_id, document in documents.items():
-            store.add(set_id, doc_id, document)
-        grants.append(make_grant(set_id, acl_state, **{doc: f"content:{d.doc_hash}" for doc, d in documents.items()}))
+            store.add(set_id=set_id, document_id=doc_id, document=document)
+        grants.append(
+            make_grant(
+                set_id=set_id,
+                acl_state=acl_state,
+                documents={doc: f"content:{d.doc_hash}" for doc, d in documents.items()},
+            )
+        )
     revision = next(
         f"content:{documents[document_id].doc_hash}"
         for _, documents in _COMBINATION_SETS.values()

@@ -73,7 +73,7 @@ def _store(**sets: dict[str, str | None]) -> FakeSourceStore:
     store = FakeSourceStore()
     for set_id, documents in sets.items():
         for document_id, doc_hash in documents.items():
-            store.add(set_id, document_id, FakeDocument(doc_hash))
+            store.add(set_id=set_id, document_id=document_id, document=FakeDocument(doc_hash))
     return store
 
 
