@@ -9,6 +9,7 @@ from dataclasses import dataclass
 
 import duckdb
 
+from docpipe.core.operators.graph.adapters.file.chunk_walk import ChunkWalk
 from docpipe.core.operators.graph.adapters.file.fact_reader import FactReader
 from docpipe.core.operators.graph.adapters.file.identity_reader import IdentityReader
 from docpipe.core.operators.graph.adapters.file.path_search import PathSearch
@@ -27,6 +28,7 @@ class CallReaders:
     identity: IdentityReader
     facts: FactReader
     paths: PathSearch
+    chunks: ChunkWalk
 
     @classmethod
     def open(
@@ -45,4 +47,5 @@ class CallReaders:
         identity = IdentityReader(session=session, sources=sources)
         facts = FactReader(session=session, sources=sources, identity=identity, graph_id=graph_id)
         paths = PathSearch(session=session, identity=identity, facts=facts)
-        return cls(session=session, sources=sources, identity=identity, facts=facts, paths=paths)
+        chunks = ChunkWalk(session=session, sources=sources, identity=identity, facts=facts)
+        return cls(session=session, sources=sources, identity=identity, facts=facts, paths=paths, chunks=chunks)

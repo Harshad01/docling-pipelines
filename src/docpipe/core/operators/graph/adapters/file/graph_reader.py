@@ -203,7 +203,13 @@ class FileGraphReader(GraphReadPort):
         deadline: CallDeadline,
         budget: RecordBudget,
     ) -> ReadEnvelope[ChunkItem]:
-        raise NotImplementedError
+        """Read seed chunks and up to ``neighbors`` same-document, same-revision neighbours on each side."""
+        readers = self._readers(graph_id=graph_id, scope=scope, verifier=verifier, deadline=deadline, budget=budget)
+
+        def work(items: list[ChunkItem]) -> None:
+            readers.chunks.read(refs=chunks, neighbors=neighbors, out=items)
+
+        return self._collect(session=readers.session, work=work)
 
     def close(self) -> None:
         """Close the read-only connection."""

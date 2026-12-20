@@ -227,6 +227,41 @@ def local_entity_name(*, document_id: str, local_id: str) -> Query:
     )
 
 
+def neighbour_chunks(*, document_id: str, sequence: int, count: int, after: bool) -> Query:
+    """The `count` nearest stored chunks of one document on one side of `sequence`, with its stored revision."""
+    comparison, direction = (">", "ASC") if after else ("<", "DESC")
+    return Query(
+        sql="SELECT c.sequence, d.source_revision FROM kg_chunks c "
+        "JOIN kg_documents d ON d.namespace = c.namespace AND d.document_id = c.document_id "
+        f"{_visible('c')} WHERE c.document_id = ? AND c.sequence {comparison} ? "
+        f"ORDER BY c.sequence {direction}",
+        params=(document_id, sequence),
+    )
+
+
+def facts_in_chunk(*, document_id: str, sequence: int) -> Query:
+    """Accepted facts of a visible document that are grounded in one chunk."""
+    return Query(
+        sql=f"SELECT {_FACT_COLUMNS} FROM kg_facts f {_visible('f')} WHERE f.document_id = ? AND {_USABLE_FACT} "
+        "AND EXISTS (SELECT 1 FROM kg_groundings g WHERE g.namespace = f.namespace AND g.document_id = f.document_id "
+        "AND g.fact_id = f.fact_id AND g.chunk_sequence = ? AND g.quote_start IS NOT NULL AND g.quote_end IS NOT NULL) "
+        "ORDER BY f.fact_id",
+        params=(document_id, sequence),
+    )
+
+
+def mentions_in_chunk(*, document_id: str, sequence: int) -> Query:
+    """Located mentions in one chunk, with the normalized name of each mentioned entity."""
+    return Query(
+        sql="SELECT DISTINCT m.local_id, e.name_key FROM kg_mentions m "
+        "JOIN kg_local_entities e ON e.namespace = m.namespace AND e.document_id = m.document_id "
+        f"AND e.local_id = m.local_id {_visible('m')} "
+        "WHERE m.document_id = ? AND m.chunk_sequence = ? AND m.quote_start IS NOT NULL AND m.quote_end IS NOT NULL "
+        "ORDER BY m.local_id",
+        params=(document_id, sequence),
+    )
+
+
 def _pair_lists(members: list[LocalKey]) -> tuple[list[str], list[str]]:
     """Split member pairs into the two parallel lists the SQL unnests."""
     return [document_id for document_id, _ in members], [local_id for _, local_id in members]
