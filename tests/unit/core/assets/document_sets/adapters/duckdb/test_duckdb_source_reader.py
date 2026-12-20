@@ -540,3 +540,186 @@ class TestMalformedStoredChunks:
     def test_users_must_be_a_list_of_strings(self, users: Any) -> None:
         with pytest.raises(SourceReadError):
             self._read_stored(chunks=_inline("zero"), users=users)
+
+
+def _read_evidence(
+    *,
+    reader: DuckDBSourceReader,
+    document_id: str = "a",
+    sequence: int = 0,
+    allow: Callable[[SourceRow], bool] = lambda row: True,
+    deadline: CallDeadline | None = None,
+):
+    return reader.read_authorized_chunk_evidence(
+        set_id=SET_ID,
+        document_id=document_id,
+        chunk_sequence_number=sequence,
+        is_authorized=allow,
+        deadline=deadline or _deadline(),
+    )
+
+
+class TestReadAuthorizedChunkEvidence:
+    def test_reads_inline_text_native_pages_and_nullable_metadata(self, storage: Any) -> None:
+        row = {
+            "id": "a",
+            "doc_id_hash": "h1",
+            "allowed_users": ["u"],
+            "name": "contract.pdf",
+            "path": "/docs/contract.pdf",
+            "chunked_content": [
+                {
+                    "chunk": "zero",
+                    "chunk_sequence_number": 0,
+                    "structure": {"pages": [{"page_no": 3}, {"page_no": 1}, {"page_no": 3}]},
+                }
+            ],
+        }
+        _store(storage=storage, rows=[row])
+
+        evidence = _read_evidence(reader=_reader(storage=storage))
+
+        assert evidence is not None
+        assert evidence.text == "zero"
+        assert evidence.pages == (3, 1)
+        assert evidence.document_name == "contract.pdf"
+        assert evidence.document_location == "/docs/contract.pdf"
+
+    def test_reads_memmap_chunk_with_native_pages(self, *, storage: Any, tmp_path: Path) -> None:
+        chunk_file = tmp_path / "a_evidence.bin"
+        chunks = [
+            {"chunk": "zero", "chunk_sequence_number": 0, "structure": {"pages": [{"page_no": 2}]}},
+            {"chunk": "one", "chunk_sequence_number": 1, "structure": {"pages": []}},
+        ]
+        write_chunks_to_file(chunks_list=chunks, filepath=str(chunk_file))
+        row = {
+            "id": "a",
+            "doc_id_hash": "h1",
+            "allowed_users": None,
+            "name": "report.pdf",
+            "path": "/docs/report.pdf",
+            "chunked_content": {"chunks_memmap_file": str(chunk_file)},
+        }
+        _store(storage=storage, rows=[row])
+
+        first = _read_evidence(reader=_reader(storage=storage), sequence=0)
+        second = _read_evidence(reader=_reader(storage=storage), sequence=1)
+
+        assert first is not None and first.pages == (2,)
+        assert second is not None and second.pages is None
+
+    def test_missing_or_blank_name_and_path_yield_none_without_source_id_fallback(self, storage: Any) -> None:
+        missing_row = {
+            "id": "a",
+            "doc_id_hash": "h1",
+            "allowed_users": None,
+            "name": None,
+            "path": None,
+            "source_id": "should-not-be-used",
+            "chunked_content": _inline("zero"),
+        }
+        blank_row = {
+            "id": "b",
+            "doc_id_hash": "h2",
+            "allowed_users": None,
+            "name": "   ",
+            "path": "",
+            "source_id": "also-not-used",
+            "chunked_content": _inline("one"),
+        }
+        canned = _CannedStorage(
+            rows=[missing_row], columns=["id", "doc_id_hash", "allowed_users", "source_id", "chunked_content"]
+        )
+        missing = _read_evidence(reader=_reader(storage=canned), document_id="a")
+        blank_canned = _CannedStorage(
+            rows=[blank_row],
+            columns=["id", "doc_id_hash", "allowed_users", "name", "path", "source_id", "chunked_content"],
+        )
+        blank = _read_evidence(reader=_reader(storage=blank_canned), document_id="b")
+
+        assert missing is not None
+        assert missing.document_name is None
+        assert missing.document_location is None
+        assert blank is not None
+        assert blank.document_name is None
+        assert blank.document_location is None
+
+    @pytest.mark.parametrize(
+        "structure",
+        [
+            None,
+            "{not-json",
+            [],
+            {"pages": None},
+            {"pages": []},
+            {"pages": "not-json"},
+            {"pages": "[]"},
+            {"pages": [1]},
+            {"pages": [{}]},
+            {"pages": [{"page_no": True}]},
+            {"pages": [{"page_no": 1.0}]},
+            {"pages": [{"page_no": "1"}]},
+            json.dumps({"pages": [{"page_no": 1}, {"page_no": "bad"}]}),
+            {"elements": [{"provenance": [{"page_no": 4}]}]},
+        ],
+    )
+    def test_missing_or_malformed_native_pages_yield_none_without_error(self, structure: Any) -> None:
+        chunk = {"chunk": "zero", "chunk_sequence_number": 0, "structure": structure}
+        row = {**_row(doc_id="a", doc_hash="h1", users=None, chunks=[chunk]), "name": None, "path": None}
+        canned = _CannedStorage(rows=[row], columns=["id", "doc_id_hash", "allowed_users", "chunked_content"])
+
+        evidence = _read_evidence(reader=_reader(storage=canned))
+
+        assert evidence is not None
+        assert evidence.text == "zero"
+        assert evidence.pages is None
+
+    def test_refused_row_never_returns_chunks_or_metadata(self, storage: Any) -> None:
+        row = {
+            "id": "a",
+            "doc_id_hash": "h1",
+            "allowed_users": ["u"],
+            "name": "secret.pdf",
+            "path": "/secret/path",
+            "chunked_content": _inline("secret"),
+        }
+        _store(storage=storage, rows=[row])
+        recording = _RecordingStorage(inner=storage)
+
+        assert _read_evidence(reader=_reader(storage=recording), allow=lambda r: False) is None
+        assert "chunked_content" not in recording.returned_columns
+        assert "name" not in recording.returned_columns
+        assert "path" not in recording.returned_columns
+
+    def test_row_replaced_after_access_check_returns_none(self, storage: Any) -> None:
+        row = {
+            "id": "a",
+            "doc_id_hash": "h1",
+            "allowed_users": ["u"],
+            "name": "secret.pdf",
+            "path": "/secret/path",
+            "chunked_content": _inline("secret"),
+        }
+        _store(storage=storage, rows=[row])
+
+        def revoke() -> None:
+            updated = {**row, "allowed_users": ["other"]}
+            storage.upsert_data(table_name=TABLE, data=pa.Table.from_pylist([updated]))
+
+        changing = _ChangingStorage(inner=storage, change=revoke)
+
+        assert _read_evidence(reader=_reader(storage=changing), allow=lambda r: r.allowed_users == ("u",)) is None
+
+    def test_missing_sequence_returns_none(self, storage: Any) -> None:
+        _store(storage=storage, rows=[_row(doc_id="a", doc_hash="h1", users=None, chunks=_inline("zero"))])
+
+        assert _read_evidence(reader=_reader(storage=storage), sequence=3) is None
+
+    def test_expired_deadline_raises_without_querying(self, storage: Any) -> None:
+        _store(storage=storage, rows=[_row(doc_id="a", doc_hash="h1", users=None, chunks=_inline("zero"))])
+        recording = _RecordingStorage(inner=storage)
+
+        with pytest.raises(SourceReadError):
+            _read_evidence(reader=_reader(storage=recording), deadline=_deadline(remaining=0))
+
+        assert recording.queries == []
