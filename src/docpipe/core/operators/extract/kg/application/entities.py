@@ -4,6 +4,7 @@
 """Entity and alias records of one document, built from the admission decisions."""
 
 import re
+import unicodedata
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from functools import cached_property
@@ -26,7 +27,14 @@ REASON_QUOTE_NOT_FOUND = "quote_not_found"
 # A defined term such as "Lessor" is judged a label by admission; only the other drops make a bad short name.
 _USABLE_SHORT_NAME_DROP = "label"
 # A short name is defined when the quote sets it off in quotation marks or brackets, right after the full name.
-_DEFINITION_INTRO = r"hereinafter(?:\s+referred\s+to\s+as)?\s+"
+_DEFINITION_INTRO = (
+    r"(?:(?:hereinafter|hereafter|herein)(?:\s+referred\s+to\s+as)?"
+    r"|referred\s+to\s+as"
+    r"|also\s+known\s+as"
+    r"|or"
+    r"|nachfolgend)\s+"
+)
+_CASED_OR_NUMERIC = frozenset({"Lu", "Ll", "Lt", "Nd"})
 _DELIMITERS = (
     ('"', '"'),
     ("\u201c", "\u201d"),
@@ -62,10 +70,17 @@ class EntityIndex:
         """Find the first mention of each admitted entity, preferring the longest name at each position."""
         pattern, names = self._surface_lookup
         positions: dict[str, int] = {}
-        if pattern is not None:
-            for match in pattern.finditer(normalize_name(text)):
-                for entity_id in names[match.group()]:
-                    positions.setdefault(entity_id, match.start())
+        if pattern is None:
+            return positions
+        normalized = normalize_name(text)
+        pos = 0
+        while (match := pattern.search(normalized, pos)) is not None:
+            if not _has_word_boundaries(text=normalized, start=match.start(), end=match.end()):
+                pos = match.start() + 1
+                continue
+            for entity_id in names[match.group()]:
+                positions.setdefault(entity_id, match.start())
+            pos = match.end()
         return positions
 
     @cached_property
@@ -78,7 +93,7 @@ class EntityIndex:
         if not names:
             return None, names
         alternatives = "|".join(re.escape(name) for name in sorted(names, key=len, reverse=True))
-        return re.compile(rf"(?<!\w)(?:{alternatives})(?!\w)"), names
+        return re.compile(rf"(?:{alternatives})"), names
 
 
 def build_entities(
@@ -213,8 +228,24 @@ def _is_defined(*, quote: str, full_name: str, short_name: str) -> bool:
     """Recognize a delimited short name directly after the full name or an explicit introductory phrase."""
     full = r"\s+".join(re.escape(word) for word in full_name.split())
     name = r"\s+".join(re.escape(word) for word in short_name.split())
-    lead_in = rf"\s*(?:\(\s*(?:{_DEFINITION_INTRO})?(?:the\s+)?|,\s*{_DEFINITION_INTRO}(?:the\s+)?|)"
-    return any(
-        re.search(rf"(?<!\w){full}{lead_in}{re.escape(a)}\s*{name}\s*{re.escape(b)}", quote, re.IGNORECASE)
-        for a, b in _DELIMITERS
-    )
+    intro = rf"(?:{_DEFINITION_INTRO})?(?:the\s+)?"
+    lead_in = rf"\s*(?:\(\s*{intro}|,\s*{intro}|)"
+    for a, b in _DELIMITERS:
+        pattern = re.compile(rf"{full}{lead_in}{re.escape(a)}\s*{name}\s*{re.escape(b)}", re.IGNORECASE)
+        for match in pattern.finditer(quote):
+            if match.start() == 0 or not _joins_word(quote[match.start() - 1]):
+                return True
+    return False
+
+
+def _joins_word(char: str) -> bool:
+    """Return True when `char` continues a word in spaced scripts, digits or identifiers."""
+    # Unspaced scripts (CJK, Thai) use category Lo, so checking cased letters avoids blocking adjacent text.
+    return char == "_" or unicodedata.category(char) in _CASED_OR_NUMERIC
+
+
+def _has_word_boundaries(*, text: str, start: int, end: int) -> bool:
+    """Require a non-word neighbour on each side when the neighbour belongs to a spaced script, digit or underscore."""
+    if start > 0 and _joins_word(text[start - 1]):
+        return False
+    return end == len(text) or not _joins_word(text[end])

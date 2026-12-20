@@ -282,6 +282,52 @@ class TestRoles:
         assert fact["flag_reasons"] == ["quote_not_found"]
         assert fact["evidence"][0]["quote_start"] is None
 
+    @pytest.mark.parametrize(
+        ("quote", "name"),
+        [
+            ("阿里巴巴租用了办公室。", "阿里巴巴"),
+            ("東京商事がビルを借りた。", "東京商事"),
+            ("บริษัทไทยเช่าสำนักงาน", "บริษัทไทย"),
+        ],
+    )
+    def test_an_unspaced_script_name_grounds_a_role_when_followed_by_text(self, quote, name):
+        row = lease_row()
+        row["chunked_content"][0]["chunk"] = quote
+        answer = (
+            f'ENTITY|e1|4|{name}|company|"{quote}"\nFACT|f1|4|rents|{name}|"{quote}"\nROLE|f1|tenant|e1\nNONE|5\nEND\n'
+        )
+        port = lease_port(extraction=lambda user: answer, admission=keep_every_name)
+
+        rows, _ = run(make_operator(port), row)
+
+        fact = rows[0]["kg_facts"][0]
+        assert (fact["disposition"], fact["flag_reasons"]) == ("accepted", [])
+
+    @pytest.mark.parametrize(
+        ("quote", "name", "expected_disposition"),
+        [
+            ("Acme Corp's lease starts.", "Acme Corp", "accepted"),
+            ("Acme GmbH-Anteile wurden verkauft.", "Acme GmbH", "accepted"),
+            ("Acme Inc. signed the lease.", "Acme Inc.", "accepted"),
+            ("AT&T signed the lease.", "AT&T", "accepted"),
+            ("Acme_Corp signed the lease.", "Acme", "flagged"),
+            ("AcmeCorp signed the lease.", "Acme", "flagged"),
+        ],
+    )
+    def test_word_boundaries_hold_for_cased_letters_and_underscore(self, quote, name, expected_disposition):
+        row = lease_row()
+        row["chunked_content"][0]["chunk"] = quote
+        answer = (
+            f'ENTITY|e1|4|{name}|company|"{quote}"\n'
+            f'FACT|f1|4|signed|{name} signed.|"{quote}"\n'
+            "ROLE|f1|signer|e1\nNONE|5\nEND\n"
+        )
+        port = lease_port(extraction=lambda user: answer, admission=keep_every_name)
+
+        rows, _ = run(make_operator(port), row)
+
+        assert rows[0]["kg_facts"][0]["disposition"] == expected_disposition
+
 
 class TestAliases:
     def test_a_pronoun_alias_is_flagged_and_not_linked_to_an_accepted_fact(self):
@@ -414,8 +460,19 @@ class TestAliases:
         [
             "Acme Corp (\u00ab Lessor \u00bb)",
             "Acme Corp (the \u201cLessor\u201d)",
+            'Acme Corp (hereinafter "Lessor")',
             'Acme Corp (hereinafter referred to as the "Lessor")',
             'Acme Corp, hereinafter "Lessor"',
+            'Acme Corp (hereafter "Lessor")',
+            'Acme Corp (herein "Lessor")',
+            'Acme Corp (referred to as "Lessor")',
+            'Acme Corp (also known as "Lessor")',
+            'Acme Corp (or "Lessor")',
+            'Acme Corp (nachfolgend "Lessor")',
+            'Acme Corp, "Lessor", signs',
+            'Acme Corp (hereafter the "Lessor")',
+            'Acme Corp (referred to as the "Lessor")',
+            'Acme Corp, or the "Lessor", signs',
         ],
     )
     def test_a_short_name_in_brackets_or_typographic_quotes_defines_an_alias(self, definition):
@@ -426,6 +483,17 @@ class TestAliases:
             f'ALIAS|e1|4|Lessor|Acme Corp|"{definition}"\nNONE|4\nNONE|5\nEND\n'
         )
         port = lease_port(extraction=lambda user: answer, admission=decide_names(Lessor="DROP|label"))
+
+        rows, _ = run(make_operator(port), row)
+
+        assert rows[0]["kg_aliases"][0]["disposition"] == "accepted"
+
+    def test_an_unspaced_script_alias_definition_is_accepted(self):
+        quote = '我在阿里巴巴("阿里")签署了合同。'
+        row = lease_row()
+        row["chunked_content"][0]["chunk"] = quote
+        answer = f'ENTITY|e1|4|阿里巴巴|company|"{quote}"\nALIAS|e1|4|阿里|阿里巴巴|"{quote}"\nNONE|4\nNONE|5\nEND\n'
+        port = lease_port(extraction=lambda user: answer, admission=decide_names(阿里="DROP|label"))
 
         rows, _ = run(make_operator(port), row)
 
