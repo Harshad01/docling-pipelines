@@ -8,6 +8,7 @@ Settings live under ``retrieval.graph_stores.<backend>.<connection>``. A flat ba
 comes from here and never leaves the server.
 """
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -22,6 +23,8 @@ from docpipe.utils.infrastructure.logging import get_logger
 from docpipe.utils.operators.vectordb_utils import is_valid_connection_label
 
 logger = get_logger()
+
+_ENV_REFERENCE = re.compile(r"\$\{[^${}]+\}")
 
 
 @dataclass(frozen=True)
@@ -59,12 +62,12 @@ class GraphConnectionMap:
 
     @staticmethod
     def _expand_reference(*, value: Any) -> Any:
-        """Expand a value that is exactly a ``${VAR}`` reference; every other value is kept literally.
+        """Expand a value that is exactly one ``${VAR}`` reference; every other value is kept literally.
 
         ``resolve_env_var`` also swaps bare ``$VAR`` and upper-case names, which would replace a
         literal setting such as a database name with an environment variable of the same name.
         """
-        if isinstance(value, str) and value.startswith("${") and value.endswith("}"):
+        if isinstance(value, str) and _ENV_REFERENCE.fullmatch(value):
             return resolve_env_var(value)
         return value
 

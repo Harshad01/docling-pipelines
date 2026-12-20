@@ -111,7 +111,9 @@ def test_credential_references_are_expanded(monkeypatch):
     assert resolved.settings == {"uri": "bolt://db:7687", "password": PASSWORD_VALUE, "pool": 5}
 
 
-@pytest.mark.parametrize("literal", ["GRAPH_TEST_DB", "$GRAPH_TEST_DB", "prefix-${GRAPH_TEST_DB}"])
+@pytest.mark.parametrize(
+    "literal", ["GRAPH_TEST_DB", "$GRAPH_TEST_DB", "prefix-${GRAPH_TEST_DB}", "${GRAPH_TEST_DB}-${GRAPH_TEST_DB}"]
+)
 def test_only_a_whole_braced_reference_is_expanded(*, literal, monkeypatch):
     monkeypatch.setenv("GRAPH_TEST_DB", "another-database")
     connections = GraphConnectionMap(graph_stores={"neo4j": {"uri": "bolt://db:7687", "database": literal}})
