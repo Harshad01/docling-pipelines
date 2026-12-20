@@ -271,6 +271,27 @@ def test_a_revision_change_between_seed_and_neighbour_stops_the_walk(*, tmp_path
     assert result.reasons == ("source_unavailable",)
 
 
+def test_a_chunk_ref_to_a_document_served_at_another_revision_is_source_unavailable(*, tmp_path: Path) -> None:
+    stale = SetSpec(
+        set_id="set-open",
+        acl_state=ACL_UNPROTECTED,
+        documents=(_gapped_document(),),
+        revision_overrides={"doc-a": "content:older"},
+    )
+
+    result = _context(tmp_path=tmp_path, world=World(sets=(stale,)), refs=[_ref(document_id="doc-a", sequence=5)])
+
+    assert (result.items, result.reasons) == ((), ("source_unavailable",))
+
+
+def test_a_missing_sequence_of_a_served_document_stays_generic_unavailable(*, tmp_path: Path) -> None:
+    result = _context(
+        tmp_path=tmp_path, world=single_set_world(_gapped_document()), refs=[_ref(document_id="doc-a", sequence=4)]
+    )
+
+    assert (result.items, result.reasons) == ((), ("unavailable",))
+
+
 @pytest.mark.parametrize("combination", MIXED_VISIBLE)
 def test_chunk_refs_in_a_shared_namespace_resolve_only_visible_documents(*, tmp_path: Path, combination: str) -> None:
     world = mixed_world(combination=combination)

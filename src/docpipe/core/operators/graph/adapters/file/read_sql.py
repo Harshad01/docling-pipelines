@@ -156,7 +156,8 @@ def aliases_matching(*, name_key: str, needle: str) -> Query:
 
 
 _FACT_COLUMNS = (
-    "f.document_id, f.fact_id, f.statement, f.predicate, f.attributes_json, f.anchor_kind, f.anchor_id, f.sources_json"
+    "f.document_id, f.fact_id, f.statement, f.predicate, f.attributes_json, f.anchor_kind, f.anchor_id, "
+    "f.sources_json, f.evidence_json, f.unresolved_roles_json"
 )
 _GROUNDED = (
     "EXISTS (SELECT 1 FROM kg_groundings g WHERE g.namespace = f.namespace AND g.document_id = f.document_id "
@@ -210,11 +211,11 @@ def roles_of_fact(*, document_id: str, fact_id: str) -> Query:
 
 
 def groundings_of_fact(*, document_id: str, fact_id: str) -> Query:
-    """Located evidence of a fact in the order the writer stores it: by chunk, then insertion."""
+    """Located evidence rows of a fact. Their order is not the evidence order, which `evidence_json` holds."""
     return Query(
         sql="SELECT g.chunk_sequence, g.quote, g.quote_start, g.quote_end, g.source_refs_json FROM kg_groundings g "  # nosec B608
         f"{_visible('g')} WHERE g.document_id = ? AND g.fact_id = ? "
-        "AND g.quote_start IS NOT NULL AND g.quote_end IS NOT NULL ORDER BY g.chunk_sequence, g.rowid",
+        "AND g.quote_start IS NOT NULL AND g.quote_end IS NOT NULL ORDER BY g.rowid",
         params=(document_id, fact_id),
     )
 
@@ -227,8 +228,8 @@ def local_entity_name(*, document_id: str, local_id: str) -> Query:
     )
 
 
-def neighbour_chunks(*, document_id: str, sequence: int, count: int, after: bool) -> Query:
-    """The `count` nearest stored chunks of one document on one side of `sequence`, with its stored revision."""
+def neighbour_chunks(*, document_id: str, sequence: int, after: bool) -> Query:
+    """The stored chunks of one document on one side of `sequence`, nearest first, with the stored revision."""
     comparison, direction = (">", "ASC") if after else ("<", "DESC")
     return Query(
         sql="SELECT c.sequence, d.source_revision FROM kg_chunks c "  # nosec B608

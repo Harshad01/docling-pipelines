@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from docpipe.core.operators.graph.domain.read_contract import DocumentId, FactIds
+from docpipe.core.operators.graph.domain.read_contract import ChunkRef, DocumentId, FactIds
 from tests.unit.core.operators.graph.adapters.file.file_world import fresh_call, open_reader, publish_world
 from tests.unit.core.operators.graph.adapters.read_fixtures import (
     ACL_PROTECTED,
@@ -141,7 +141,25 @@ def test_native_pages_come_from_chunk_structure_in_order_without_duplicates(*, t
 
     [fact] = _expand(tmp_path=tmp_path, world=world, entity_id=ACME).items
 
-    assert [entry.pages for entry in fact.evidence] == [(2, 3), None]
+    assert [entry.pages for entry in fact.evidence] == [(3, 2), None]
+
+
+def test_pages_are_not_taken_from_element_provenance(*, tmp_path: Path) -> None:
+    structure = {"pages": [], "elements": [{"ref": "#/texts/0", "provenance": [{"page_no": 4}]}]}
+    world = single_set_world(_document(facts=(SUPPLY,), structures={0: structure}))
+
+    [fact] = _expand(tmp_path=tmp_path, world=world, entity_id=ACME).items
+
+    assert [entry.pages for entry in fact.evidence] == [None, None]
+
+
+def test_evidence_keeps_the_extraction_order_of_the_fact(*, tmp_path: Path) -> None:
+    reversed_fact = FactSpec(fact_id="fact-reversed", chunks=(1, 0), roles=(("supplier", "acme"),))
+    world = single_set_world(_document(facts=(reversed_fact,)))
+
+    [fact] = _expand(tmp_path=tmp_path, world=world, entity_id=ACME).items
+
+    assert [entry.chunk_sequence_number for entry in fact.evidence] == [1, 0]
 
 
 def test_a_fact_whose_chunk_text_moved_is_withheld_and_reports_source_unavailable(*, tmp_path: Path) -> None:
@@ -276,3 +294,54 @@ def test_every_fact_read_in_a_shared_namespace_sees_only_visible_documents(*, tm
         f"fact-supply-{document_id}" for document_id in visible
     )
     assert by_id.reasons == ("unavailable",)
+
+
+WITHHELD_CALLS = {
+    "by-id": ("get_facts", {"selector": FactIds(("fact-supply",))}),
+    "by-document": ("get_facts", {"selector": DocumentId("doc-a")}),
+    "expand": ("expand_entity", {"entity_id": ACME}),
+    "chunk-context": ("get_chunk_context", {"chunks": (ChunkRef(document_id="doc-a", chunk_sequence_number=0),)}),
+}
+
+
+def _unlocated_buyer_world() -> World:
+    entities = (
+        EntitySpec(local_id="acme", name="Acme", chunks=(3,)),
+        EntitySpec(local_id="north", name="Northwind", chunks=(3,), located=False),
+    )
+    fact = FactSpec(fact_id="fact-supply", chunks=(0,), roles=(("supplier", "acme"), ("buyer", "north")))
+    return single_set_world(make_document(document_id="doc-a", texts=TEXTS, entities=entities, facts=(fact,)))
+
+
+def _ghost_buyer_world() -> World:
+    entities = (EntitySpec(local_id="acme", name="Acme", chunks=(3,)),)
+    fact = FactSpec(fact_id="fact-supply", chunks=(0,), roles=(("supplier", "acme"), ("buyer", "ghost")))
+    return single_set_world(make_document(document_id="doc-a", texts=TEXTS, entities=entities, facts=(fact,)))
+
+
+@pytest.mark.parametrize("call", WITHHELD_CALLS)
+@pytest.mark.parametrize(
+    "make_world", [_unlocated_buyer_world, _ghost_buyer_world], ids=["no-visible-id", "unresolved"]
+)
+def test_a_withheld_fact_makes_every_fact_read_incomplete(*, tmp_path: Path, make_world, call: str) -> None:
+    name, arguments = WITHHELD_CALLS[call]
+
+    result = _read(tmp_path=tmp_path, world=make_world(), call=name, **arguments)
+
+    assert [fact for item in result.items for fact in getattr(item, "facts", (item,))] == []
+    assert (result.incomplete, result.reasons) == (True, ("source_unavailable",))
+
+
+def test_a_withheld_fact_beside_a_missing_id_adds_one_source_unavailable(*, tmp_path: Path) -> None:
+    result = _facts(tmp_path=tmp_path, world=_ghost_buyer_world(), selector=FactIds(("fact-supply", "missing")))
+
+    assert (result.items, result.reasons) == ((), ("unavailable", "source_unavailable"))
+
+
+def test_a_fact_with_every_role_resolved_is_returned_complete(*, tmp_path: Path) -> None:
+    world = single_set_world(_document(facts=(SUPPLY,)))
+
+    result = _facts(tmp_path=tmp_path, world=world, selector=FactIds(("fact-supply",)))
+
+    assert [fact.fact_id for fact in result.items] == ["fact-supply"]
+    assert (result.incomplete, result.reasons) == (False, ())

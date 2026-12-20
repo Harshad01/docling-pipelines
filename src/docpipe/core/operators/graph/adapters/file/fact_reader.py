@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+from collections import defaultdict
 from dataclasses import dataclass
 
 from docpipe.core.operators.graph.adapters.file.identity_reader import IdentityReader
@@ -16,10 +17,12 @@ from docpipe.core.operators.graph.domain.identity import LocalKey
 from docpipe.core.operators.graph.domain.read_contract import EntityId, EvidenceEntry, FactRole, GraphFact, GraphId
 from docpipe.core.operators.graph.domain.visible_identity import combine_projections, resolve_required_entity_ids
 
+EvidenceKey = tuple[int, str, int | None, int | None, tuple[str, ...]]
+
 
 @dataclass(frozen=True, kw_only=True)
 class RoleLink:
-    """One role of a fact with the projected ID and group of the entity that fills it."""
+    """One role of a fact with the projected ID and normalized name of the entity that fills it."""
 
     role: str
     entity_id: EntityId
@@ -37,9 +40,10 @@ class FactLinks:
 class FactReader:
     """Turns stored fact rows into facts the caller may cite.
 
-    A fact is withheld, never partly returned, when a role or entity anchor has no projected ID or when
-    the chunk evidence cannot be proved without shifting the order of the evidence entries. Each fact is
-    read once per call, so later uses cost no further rows.
+    A fact is withheld, never partly returned, when a role is unresolved, when a role or entity anchor has
+    no projected ID, or when the chunk evidence cannot be proved without shifting the order of the evidence
+    entries. A withheld fact makes the call incomplete. Each fact is read once per call, so later uses cost
+    no further rows.
     """
 
     def __init__(
@@ -98,6 +102,15 @@ class FactReader:
         )
 
     def _resolve_links(self, *, row: Row) -> FactLinks | None:
+        """Project the IDs of every role and entity anchor, or note why the fact is withheld."""
+        reasons_before = len(self._session.reasons)
+        links = None if json.loads(row["unresolved_roles_json"]) else self._project_links(row=row)
+        if links is None and len(self._session.reasons) == reasons_before:
+            # A read that failed already left its reason. A silent miss means an entity has no visible ID.
+            self._session.note("source_unavailable")
+        return links
+
+    def _project_links(self, *, row: Row) -> FactLinks | None:
         """Project the IDs of every role and entity anchor of a fact."""
         roles = self._session.fetch(body=roles_of_fact(document_id=row["document_id"], fact_id=row["fact_id"]))
         required: list[LocalKey] = [(row["document_id"], role["local_id"]) for role in roles]
@@ -119,24 +132,33 @@ class FactReader:
         return FactLinks(
             roles=tuple(
                 RoleLink(role=role["role"], entity_id=EntityId(entity_id), normalized_name=role["name_key"])
-                for role, entity_id in zip(roles, entity_ids, strict=False)
+                for role, entity_id in zip(roles, entity_ids[: len(roles)], strict=True)
             ),
             anchor_id=anchor_id,
         )
 
     def _evidence(self, *, row: Row) -> tuple[EvidenceEntry, ...] | None:
-        """Proved evidence in stored order. A failed entry may only trail, so no kept index shifts."""
-        entries: list[EvidenceEntry] = []
-        failed = False
+        """Proved evidence in the fact's extraction order. A failed entry may only trail, so no kept index shifts."""
+        stored: dict[EvidenceKey, list[Row]] = defaultdict(list)
         for grounding in self._session.fetch(
             body=groundings_of_fact(document_id=row["document_id"], fact_id=row["fact_id"])
         ):
-            proof = self._sources.proven_chunk(document_id=row["document_id"], sequence=grounding["chunk_sequence"])
+            stored[self._evidence_key(grounding)].append(grounding)
+        entries: list[EvidenceEntry] = []
+        failed = False
+        for original in json.loads(row["evidence_json"]):
+            matches = stored[self._evidence_key(original)]
+            proof = None
+            if matches:
+                proof = self._sources.proven_chunk(document_id=row["document_id"], sequence=original["chunk_sequence"])
+            else:
+                self._session.note("source_unavailable")  # this entry has no located grounding
             if proof is None:
                 failed = True
             elif failed:
                 return None
             else:
+                grounding = matches.pop()
                 entries.append(
                     EvidenceEntry(
                         document_id=row["document_id"],
@@ -152,3 +174,14 @@ class FactReader:
                     )
                 )
         return tuple(entries) or None
+
+    @staticmethod
+    def _evidence_key(row: Row) -> EvidenceKey:
+        """Match a stored grounding to its entry in the fact's `evidence_json`."""
+        return (
+            row["chunk_sequence"],
+            row["quote"],
+            row["quote_start"],
+            row["quote_end"],
+            tuple(json.loads(row["source_refs_json"])),
+        )

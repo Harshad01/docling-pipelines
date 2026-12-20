@@ -56,6 +56,9 @@ class ChunkWalk:
     def _window(self, *, ref: ChunkRef, neighbors: int) -> list[int]:
         """Proved sequences to visit for one seed in ascending order, or none when the seed is not visible."""
         document = self._sources.documents(document_ids=[ref.document_id])[ref.document_id]
+        if document is not None and not document.grants:
+            self._session.note("source_unavailable")
+            return []
         if (
             document is None
             or self._sources.chunk_row(document_id=ref.document_id, sequence=ref.chunk_sequence_number) is None
@@ -74,9 +77,7 @@ class ChunkWalk:
         found: list[int] = []
         for after in (False, True):
             rows = self._session.fetch(
-                body=neighbour_chunks(
-                    document_id=ref.document_id, sequence=ref.chunk_sequence_number, count=neighbors, after=after
-                ),
+                body=neighbour_chunks(document_id=ref.document_id, sequence=ref.chunk_sequence_number, after=after),
                 limit=neighbors,
                 authorized_only=True,
             )

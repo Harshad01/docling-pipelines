@@ -7,10 +7,10 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from typing import Any
 
 from docpipe.core.operators.graph.adapters.file.read_session import ReadSession, Row
 from docpipe.core.operators.graph.adapters.file.read_sql import chunk_by_key, documents_by_id
+from docpipe.core.operators.graph.domain.chunk_pages import pages_from_structure
 from docpipe.core.operators.graph.domain.ports.graph_read import ChunkBindingVerifier
 from docpipe.core.operators.graph.domain.projection import SetGrant
 from docpipe.core.operators.graph.domain.read_contract import SourceGrant
@@ -97,7 +97,7 @@ class SourceReader:
                     document=document,
                     sequence=sequence,
                     source_text=source_text,
-                    pages=_pages_of(structure_json=row["structure_json"]),
+                    pages=pages_from_structure(json.loads(row["structure_json"]) if row["structure_json"] else None),
                     grant=source_grant,
                 )
         return None
@@ -117,12 +117,3 @@ class SourceReader:
         return DocumentInfo(
             document_id=row["document_id"], name=row["name"], source_revision=row["source_revision"], grants=grants
         )
-
-
-def _pages_of(*, structure_json: str | None) -> tuple[int, ...] | None:
-    """Native page numbers recorded for a chunk, in order without duplicates, or None when unknown."""
-    if structure_json is None:
-        return None
-    structure: Any = json.loads(structure_json)
-    page_numbers = sorted({page["page_no"] for page in structure.get("pages") or [] if "page_no" in page})
-    return tuple(page_numbers) or None
