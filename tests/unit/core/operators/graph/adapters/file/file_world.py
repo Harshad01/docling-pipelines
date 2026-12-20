@@ -13,7 +13,7 @@ from docpipe.core.operators.graph.adapters.file.adapter import FileGraphStore
 from docpipe.core.operators.graph.adapters.file.graph_reader import FileGraphReader
 from docpipe.core.operators.graph.application.context_scoring import ContextScorer
 from docpipe.core.operators.graph.application.publisher import DocumentPublisher
-from docpipe.core.operators.graph.domain.models import StageTimers
+from docpipe.core.operators.graph.domain.models import SourceDocument, StageTimers
 from docpipe.core.operators.graph.domain.read_contract import CallDeadline, RecordBudget
 from tests.unit.core.operators.graph.adapters.read_fixtures import NAMESPACE, World
 from tests.unit.operators.storage.graph_store.graph_documents import KeywordEmbedder
@@ -33,10 +33,18 @@ def publish_world(*, world: World, path: Path, order: Sequence[str] | None = Non
 @contextmanager
 def open_reader(*, path: Path) -> Iterator[FileGraphReader]:
     """Open the stored file read-only for one test."""
-    with closing(FileGraphReader.open(storage_path=str(path), namespace=NAMESPACE)) as reader:
+    with closing(FileGraphReader.open(storage_path=str(path))) as reader:
         yield reader
 
 
 def fresh_call(*, budget: int | None = None) -> tuple[CallDeadline, RecordBudget]:
     """Start a full-length deadline and a fresh (or limited) record budget."""
     return CallDeadline.start(), RecordBudget() if budget is None else RecordBudget(limit=budget)
+
+
+def republish(*, world: World, document: SourceDocument, path: Path) -> None:
+    """Replace one stored document through the real writer, as a later revision of its source would."""
+    embedder = KeywordEmbedder(list(world.keywords)) if world.keywords else None
+    with closing(FileGraphStore(storage_path=str(path), namespace=NAMESPACE)) as store:
+        publisher = DocumentPublisher(store=store, scorer=ContextScorer(embedder=embedder, merge_above=world.threshold))
+        publisher.publish(document=document, timers=StageTimers())

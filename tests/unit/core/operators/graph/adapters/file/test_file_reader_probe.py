@@ -17,7 +17,6 @@ from tests.unit.core.operators.graph.adapters.read_fixtures import (
     ACL_UNKNOWN,
     ACL_UNPROTECTED,
     CALLER,
-    NAMESPACE,
     EntitySpec,
     SetSpec,
     World,
@@ -104,7 +103,7 @@ def test_open_never_creates_a_missing_file(*, tmp_path: Path) -> None:
     missing = tmp_path / "absent.duckdb"
 
     with pytest.raises(FileNotFoundError):
-        FileGraphReader.open(storage_path=str(missing), namespace=NAMESPACE)
+        FileGraphReader.open(storage_path=str(missing))
 
     assert not missing.exists()
 

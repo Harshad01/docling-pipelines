@@ -11,7 +11,7 @@ its own adapter, so both backends can be compared on the same cases.
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 
 from docpipe.core.operators.graph.domain.identity import normalize_name
@@ -101,67 +101,70 @@ def make_document(
             source_refs=(),
         )
 
-    chunks = tuple(
-        SourceChunk(
-            sequence=sequence,
-            text=text,
-            start_index=sequence * 100,
-            headings=(),
-            structure=(structures or {}).get(sequence),
-        )
-        for sequence, text in sorted(texts.items())
-    )
     return SourceDocument(
         document_id=document_id,
         name=f"{document_id}.pdf",
         allowed_users=allowed_users,
         source_revision=f"content:{document_id}",
-        chunks=chunks,
+        chunks=tuple(
+            SourceChunk(
+                sequence=sequence,
+                text=text,
+                start_index=sequence * 100,
+                headings=(),
+                structure=(structures or {}).get(sequence),
+            )
+            for sequence, text in sorted(texts.items())
+        ),
         semantic=True,
-        entities=tuple(
-            SourceEntity(
-                entity_id=spec.local_id,
-                name=spec.name,
-                entity_type=spec.entity_type,
-                evidence=tuple(evidence(sequence=sequence, located=spec.located) for sequence in spec.chunks),
-                party_roles=(),
-            )
-            for spec in entities
+        entities=tuple(_source_entity(spec=spec, evidence=evidence) for spec in entities),
+        facts=tuple(_source_fact(spec=spec, document_id=document_id, evidence=evidence) for spec in facts),
+        aliases=tuple(_source_alias(spec=spec, document_id=document_id) for spec in aliases),
+    )
+
+
+def _source_entity(*, spec: EntitySpec, evidence: Callable[..., Evidence]) -> SourceEntity:
+    return SourceEntity(
+        entity_id=spec.local_id,
+        name=spec.name,
+        entity_type=spec.entity_type,
+        evidence=tuple(evidence(sequence=sequence, located=spec.located) for sequence in spec.chunks),
+        party_roles=(),
+    )
+
+
+def _source_fact(*, spec: FactSpec, document_id: str, evidence: Callable[..., Evidence]) -> SourceFact:
+    return SourceFact(
+        fact_id=spec.fact_id,
+        statement=f"{spec.fact_id} statement",
+        predicate=spec.predicate,
+        roles=spec.roles,
+        attributes_json=spec.attributes_json,
+        anchor_kind="entity" if spec.anchor_local_id else "document",
+        anchor_id=spec.anchor_local_id or document_id,
+        sources=("open_llm",),
+        evidence=tuple(evidence(sequence=sequence) for sequence in spec.chunks),
+        disposition=spec.disposition,
+        flag_reasons=() if spec.disposition == DISPOSITION_ACCEPTED else ("flagged",),
+    )
+
+
+def _source_alias(*, spec: AliasSpec, document_id: str) -> SourceAlias:
+    quote = f"{spec.short_name} {spec.full_name}"
+    return SourceAlias(
+        entity_id=spec.local_id,
+        short_name=spec.short_name,
+        full_name=spec.full_name,
+        evidence=Evidence(
+            document_id=document_id,
+            chunk_sequence_number=spec.chunk,
+            quote=quote,
+            quote_start=0,
+            quote_end=len(quote),
+            source_refs=(),
         ),
-        facts=tuple(
-            SourceFact(
-                fact_id=spec.fact_id,
-                statement=f"{spec.fact_id} statement",
-                predicate=spec.predicate,
-                roles=spec.roles,
-                attributes_json=spec.attributes_json,
-                anchor_kind="entity" if spec.anchor_local_id else "document",
-                anchor_id=spec.anchor_local_id or document_id,
-                sources=("open_llm",),
-                evidence=tuple(evidence(sequence=sequence) for sequence in spec.chunks),
-                disposition=spec.disposition,
-                flag_reasons=() if spec.disposition == DISPOSITION_ACCEPTED else ("flagged",),
-            )
-            for spec in facts
-        ),
-        aliases=tuple(
-            SourceAlias(
-                entity_id=spec.local_id,
-                short_name=spec.short_name,
-                full_name=spec.full_name,
-                evidence=Evidence(
-                    document_id=document_id,
-                    chunk_sequence_number=spec.chunk,
-                    quote=f"{spec.short_name} {spec.full_name}",
-                    quote_start=0,
-                    quote_end=len(spec.short_name) + 1 + len(spec.full_name),
-                    source_refs=(),
-                ),
-                disposition=DISPOSITION_ACCEPTED,
-                flag_reasons=(),
-            )
-            for spec in aliases
-        ),
+        disposition=DISPOSITION_ACCEPTED,
+        flag_reasons=(),
     )
 
 
@@ -315,6 +318,34 @@ def mixed_world(*, combination: str) -> World:
     return World(sets=chosen)
 
 
+CHAIN_TEXTS = {
+    0: "Alpha steel supplies Beta.",
+    1: "Beta steel supplies Gamma.",
+    2: "Alpha, Beta and Gamma are named in steel.",
+}
+CHAIN_ENTITIES = (
+    EntitySpec(local_id="alpha", name="Alpha", chunks=(2,)),
+    EntitySpec(local_id="beta", name="Beta", chunks=(2,)),
+    EntitySpec(local_id="gamma", name="Gamma", chunks=(2,)),
+)
+ALPHA_BETA = FactSpec(fact_id="f1", chunks=(0,), roles=(("supplier", "alpha"), ("buyer", "beta")))
+BETA_GAMMA = FactSpec(fact_id="f2", chunks=(1,), roles=(("supplier", "beta"), ("buyer", "gamma")))
+ALPHA = entity_id_of(document_id="doc-open", local_id="alpha", name="Alpha")
+BETA = entity_id_of(document_id="doc-open", local_id="beta", name="Beta")
+GAMMA = entity_id_of(document_id="doc-open", local_id="gamma", name="Gamma")
+
+
+def chain_document(*facts: FactSpec, document_id: str = "doc-open", **kwargs: object) -> SourceDocument:
+    """Alpha, Beta and Gamma in one document, joined by whichever facts the case needs."""
+    return make_document(
+        document_id=document_id,
+        texts=CHAIN_TEXTS,
+        entities=CHAIN_ENTITIES,
+        facts=facts,
+        **kwargs,  # type: ignore[arg-type]
+    )
+
+
 def attributes_with_literal(*, key: str, values: Sequence[str]) -> str:
     """Build an attribute envelope with one literal."""
     return json.dumps({"literals": {key: list(values)}, "time": None, "diagnostics": {}}, separators=(",", ":"))
@@ -325,8 +356,15 @@ __all__ = [
     "ACL_UNKNOWN",
     "ACL_UNPROTECTED",
     "ALL_MIXED_DOCUMENTS",
+    "ALPHA",
+    "ALPHA_BETA",
+    "BETA",
+    "BETA_GAMMA",
     "CALLER",
+    "CHAIN_ENTITIES",
+    "CHAIN_TEXTS",
     "DISPOSITION_FLAGGED",
+    "GAMMA",
     "GRAPH_ID",
     "MIXED_VISIBLE",
     "NAMESPACE",
@@ -337,6 +375,7 @@ __all__ = [
     "SetSpec",
     "World",
     "attributes_with_literal",
+    "chain_document",
     "entity_id_of",
     "make_document",
     "mixed_document",

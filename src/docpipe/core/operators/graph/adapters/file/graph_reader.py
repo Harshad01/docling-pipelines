@@ -57,19 +57,18 @@ class FileGraphReader(GraphReadPort):
     and take no process lock; the writer's transactions keep every read on committed data.
     """
 
-    def __init__(self, *, connection: duckdb.DuckDBPyConnection, namespace: str) -> None:
+    def __init__(self, *, connection: duckdb.DuckDBPyConnection) -> None:
         self._connection = connection
-        self._namespace = namespace
         with suppress(duckdb.CatalogException):  # another reader of the same file registered it already
             connection.create_function(NORMALIZE_FUNCTION, normalize_name, [str], str)
 
     @classmethod
-    def open(cls, *, storage_path: str, namespace: str) -> FileGraphReader:
+    def open(cls, *, storage_path: str) -> FileGraphReader:
         """Open an existing graph file read-only, or raise `FileNotFoundError` without creating it."""
         path = Path(storage_path).expanduser().resolve()
         if not path.is_file():
             raise FileNotFoundError("Graph file does not exist")
-        return cls(connection=duckdb.connect(str(path), read_only=True), namespace=namespace)
+        return cls(connection=duckdb.connect(str(path), read_only=True))
 
     def has_authorized_completed_document(
         self, *, scope: ReadScope, deadline: CallDeadline, budget: RecordBudget

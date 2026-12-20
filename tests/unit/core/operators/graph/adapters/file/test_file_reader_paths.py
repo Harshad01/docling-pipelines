@@ -10,36 +10,26 @@ from tests.unit.core.operators.graph.adapters.file.file_world import fresh_call,
 from tests.unit.core.operators.graph.adapters.read_fixtures import (
     ACL_PROTECTED,
     ACL_UNPROTECTED,
+    ALPHA,
+    ALPHA_BETA,
+    BETA,
+    BETA_GAMMA,
+    CHAIN_ENTITIES,
+    CHAIN_TEXTS,
     DISPOSITION_FLAGGED,
+    GAMMA,
     GRAPH_ID,
     EntitySpec,
     FactSpec,
     SetSpec,
     World,
+    chain_document,
     entity_id_of,
     make_document,
     single_set_world,
 )
 
-ALPHA = entity_id_of(document_id="doc-open", local_id="alpha", name="Alpha")
-BETA = entity_id_of(document_id="doc-open", local_id="beta", name="Beta")
-GAMMA = entity_id_of(document_id="doc-open", local_id="gamma", name="Gamma")
-CHAIN_TEXTS = {
-    0: "Alpha steel supplies Beta.",
-    1: "Beta steel supplies Gamma.",
-    2: "Alpha, Beta and Gamma are named in steel.",
-}
-CHAIN_ENTITIES = (
-    EntitySpec(local_id="alpha", name="Alpha", chunks=(2,)),
-    EntitySpec(local_id="beta", name="Beta", chunks=(2,)),
-    EntitySpec(local_id="gamma", name="Gamma", chunks=(2,)),
-)
-ALPHA_BETA = FactSpec(fact_id="f1", chunks=(0,), roles=(("supplier", "alpha"), ("buyer", "beta")))
-BETA_GAMMA = FactSpec(fact_id="f2", chunks=(1,), roles=(("supplier", "beta"), ("buyer", "gamma")))
-
-
-def _document(*facts: FactSpec, document_id: str = "doc-open", **kwargs):
-    return make_document(document_id=document_id, texts=CHAIN_TEXTS, entities=CHAIN_ENTITIES, facts=facts, **kwargs)
+_document = chain_document
 
 
 def _find_path(*, tmp_path: Path, world: World, start: str, end: str, limit: int = 5, budget: int | None = None):
