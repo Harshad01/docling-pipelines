@@ -22,6 +22,14 @@ ConflictKind = Literal[
 ]
 
 
+DEFAULT_GRAPH_CONNECTION = "default"
+
+
+def effective_graph_connection(connection: str | None) -> str:
+    """Return the connection name a graph derivative selects: omitted or null means ``default``."""
+    return DEFAULT_GRAPH_CONNECTION if connection is None else connection
+
+
 class AclState(StrEnum):
     """Access control state derived from a document set's data card."""
 

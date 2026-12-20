@@ -11,7 +11,11 @@ reported as ``unavailable``.
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from docpipe.core.assets.derivatives.domain.models.derivative import DocumentSetDerivative, GraphStoreDerivative
+from docpipe.core.assets.derivatives.domain.models.derivative import (
+    DocumentSetDerivative,
+    GraphStoreDerivative,
+    effective_graph_connection,
+)
 from docpipe.core.operators.graph.domain.read_contract import ReasonCode
 from docpipe.core.retrieval.application.graph_connections import GraphConnection, GraphConnectionMap
 from docpipe.core.retrieval.domain.embedding_allowlist import EmbeddingAllowlist
@@ -116,7 +120,7 @@ class GraphTargetAdmission:
         *, store: GraphStoreDerivative, connections: GraphConnectionMap, connection_cache: _ConnectionCache
     ) -> GraphConnection | None:
         """Return the store's server connection, resolving each backend and name once."""
-        cache_key = (store.backend, connections.connection_name(connection=store.connection))
+        cache_key = (store.backend, effective_graph_connection(store.connection))
         if cache_key not in connection_cache:
             connection_cache[cache_key] = connections.resolve(backend=store.backend, connection=store.connection)
         return connection_cache[cache_key]

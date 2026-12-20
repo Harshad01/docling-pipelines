@@ -456,6 +456,17 @@ class TestAmbiguousLibraryTarget:
         assert (target.namespace, target.member_set_ids) == ("ns-a", ("set-s",))
         assert not admission.incomplete
 
+    def test_a_shared_set_holding_both_default_spellings_is_one_target(self):
+        admission = admit_library(
+            cards={"set-s": card_with_graph_stores((None, "kb"), ("default", "kb"))},
+            libraries={"lib-1": ["set-s"], "lib-2": ["set-s"]},
+            library_id="lib-1",
+        )
+
+        (target,) = admission.targets
+        assert (target.connection.name, target.namespace, target.member_set_ids) == ("default", "kb", ("set-s",))
+        assert not admission.incomplete
+
     def test_a_non_shared_set_with_two_targets_is_admitted_normally(self):
         admission = admit_library(
             cards={"set-s": card_with_graph_stores(*self.TWO_TARGETS)},

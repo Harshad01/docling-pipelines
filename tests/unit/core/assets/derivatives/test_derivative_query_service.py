@@ -201,6 +201,15 @@ class TestSharedSetGraphAmbiguity:
         assert [store.namespace for store in derivative.graph_stores] == ["ns_a"]
         assert derivative.conflicts == []
 
+    def test_default_connection_spellings_of_one_namespace_are_one_target(self) -> None:
+        card = _card_with_graphs(("neo4j", None, "ns_a"), ("neo4j", "default", "ns_a"))
+        service = _graph_service(card=card, libraries={"lib-1": ["set-s"], "lib-2": ["set-s"]})
+
+        (derivative,) = service.list_for_library(library_id="lib-1")
+
+        assert [store.namespace for store in derivative.graph_stores] == ["ns_a"]
+        assert derivative.conflicts == []
+
     def test_non_shared_set_with_two_targets_returns_both(self) -> None:
         service = _graph_service(card=_card_with_graphs(*_TWO_TARGETS), libraries={"lib-1": ["set-s"], "lib-2": []})
 

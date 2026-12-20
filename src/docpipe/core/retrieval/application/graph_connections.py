@@ -13,12 +13,15 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from docpipe.core.assets.derivatives.domain.models.derivative import (
+    DEFAULT_GRAPH_CONNECTION,
+    effective_graph_connection,
+)
 from docpipe.core.operators.operator_utils import resolve_env_var
 from docpipe.utils.infrastructure.logging import get_logger
 
 logger = get_logger()
 
-DEFAULT_CONNECTION = "default"
 _CONNECTION_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 
 
@@ -37,18 +40,13 @@ class GraphConnectionMap:
     def __init__(self, *, graph_stores: Mapping[str, Any]) -> None:
         self._graph_stores = graph_stores
 
-    @staticmethod
-    def connection_name(*, connection: str | None) -> str:
-        """Return the name a derivative's ``connection`` selects: omitted or null means ``default``."""
-        return DEFAULT_CONNECTION if connection is None else connection
-
     def resolve(self, *, backend: str, connection: str | None) -> GraphConnection | None:
         """Return the mapped connection with credentials expanded, or None when it is unavailable.
 
         An unmapped name never falls back to ``default``. A ``${VAR}`` reference whose variable is
         unset also makes the connection unavailable.
         """
-        name = self.connection_name(connection=connection)
+        name = effective_graph_connection(connection)
         settings = self._named_connections(backend=backend, block=self._graph_stores.get(backend)).get(name)
         if settings is None:
             logger.debug("No graph connection is mapped for backend %s and name %s", backend, name)
@@ -72,7 +70,7 @@ class GraphConnectionMap:
             return {}
         is_mapping = [isinstance(value, Mapping) for value in block.values()]
         if not any(is_mapping):
-            return {DEFAULT_CONNECTION: block}
+            return {DEFAULT_GRAPH_CONNECTION: block}
         names_valid = all(isinstance(name, str) and _CONNECTION_NAME.fullmatch(name) for name in block)
         if not all(is_mapping) or not names_valid:
             logger.warning("Ignoring the graph store configuration of backend %s: it is not valid", backend)

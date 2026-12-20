@@ -17,6 +17,7 @@ from docpipe.core.assets.derivatives.domain.models.derivative import (
     GraphResolutionSpec,
     GraphStoreDerivative,
     VectorStoreDerivative,
+    effective_graph_connection,
 )
 from docpipe.core.assets.document_sets.domain.models.data_card import (
     DataCard,
@@ -318,14 +319,17 @@ class DerivativeResolution:
         *,
         candidates: list[tuple[datetime, GraphStoreDerivative]],
     ) -> tuple[list[GraphStoreDerivative], list[DerivativeConflict]]:
-        """Keep the newest entry per ``(backend, connection, namespace)`` and record setting conflicts."""
+        """Keep the newest entry per ``(backend, effective connection, namespace)`` and record setting conflicts.
+
+        A null and an explicit ``default`` connection select the same server entry, so they are one target.
+        """
         ordered = sorted(candidates, key=lambda item: item[0], reverse=True)
         winners: dict[_StoreKey, GraphStoreDerivative] = {}
         seen_conflicts: set[tuple[_StoreKey, ConflictKind]] = set()
         conflicts: list[DerivativeConflict] = []
 
         for _, store in ordered:
-            key: _StoreKey = (store.backend, store.connection, store.namespace)
+            key: _StoreKey = (store.backend, effective_graph_connection(store.connection), store.namespace)
             winner = winners.get(key)
             if winner is None:
                 winners[key] = store
