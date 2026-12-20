@@ -1,0 +1,162 @@
+# SPDX-FileCopyrightText: The Docling-pipeline Contributors
+# SPDX-License-Identifier: MIT
+
+"""Entity and alias records of one document, built from the admission decisions."""
+
+from collections import Counter, defaultdict
+from dataclasses import dataclass, field
+from typing import Any
+
+from docpipe.core.operators.extract.kg.application.admission import (
+    REASON_ADMISSION_FAILED,
+    AdmissionResult,
+    MentionGroup,
+)
+from docpipe.core.operators.extract.kg.application.text_matching import contains_folded
+from docpipe.core.operators.extract.kg.domain.models import AliasClaim, PartyClaim
+from docpipe.core.operators.extract.kg.domain.results import evidence_record
+from docpipe.core.operators.graph.domain.identity import normalize_name
+from docpipe.core.operators.graph.domain.models import DISPOSITION_ACCEPTED, DISPOSITION_FLAGGED, Evidence
+
+REASON_ALIAS_UNPROVED = "alias_unproved"
+REASON_ALIAS_CONFLICT = "alias_conflict"
+REASON_QUOTE_NOT_FOUND = "quote_not_found"
+# A defined term such as "Lessor" is judged a label by admission; only the other drops make a bad short name.
+_USABLE_SHORT_NAME_DROP = "label"
+
+
+@dataclass
+class EntityIndex:
+    """The admitted entities and aliases of a document, and how source-local references resolve to them."""
+
+    entities: list[dict[str, Any]] = field(default_factory=list)
+    aliases: list[dict[str, Any]] = field(default_factory=list)
+    groups_by_ref: dict[str, MentionGroup] = field(default_factory=dict)
+    surfaces: dict[str, list[str]] = field(default_factory=dict)
+    skipped_names: dict[str, str] = field(default_factory=dict)
+    counts: Counter[str] = field(default_factory=Counter)
+    warnings: list[str] = field(default_factory=list)
+
+    def entity_of(self, *, ref: str) -> MentionGroup | None:
+        """Return the admitted group a source-local reference names, if there is one."""
+        group = self.groups_by_ref.get(ref)
+        return group if group is not None and group.admitted else None
+
+
+def build_entities(
+    *,
+    document_id: str,
+    admission: AdmissionResult,
+    aliases: list[AliasClaim],
+    parties: list[PartyClaim],
+    skipped_names: dict[str, str],
+) -> EntityIndex:
+    """Build entity records for admitted groups, then resolve aliases against them.
+
+    `skipped_names` maps the reference of every mention that was never a candidate (its quote was not found) to its name.
+    """
+    index = EntityIndex(skipped_names=skipped_names)
+    for group in admission.groups:
+        for ref in group.refs:
+            index.groups_by_ref[ref] = group
+    admitted = [group for group in admission.groups if group.admitted]
+    index.counts["admitted_names"] = len(admitted)
+    index.counts["rejected_names"] = sum(1 for group in admission.groups if group.admitted is False)
+    roles = _party_roles(index=index, parties=parties)
+    for group in admitted:
+        index.surfaces[group.entity_id] = [group.name]
+        index.entities.append(_entity_record(group=group, roles=roles[group.entity_id]))
+    _resolve_aliases(index=index, document_id=document_id, claims=aliases, admission=admission)
+    return index
+
+
+def _entity_record(*, group: MentionGroup, roles: dict[str, Evidence | None]) -> dict[str, Any]:
+    """Return an entity record: its mention evidence, then the evidence of its supported party roles."""
+    evidence = list(dict.fromkeys(mention.evidence for mention in group.mentions))
+    evidence += [item for item in roles.values() if item is not None and item not in evidence]
+    return {
+        "entity_id": group.entity_id,
+        "name": group.name,
+        "entity_type": group.entity_type,
+        "evidence": [evidence_record(evidence=item) for item in evidence],
+        "party_roles": list(roles),
+    }
+
+
+def _party_roles(*, index: EntityIndex, parties: list[PartyClaim]) -> dict[str, dict[str, Evidence | None]]:
+    """Keep each role whose own located quote contains the role text. Others are dropped with a warning."""
+    roles: dict[str, dict[str, Evidence | None]] = defaultdict(dict)
+    for party in parties:
+        group = index.entity_of(ref=party.ref)
+        if group is None:
+            continue
+        if party.evidence.located and contains_folded(text=party.evidence.quote, needle=party.role):
+            roles[group.entity_id].setdefault(party.role, party.evidence)
+        else:
+            index.warnings.append(f"party role {party.role!r} of {group.name!r} is not in its quote and was omitted")
+    return roles
+
+
+def _resolve_aliases(
+    *, index: EntityIndex, document_id: str, claims: list[AliasClaim], admission: AdmissionResult
+) -> None:
+    """Resolve every alias claim to an admitted entity, flagging the ones the quote does not prove."""
+    resolved: list[tuple[AliasClaim, MentionGroup | None, list[str]]] = []
+    for claim in claims:
+        group = index.entity_of(ref=claim.ref)
+        reasons = _alias_problems(claim=claim, group=group, admission=admission)
+        if (
+            group is None
+            and index.groups_by_ref.get(claim.ref) is not None
+            and index.groups_by_ref[claim.ref].admitted is None
+        ):
+            reasons.append(REASON_ADMISSION_FAILED)
+        resolved.append((claim, group, reasons))
+    owners: dict[str, set[str]] = defaultdict(set)
+    for claim, group, reasons in resolved:
+        if group is not None and not reasons:
+            owners[normalize_name(claim.short_name)].add(group.entity_id)
+    for claim, group, reasons in resolved:
+        conflicted = len(owners[normalize_name(claim.short_name)]) > 1
+        if conflicted and not reasons:
+            reasons = [REASON_ALIAS_CONFLICT]
+            index.counts["alias_conflicts"] += 1
+        flags = list(dict.fromkeys(reasons))
+        index.aliases.append(
+            {
+                "document_id": document_id,
+                "entity_id": group.entity_id if group is not None else None,
+                "short_name": claim.short_name,
+                "full_name": claim.full_name,
+                "evidence": evidence_record(evidence=claim.evidence),
+                "disposition": DISPOSITION_FLAGGED if flags else DISPOSITION_ACCEPTED,
+                "flag_reasons": flags,
+            }
+        )
+        if group is not None and not flags:
+            index.surfaces[group.entity_id].append(claim.short_name)
+
+
+def _alias_problems(*, claim: AliasClaim, group: MentionGroup | None, admission: AdmissionResult) -> list[str]:
+    """Return why an alias claim cannot link two names. Empty when the quote proves it."""
+    problems = []
+    quote = claim.evidence.quote
+    if not claim.evidence.located:
+        problems.append(REASON_QUOTE_NOT_FOUND)
+    if group is None:
+        problems.append(REASON_ALIAS_UNPROVED)
+    elif normalize_name(claim.full_name) != normalize_name(group.name):
+        problems.append(REASON_ALIAS_UNPROVED)
+    if not (
+        contains_folded(text=quote, needle=claim.short_name) and contains_folded(text=quote, needle=claim.full_name)
+    ):
+        problems.append(REASON_ALIAS_UNPROVED)
+    short = normalize_name(claim.short_name)
+    if short not in admission.short_names:
+        return problems
+    decision = admission.short_names[short]
+    if decision is None:
+        problems.append(REASON_ADMISSION_FAILED)
+    elif not decision.keep and decision.reason != _USABLE_SHORT_NAME_DROP:
+        problems.append(REASON_ALIAS_UNPROVED)
+    return problems
