@@ -342,10 +342,16 @@ class TestAliases:
         alias = rows[0]["kg_aliases"][0]
         assert (alias["disposition"], alias["flag_reasons"]) == ("flagged", ["alias_unproved"])
 
-    def test_a_quoted_name_after_other_words_is_not_an_alias_definition(self):
+    @pytest.mark.parametrize(
+        "quote",
+        [
+            'Acme Holding owns a subsidiary ("Acme Labs").',
+            'Acme Holding, owner of "Acme Labs", approved the sale.',
+        ],
+    )
+    def test_a_quoted_subsidiary_name_is_not_an_alias_definition(self, quote):
         row = lease_row()
-        row["chunked_content"][0]["chunk"] = 'Acme Holding owns a subsidiary ("Acme Labs").'
-        quote = 'Acme Holding owns a subsidiary ("Acme Labs").'
+        row["chunked_content"][0]["chunk"] = quote
         answer = f'ENTITY|e1|4|Acme Holding|company|"{quote}"\nALIAS|e1|4|Acme Labs|Acme Holding|"{quote}"\nNONE|4\nNONE|5\nEND\n'
         port = lease_port(extraction=lambda user: answer, admission=keep_every_name)
 
@@ -461,14 +467,18 @@ class TestHomonyms:
 
 
 class TestPartyRoles:
-    def test_a_role_quote_that_names_another_entity_does_not_make_a_party_role(self):
+    @pytest.mark.parametrize("other_party", ["Beta Ltd", "Alpha Corp Services"])
+    def test_a_role_quote_that_names_another_entity_does_not_make_a_party_role(self, other_party):
         row = lease_row()
-        row["chunked_content"][0]["chunk"] = "Alpha Corp signed. Beta Ltd is the guarantor."
+        quote = f"{other_party} is the guarantor."
+        row["chunked_content"][0]["chunk"] = f"Alpha Corp signed. {quote}"
         answer = (
             'ENTITY|e1|4|Alpha Corp|company|"Alpha Corp signed."\n'
-            'ENTITY|e2|4|Beta Ltd|company|"Beta Ltd is the guarantor."\n'
-            'PARTY|e1|4|guarantor|"Beta Ltd is the guarantor."\n'
-            'PARTY|e2|4|guarantor|"Beta Ltd is the guarantor."\nNONE|4\nNONE|5\nEND\n'
+            f'ENTITY|e2|4|{other_party}|company|"{quote}"\n'
+            f'PARTY|e1|4|guarantor|"{quote}"\n'
+            f'PARTY|e2|4|guarantor|"{quote}"\n'
+            f'FACT|f1|4|guarantor|Alpha Corp is the guarantor.|"{quote}"\n'
+            "ROLE|f1|guarantor|e1\nNONE|5\nEND\n"
         )
         port = lease_port(extraction=lambda user: answer, admission=keep_every_name)
 
@@ -476,9 +486,10 @@ class TestPartyRoles:
 
         assert {entity["name"]: entity["party_roles"] for entity in rows[0]["kg_entities"]} == {
             "Alpha Corp": [],
-            "Beta Ltd": ["guarantor"],
+            other_party: ["guarantor"],
         }
         assert any("Alpha Corp" in warning for warning in metadata["kg_extraction"]["warnings"])
+        assert rows[0]["kg_facts"][0]["flag_reasons"] == ["role_not_in_quote"]
 
 
 class TestEnvelopeKeys:
@@ -787,6 +798,29 @@ class TestFailureHandling:
 
         assert [doc["id"] for doc in metadata["failed_docs"]] == ["invoice.pdf"]
         assert {outcome["status"] for outcome in rows[0]["kg_chunk_status"]} == {"failed"}
+
+    @pytest.mark.parametrize("damage", ["missing_element_ref", "null_table_cells", "null_cell_text"])
+    def test_an_incomplete_structure_record_fails_only_its_document(self, damage):
+        broken = recorded_row(name="invoice.pdf")
+        structures = [chunk["structure"] for chunk in broken["chunked_content"]]
+        if damage == "missing_element_ref":
+            for structure in structures:
+                for element in structure["elements"]:
+                    del element["ref"]
+        else:
+            table = next(table for structure in structures for table in structure["tables"])
+            if damage == "null_table_cells":
+                table["cells"] = None
+            else:
+                table["cells"][0]["text"] = None
+        normal = text_row(document_id="valid", texts=["The next document is intact."])
+
+        port = lease_port(extraction=none_for_every_chunk, table_shape=headed_tables)
+        rows, metadata = run(make_operator(port), broken, normal)
+
+        assert [doc["id"] for doc in metadata["failed_docs"]] == ["invoice.pdf"]
+        assert {outcome["status"] for outcome in rows[0]["kg_chunk_status"]} == {"failed"}
+        assert rows[1]["kg_chunk_status"][0]["status"] == "empty"
 
     def test_two_failed_chunks_among_thirty_fail_only_those_chunks(self):
         def extraction(user):

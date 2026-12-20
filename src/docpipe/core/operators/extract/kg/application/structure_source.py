@@ -121,22 +121,21 @@ def _propose_table(
 ) -> None:
     """Add the row facts of one table, each quoting one span of the chunk that holds its text.
 
-    A row whose cells fit more than one span, in one chunk or across chunks, is withheld and counted. A row that fits
-    none keeps only the cells that occur once in the text after the previous row and not behind another row's text.
+    Identical rows require one span per row. Cell fallback keeps only values that can be assigned to one remaining row.
     """
     label_value = verdict == SHAPE_LABEL_VALUE
     headers = _column_headers(table=header_table or table)
     holders = [texts[sequence] for sequence in table.chunks if sequence in texts]
     rows = _rows(table=table, include_header_rows=label_value)
-    unhandled = Counter(_cell_texts(row=row) for row in rows)
-    table_texts = {text for row in rows for text in _cell_texts(row=row)}
+    unplaced = Counter(_cell_texts(row=row) for row in rows)
+    unplaced_cells = Counter(text for row in rows for text in set(_cell_texts(row=row)))
+    table_texts = set(unplaced_cells)
     holder_index, cursor = 0, 0
     for row in rows:
         if label_value and len(row.cells) < 2:
             continue  # a label without a value states nothing
-        same_rows = unhandled[_cell_texts(row=row)]
-        unhandled[_cell_texts(row=row)] -= 1
-        other_texts = table_texts - set(_cell_texts(row=row))
+        row_texts = _cell_texts(row=row)
+        other_texts = table_texts - set(row_texts)
         spans = _place_row(row=row, holders=holders, first=holder_index, cursor=cursor, other_texts=other_texts)
         if not spans:
             cells = row.cells[1:] if label_value else row.cells
@@ -145,21 +144,26 @@ def _propose_table(
                 if label_value
                 else [_column_key(cell=cell, headers=headers) for cell in cells]
             )
+            unique = [
+                (key, cell) for key, cell in zip(keys, cells, strict=True) if unplaced_cells[cell["text"].strip()] == 1
+            ]
             withheld = _add_cell_facts(
                 document=document,
                 table=table,
-                cells=cells,
-                keys=keys,
+                cells=tuple(cell for _, cell in unique),
+                keys=[key for key, _ in unique],
                 holders=holders,
                 where=(holder_index, cursor),
                 other_texts=other_texts,
                 result=result,
             )
-            result.ambiguous_rows += withheld
+            result.ambiguous_rows += withheld or len(unique) < len(cells)
             continue
-        if len(spans) > same_rows:
+        if len(spans) != unplaced[row_texts]:
             result.ambiguous_rows += 1
             continue
+        unplaced[row_texts] -= 1
+        unplaced_cells.subtract(set(row_texts))
         holder_index, start, cursor = spans[0]
         keys = [_column_key(cell=cell, headers=headers) for cell in row.cells]
         _add_row_fact(

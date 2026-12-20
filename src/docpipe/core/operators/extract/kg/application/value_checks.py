@@ -12,6 +12,10 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
+from functools import cache
+
+from babel.dates import get_month_names
+from babel.localedata import locale_identifiers
 
 PASSED = "passed"
 NOT_IN_QUOTE = "value_not_in_quote"
@@ -25,8 +29,7 @@ _PERCENT_SIGN = "%"
 _PERCENT = "percent"
 _MEASURE = "measure"
 
-# shortcut: English month names only. A day, one other word and a year is an unsupported date and is never checked
-# by its digits; upgrade by adding the month names of the languages in use.
+# shortcut: only English month names are normalized. Recognize other month names so their dates stay uncheckable.
 _MONTHS = {
     name: number
     for number, names in enumerate(
@@ -64,13 +67,12 @@ _DATE_PATTERNS = (
     re.compile(rf"(?<![\w.])(?P<day>\d{{1,2}}){_ORDINAL}[ \-]+{_MONTH}(?![\w])", re.ASCII),
     re.compile(_UNSUPPORTED_DATE),
 )
+_YEAR = re.compile(r"\b[0-9]{4}\b")
 _NUMBER = re.compile(r"(?<!\w)(?P<sign>[-+])?(?P<body>\d+(?:[.,]\d+)*)", re.ASCII)
 _PREFIX_UNIT = re.compile(r"(?:(?P<symbol>[$€£¥₹])|(?P<code>[A-Z]{3}|Rs)\.?) ?$")
-_SUFFIX_UNIT = re.compile(
-    r"(?:/-)?(?P<percent>%)|(?P<attached>[A-Za-z]{1,3})(?![A-Za-z])|(?P<spaced> [A-Za-z]{1,3})(?![A-Za-z])"
-)
+# In "12 in total", "in" is part of a phrase and carries no unit.
+_SUFFIX_UNIT = re.compile(r"(?:/-)?(?P<percent>%)|(?!(?i: in\s+total)\b) ?(?P<word>[A-Za-z]{1,3})(?![A-Za-z])")
 _SCALE = re.compile(r"(?:[KMBkmb]|bn|mn)(?![A-Za-z])|\s(?:thousand|million|billion|trillion|lakhs?|crores?)\b", re.I)
-_SENTENCE_END = re.compile(r"[.!?;](?:\s|$)|\n")
 _CURRENCY_SYMBOLS = "$€£¥₹"
 
 
@@ -80,7 +82,6 @@ class Unit:
 
     kind: str
     token: str
-    attached: bool
 
 
 @dataclass(frozen=True)
@@ -147,8 +148,10 @@ class ValueCheck:
 
 def check_values(*, assertions: Sequence[Assertion], quote: str, evidence_index: int) -> list[ValueCheck]:
     """Check every number and date of the assertions against one quote, with no help from other quotes."""
-    quote_numbers = find_numbers(text=quote)
     quote_dates = find_dates(text=quote)
+    quote_numbers = find_numbers(
+        text=quote, skip=[(date.start, date.end) for date in quote_dates if not date.candidates]
+    )
     checks = []
     for assertion in assertions:
         dates = find_dates(text=assertion.text)
@@ -159,7 +162,7 @@ def check_values(*, assertions: Sequence[Assertion], quote: str, evidence_index:
                 _build_check(kind=KIND_DATE, assertion=assertion, token=date, result=result, index=evidence_index)
             )
         for number in find_numbers(text=assertion.text, skip=covered):
-            result = _check_number(number=number, quote=quote, quote_numbers=quote_numbers)
+            result = _check_number(number=number, quote_numbers=quote_numbers)
             checks.append(
                 _build_check(kind=KIND_NUMBER, assertion=assertion, token=number, result=result, index=evidence_index)
             )
@@ -197,7 +200,8 @@ def find_numbers(*, text: str, skip: Sequence[tuple[int, int]] = ()) -> list[Num
 def find_dates(*, text: str) -> list[DateToken]:
     """Find the dates of a text. A span matched by an earlier pattern is not matched again."""
     found: list[DateToken] = []
-    for pattern in _DATE_PATTERNS:
+    patterns = (*_DATE_PATTERNS, _localized_date_pattern()) if _YEAR.search(text) else _DATE_PATTERNS
+    for pattern in patterns:
         for match in pattern.finditer(text):
             if any(match.start() < token.end and match.end() > token.start for token in found):
                 continue
@@ -210,6 +214,19 @@ def find_dates(*, text: str) -> list[DateToken]:
                 )
             )
     return sorted(found, key=lambda token: token.start)
+
+
+@cache
+def _localized_date_pattern() -> re.Pattern[str]:
+    """Recognize unsupported month-first dates using the base-language CLDR names."""
+    months = {
+        name.casefold()
+        for locale in locale_identifiers()
+        if "_" not in locale
+        for name in get_month_names(locale=locale).values()
+    } - _MONTHS.keys()
+    names = "|".join(re.escape(name) for name in sorted(months, key=lambda name: (-len(name), name)))
+    return re.compile(rf"(?<!\w)(?P<unsupported>(?:{names}) +(?:[0-9]{{1,2}},? +)?[0-9]{{4}})(?!\w)", re.I)
 
 
 def _build_check(
@@ -230,7 +247,7 @@ def _build_check(
     )
 
 
-def _check_number(*, number: NumberToken, quote: str, quote_numbers: Sequence[NumberToken]) -> str:
+def _check_number(*, number: NumberToken, quote_numbers: Sequence[NumberToken]) -> str:
     """Compare one asserted number with the numbers of the quote. A scaled quoted number ("5 million") matches no plain one."""
     if number.candidates is None or number.scaled:
         return UNCHECKABLE
@@ -245,10 +262,10 @@ def _check_number(*, number: NumberToken, quote: str, quote_numbers: Sequence[Nu
         return (
             UNCHECKABLE if any(quoted.scaled or quoted.candidates is None for quoted in quote_numbers) else NOT_IN_QUOTE
         )
-    return _check_unit(unit=number.unit, matches=matches, quote=quote)
+    return _check_unit(unit=number.unit, matches=matches)
 
 
-def _check_unit(*, unit: Unit | None, matches: Sequence[NumberToken], quote: str) -> str:
+def _check_unit(*, unit: Unit | None, matches: Sequence[NumberToken]) -> str:
     """Compare the currency or unit of an asserted number with the units beside its matching quoted numbers."""
     if unit is None:
         return PASSED
@@ -257,20 +274,7 @@ def _check_unit(*, unit: Unit | None, matches: Sequence[NumberToken], quote: str
         return PASSED
     if quoted_units:
         return NOT_IN_QUOTE
-    # A spaced word after a number ("12 in total") passes only if it follows a matching number in the same sentence.
-    if (
-        unit.kind == _MEASURE
-        and not unit.attached
-        and any(unit.token in _words_after(quote=quote, number=m) for m in matches)
-    ):
-        return PASSED
     return UNCHECKABLE
-
-
-def _words_after(*, quote: str, number: NumberToken) -> set[str]:
-    """Return the words that follow a number up to the end of its sentence."""
-    sentence = _SENTENCE_END.split(quote[number.end :], maxsplit=1)[0]
-    return {word.casefold() for word in re.findall(r"\w+", sentence)}
 
 
 def _check_date(*, date: DateToken, quote_dates: Sequence[DateToken]) -> str:
@@ -333,15 +337,15 @@ def _unit_near(*, text: str, start: int, end: int) -> Unit | None:
     """Return the currency or unit written right before or after a number."""
     before = _PREFIX_UNIT.search(text[:start])
     if before:
-        return Unit(kind=_CURRENCY, token=(before.group("symbol") or before.group("code")).lower(), attached=True)
+        return Unit(kind=_CURRENCY, token=(before.group("symbol") or before.group("code")).lower())
     after = _SUFFIX_UNIT.match(text, end)
     if after is None:
         return None
     if after.group("percent"):
-        return Unit(kind=_PERCENT, token=_PERCENT_SIGN, attached=True)
-    word = (after.group("attached") or after.group("spaced")).strip()
+        return Unit(kind=_PERCENT, token=_PERCENT_SIGN)
+    word = after.group("word")
     kind = _CURRENCY if word == "Rs" or (len(word) == 3 and word.isupper()) else _MEASURE
-    return Unit(kind=kind, token=word.lower(), attached=after.group("attached") is not None)
+    return Unit(kind=kind, token=word.lower())
 
 
 def _date_candidates(*, groups: dict[str, str | None]) -> tuple[DateValue, ...]:

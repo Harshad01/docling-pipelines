@@ -122,6 +122,14 @@ class TestRowSpans:
         spans = [(fact.evidence.quote_start, fact.evidence.quote_end) for fact in result.proposals.facts]
         assert spans == [(0, 6), (7, 13)]
 
+    def test_one_span_for_two_identical_rows_cannot_prove_either_row(self):
+        table = hand_table([["Item", "Qty"], ["Pump", "5"], ["Pump", "5"]])
+
+        result, _ = propose(["Pump 5"], table, "headed")
+
+        assert result.proposals.facts == []
+        assert result.ambiguous_rows == 2
+
     def test_a_row_with_two_plausible_spans_emits_nothing_and_is_counted(self):
         table = hand_table([["Item", "Qty"], ["Pump", "5"]])
 
@@ -180,6 +188,14 @@ class TestRowSpans:
         pump_cells = [fact for fact in result.proposals.facts if json.loads(fact.evidence.source_refs[-1])["row"] == 1]
         assert [(fact.statement, fact.chunk_sequence_number) for fact in pump_cells] == [("Pump", 0)]
         assert result.ambiguous_rows == 1
+
+    def test_a_shared_value_cannot_prove_a_cell_when_neither_row_can_be_placed(self):
+        table = hand_table([["Item", "Qty"], ["Pump", "5"], ["Valve", "5"]], chunks=(0, 1))
+
+        result, _ = propose(["Pump 9", "5 Valve"], table, "headed")
+
+        assert all(fact.statement != "5" for fact in result.proposals.facts)
+        assert result.ambiguous_rows == 2
 
     def test_a_row_found_in_two_holder_chunks_is_ambiguous_and_withheld(self):
         table = hand_table([["Item", "Qty"], ["Pump", "5"]], chunks=(0, 1))

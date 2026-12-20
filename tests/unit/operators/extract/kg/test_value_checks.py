@@ -68,6 +68,8 @@ def test_leading_zero_integers_compare_as_exact_digits(asserted, quote, expected
         ("12", "12%", PASSED),
         ("12 in total", "12 pieces in total", PASSED),
         ("5 kg", "5 units are ordered. The label kg is printed separately.", UNCHECKABLE),
+        ("5 kg", "The order contains 5 packages weighing 20 kg.", UNCHECKABLE),
+        ("5 kg", "The order contains 5 packages with the mass listed elsewhere in kg.", UNCHECKABLE),
         ("5", "The order was worth 5 million.", UNCHECKABLE),
         ("5", "5 million units, and 5 spares", PASSED),
     ],
@@ -90,6 +92,8 @@ def test_currency_unit_and_regional_formats(asserted, quote, expected):
         ("6 juin 2024", "6 juin 2024", UNCHECKABLE),
         ("6 de agosto de 2024", "6 de junio de 2024", UNCHECKABLE),
         ("6 d'agost de 2024", "6 d'agost de 2024", UNCHECKABLE),
+        ("La livraison est prévue en août 2024.", "La livraison est prévue en juin 2024.", UNCHECKABLE),
+        ("agosto 6, 2024", "junio 6, 2024", UNCHECKABLE),
     ],
 )
 def test_dates_compare_at_their_stated_precision(asserted, quote, expected):

@@ -105,14 +105,29 @@ def _read_chunk(*, raw: Any) -> SourceChunk:
     if structure is not None and not isinstance(structure, dict):
         msg = "Chunk structure is not a record"
         raise InvalidDocumentError(msg)
-    headings = (structure or {}).get("headings") or ()
+    structure = structure or {}
+    headings = structure.get("headings")
+    if headings is None:
+        headings = ()
     if not isinstance(headings, list | tuple):
         msg = "Chunk headings are not a list"
         raise InvalidDocumentError(msg)
     for key in _STRUCTURE_RECORD_LISTS:
-        entries = (structure or {}).get(key) or ()
+        entries = structure.get(key)
+        if entries is None:
+            continue
         if not isinstance(entries, list | tuple) or not all(isinstance(entry, dict) for entry in entries):
             msg = f"Chunk structure {key} are not a list of records"
+            raise InvalidDocumentError(msg)
+        if key != "pages" and any(not isinstance(entry.get("ref"), str) or not entry["ref"] for entry in entries):
+            msg = f"Chunk structure {key} contain a record without a reference"
+            raise InvalidDocumentError(msg)
+    for table in structure.get("tables") or ():
+        cells = table.get("cells")
+        if not isinstance(cells, list | tuple) or any(
+            not isinstance(cell, dict) or not isinstance(cell.get("text"), str) for cell in cells
+        ):
+            msg = "Chunk structure table cells must be a list of records with text"
             raise InvalidDocumentError(msg)
     return SourceChunk(
         sequence=sequence, text=text, start_index=start_index, headings=tuple(headings), structure=structure or None

@@ -12,7 +12,7 @@ from typing import Any
 
 from docpipe.core.operators.extract.kg.application.admission import REASON_ADMISSION_FAILED
 from docpipe.core.operators.extract.kg.application.entities import REASON_QUOTE_NOT_FOUND, EntityIndex
-from docpipe.core.operators.extract.kg.application.text_matching import collapse_spaces, contains_folded
+from docpipe.core.operators.extract.kg.application.text_matching import contains_folded
 from docpipe.core.operators.extract.kg.application.value_checks import (
     KIND_DATE,
     PASSED,
@@ -147,33 +147,23 @@ def _role_support_problems(*, claim: FactClaim, roles: list[tuple[str, str]], in
     labels swapped between entities that are listed in quote order pass, a swap among later roles passes, and a passive
     restatement of the quote is flagged although it is right. Upgrade with a model check of each role.
     """
-    problems = []
-    quote = claim.evidence.quote
     entity_ids = list(dict.fromkeys(entity_id for _, entity_id in roles))
-    for entity_id in entity_ids:
-        if not any(contains_folded(text=quote, needle=name) for name in index.surfaces[entity_id]):
-            problems.append(REASON_ROLE_NOT_IN_QUOTE)
-            break
-    if len(entity_ids) > 1:
-        in_quote = _order(text=quote, ids=entity_ids, index=index)
-        in_statement = _order(text=claim.statement, ids=entity_ids, index=index)
-        subject_moved = in_quote is not None and in_quote[0] != entity_ids[0]
-        if subject_moved or (in_quote and in_statement and in_quote != in_statement):
-            problems.append(REASON_ROLE_ORDER)
-    return problems
-
-
-def _order(*, text: str, ids: list[str], index: EntityIndex) -> list[str] | None:
-    """Return the entity ids in the order their names first occur in a text, or None when one is absent."""
-    folded = collapse_spaces(text)[0].casefold()
-    positions = {}
-    for entity_id in ids:
-        found = [folded.find(name.casefold()) for name in index.surfaces[entity_id]]
-        found = [position for position in found if position != -1]
-        if not found:
-            return None
-        positions[entity_id] = min(found)
-    return sorted(ids, key=positions.__getitem__)
+    if not entity_ids:
+        return []
+    quote_positions = index.positions_in(text=claim.evidence.quote)
+    if any(entity_id not in quote_positions for entity_id in entity_ids):
+        return [REASON_ROLE_NOT_IN_QUOTE]
+    if len(entity_ids) == 1:
+        return []
+    in_quote = sorted(entity_ids, key=quote_positions.__getitem__)
+    if in_quote[0] != entity_ids[0]:
+        return [REASON_ROLE_ORDER]
+    statement_positions = index.positions_in(text=claim.statement)
+    if all(entity_id in statement_positions for entity_id in entity_ids) and in_quote != sorted(
+        entity_ids, key=statement_positions.__getitem__
+    ):
+        return [REASON_ROLE_ORDER]
+    return []
 
 
 def _schema_problems(*, claim: FactClaim, fields: Sequence[ClassField]) -> list[str]:

@@ -14,6 +14,7 @@ Facts come from two kinds of source, and every proposal from every source goes t
 - **Structure.** Where a chunk carries native Docling structure, code reads table rows, label/value tables and
   checkboxes directly. A row is quoted as one contiguous span of the chunk text. A row whose cells fit more than one
   span, or whose span would run through a cell of another row, is not emitted and is counted in `ambiguous_table_rows`.
+  Repeated rows need one unambiguous span per origin. Cell fallback withholds values shared by unresolved rows.
 - **Model.** The configured model reads the chunk text. Open extraction is the default. When the upstream classifier
   supplies a `document_type` with a class schema that lists fields, those fields guide the model and the facts carry
   `schema_llm` instead of `open_llm` as their source.
@@ -24,8 +25,8 @@ Checks run in code, with no further model call:
   to the model is never quotable.
 - **Numbers and dates.** Every number and date a fact asserts must occur, by value, in each of its quotes. This is a
   check that a value is present. It does not judge whether a quote entails a fact. Month names are read in English
-  only. A date written as a day, another word and a year, such as `6 juin 2024`, is flagged `value_uncheckable` and is
-  never certified by its digits.
+  only. Recognized unsupported month forms such as `6 juin 2024` and `août 2024` are flagged `value_uncheckable`.
+  An explicit unit needs a matching unit beside a matching amount in the quote.
 - **Roles.** Each entity in a role must be named in the quote, directly or through a proved alias. The entity of the
   first role must also be the first role entity the quote names.
 

@@ -6,6 +6,7 @@
 import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
+from functools import cached_property
 from typing import Any
 
 from docpipe.core.operators.extract.kg.application.admission import (
@@ -25,7 +26,7 @@ REASON_QUOTE_NOT_FOUND = "quote_not_found"
 # A defined term such as "Lessor" is judged a label by admission; only the other drops make a bad short name.
 _USABLE_SHORT_NAME_DROP = "label"
 # A short name is defined when the quote sets it off in quotation marks or brackets, right after the full name.
-_PLAIN_WORDS = r"(?:[^\W\d_]+\s+){0,6}"
+_DEFINITION_INTRO = r"hereinafter(?:\s+referred\s+to\s+as)?\s+"
 _DELIMITERS = (
     ('"', '"'),
     ("\u201c", "\u201d"),
@@ -56,6 +57,28 @@ class EntityIndex:
         """Return the admitted group a source-local reference names, if there is one."""
         group = self.groups_by_ref.get(ref)
         return group if group is not None and group.admitted else None
+
+    def positions_in(self, *, text: str) -> dict[str, int]:
+        """Find the first mention of each admitted entity, preferring the longest name at each position."""
+        pattern, names = self._surface_lookup
+        positions: dict[str, int] = {}
+        if pattern is not None:
+            for match in pattern.finditer(normalize_name(text)):
+                for entity_id in names[match.group()]:
+                    positions.setdefault(entity_id, match.start())
+        return positions
+
+    @cached_property
+    def _surface_lookup(self) -> tuple[re.Pattern[str] | None, dict[str, list[str]]]:
+        # Role checks start after all alias surfaces have been resolved.
+        names: dict[str, list[str]] = defaultdict(list)
+        for entity_id, surfaces in self.surfaces.items():
+            for surface in surfaces:
+                names[normalize_name(surface)].append(entity_id)
+        if not names:
+            return None, names
+        alternatives = "|".join(re.escape(name) for name in sorted(names, key=len, reverse=True))
+        return re.compile(rf"(?<!\w)(?:{alternatives})(?!\w)"), names
 
 
 def build_entities(
@@ -112,8 +135,11 @@ def _party_roles(*, index: EntityIndex, parties: list[PartyClaim]) -> dict[str, 
         if group is None:
             continue
         quote = party.evidence.quote
-        names_entity = any(contains_folded(text=quote, needle=name) for name in index.surfaces[group.entity_id])
-        if party.evidence.located and names_entity and contains_folded(text=quote, needle=party.role):
+        if (
+            party.evidence.located
+            and group.entity_id in index.positions_in(text=quote)
+            and contains_folded(text=quote, needle=party.role)
+        ):
             roles[group.entity_id].setdefault(party.role, party.evidence)
         else:
             index.warnings.append(f"party role {party.role!r} of {group.name!r} is not in its quote and was omitted")
@@ -170,10 +196,7 @@ def _alias_problems(*, claim: AliasClaim, group: MentionGroup | None, admission:
         problems.append(REASON_ALIAS_UNPROVED)
     elif normalize_name(claim.full_name) != normalize_name(group.name):
         problems.append(REASON_ALIAS_UNPROVED)
-    if not (
-        contains_folded(text=quote, needle=claim.full_name)
-        and _is_defined(quote=quote, full_name=claim.full_name, short_name=claim.short_name)
-    ):
+    if not _is_defined(quote=quote, full_name=claim.full_name, short_name=claim.short_name):
         problems.append(REASON_ALIAS_UNPROVED)
     short = normalize_name(claim.short_name)
     if short not in admission.short_names:
@@ -187,16 +210,11 @@ def _alias_problems(*, claim: AliasClaim, group: MentionGroup | None, admission:
 
 
 def _is_defined(*, quote: str, full_name: str, short_name: str) -> bool:
-    """Tell whether the quote sets the short name off right after the full name, ignoring case and spacing.
-
-    The short name may follow the full name directly or after a comma or an opening bracket and up to six plain words
-    ("the", "hereinafter referred to as the"). Words between the full name and the bracket ("owns a subsidiary
-    (...)") make a mention, not a definition.
-    """
+    """Recognize a delimited short name directly after the full name or an explicit introductory phrase."""
     full = r"\s+".join(re.escape(word) for word in full_name.split())
     name = r"\s+".join(re.escape(word) for word in short_name.split())
-    lead_in = rf"(?:\s*[,(]\s*{_PLAIN_WORDS}|\s*)"
+    lead_in = rf"\s*(?:\(\s*(?:{_DEFINITION_INTRO})?(?:the\s+)?|,\s*{_DEFINITION_INTRO}(?:the\s+)?|)"
     return any(
-        re.search(rf"{full}{lead_in}{re.escape(a)}\s*{name}\s*{re.escape(b)}", quote, re.IGNORECASE)
+        re.search(rf"(?<!\w){full}{lead_in}{re.escape(a)}\s*{name}\s*{re.escape(b)}", quote, re.IGNORECASE)
         for a, b in _DELIMITERS
     )
