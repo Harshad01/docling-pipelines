@@ -5,9 +5,10 @@
 
 from __future__ import annotations
 
-from docpipe.core.operators.graph.domain.ports.source_chunk_read import SourceChunkReadPort, SourceReadError
+from docpipe.core.operators.graph.domain.ports.source_chunk_read import SourceChunkReadPort, SourceReadError, SourceRow
 from docpipe.core.operators.graph.domain.projection import ACL_PROTECTED, ACL_UNPROTECTED, SetGrant
 from docpipe.core.operators.graph.domain.read_contract import CallDeadline, ReadScope, SourceGrant
+from docpipe.core.retrieval.application.caller_access import caller_is_listed
 
 _KNOWN_ACL_STATES = (ACL_PROTECTED, ACL_UNPROTECTED)
 
@@ -41,20 +42,18 @@ class AttachmentChunkBinding:
         if grant.documents.get(document_id) != source_revision or deadline.expired():
             return None
         try:
-            row = self._reader.read_source_row(set_id=grant.set_id, document_id=document_id, deadline=deadline)
-            if row is None or row.revision != source_revision:
-                return None
-            if grant.acl_state == ACL_PROTECTED and not self._caller_listed(allowed_users=row.allowed_users):
-                return None
-            text = self._reader.read_chunk_text(
+            text = self._reader.read_authorized_chunk(
                 set_id=grant.set_id,
                 document_id=document_id,
                 chunk_sequence_number=chunk_sequence_number,
+                is_authorized=lambda row: self._authorizes(
+                    row=row, acl_state=grant.acl_state, source_revision=source_revision
+                ),
                 deadline=deadline,
             )
         except SourceReadError:
             return None
-        if text != graph_text:
+        if text != graph_text or deadline.expired():
             return None
         return SourceGrant(set_id=grant.set_id, document_id=document_id, source_revision=source_revision), text
 
@@ -83,8 +82,12 @@ class AttachmentChunkBinding:
                 granted.append(proved[0])
         return tuple(granted)
 
-    def _caller_listed(self, *, allowed_users: tuple[str, ...] | None) -> bool:
-        """An empty or missing list denies, and so does a reserved principal even when listed."""
-        if not allowed_users:
+    def _authorizes(self, *, row: SourceRow, acl_state: str, source_revision: str) -> bool:
+        """The row must still hold the proved revision and, when protected, still list the caller."""
+        if row.revision != source_revision:
             return False
-        return self._caller in allowed_users and self._caller not in self._reserved_principals
+        if acl_state != ACL_PROTECTED:
+            return True
+        return caller_is_listed(
+            caller=self._caller, allowed_users=row.allowed_users, reserved_principals=self._reserved_principals
+        )

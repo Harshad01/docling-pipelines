@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -12,8 +14,10 @@ import pyarrow as pa
 import pytest
 
 from docpipe.core.assets.common.domain.models.attachment_ref import AttachmentRef
+from docpipe.core.assets.document_sets.adapters.duckdb import source_reader
 from docpipe.core.assets.document_sets.adapters.duckdb.source_reader import DuckDBSourceReader
 from docpipe.core.operators.graph.domain.ports.library_membership import (
+    MemberDocument,
     MembershipLimitExceededError,
     MembershipUnavailableError,
 )
@@ -22,7 +26,7 @@ from docpipe.core.operators.graph.domain.read_contract import CallDeadline
 from docpipe.storage import StorageFactory
 from docpipe.storage.exceptions import StorageException
 from docpipe.utils.core.memmap_file_utils import write_chunks_to_file
-from tests.unit.core.retrieval.application.fakes import InMemoryAttachments
+from tests.unit.core.retrieval.application.fakes import InMemoryAttachments, expire_now
 
 SET_ID = "set-1"
 TABLE = "docs_one"
@@ -85,6 +89,46 @@ def _deadline(*, remaining: float | None = None) -> CallDeadline:
     return CallDeadline.start(remaining_seconds=remaining)
 
 
+def _list(*, reader: DuckDBSourceReader, users: bool = False, limit: int = 10, deadline: CallDeadline | None = None):
+    return reader.list_revisions(
+        set_id=SET_ID, max_documents=limit, include_allowed_users=users, deadline=deadline or _deadline()
+    )
+
+
+def _read(
+    *,
+    reader: DuckDBSourceReader,
+    document_id: str = "a",
+    sequence: int = 0,
+    allow: Callable[[SourceRow], bool] = lambda row: True,
+    deadline: CallDeadline | None = None,
+) -> str | None:
+    return reader.read_authorized_chunk(
+        set_id=SET_ID,
+        document_id=document_id,
+        chunk_sequence_number=sequence,
+        is_authorized=allow,
+        deadline=deadline or _deadline(),
+    )
+
+
+class _ExpiringStorage:
+    """Delegates to the real storage and expires the deadline once the nth query has returned its rows."""
+
+    def __init__(self, *, inner: Any, deadline: CallDeadline, expire_after_query: int) -> None:
+        self._inner = inner
+        self._deadline = deadline
+        self._expire_after = expire_after_query
+        self._count = 0
+
+    def execute_query(self, *, query: str, params: list[Any] | None = None) -> pa.Table:
+        rows = self._inner.execute_query(query=query, params=params)
+        self._count += 1
+        if self._count == self._expire_after:
+            expire_now(deadline=self._deadline)
+        return rows
+
+
 class TestListRevisions:
     def test_revisions_are_built_from_the_raw_hash(self, storage: Any) -> None:
         _store(
@@ -95,9 +139,9 @@ class TestListRevisions:
             ],
         )
 
-        revisions = _reader(storage=storage).list_revisions(set_id=SET_ID, max_documents=10, deadline=_deadline())
+        revisions = _list(reader=_reader(storage=storage))
 
-        assert revisions == {"a": "content:h1", "b": "content:h2"}
+        assert {key: member.revision for key, member in revisions.items()} == {"a": "content:h1", "b": "content:h2"}
 
     def test_missing_or_blank_hash_gives_no_revision(self, storage: Any) -> None:
         _store(
@@ -108,67 +152,118 @@ class TestListRevisions:
             ],
         )
 
-        revisions = _reader(storage=storage).list_revisions(set_id=SET_ID, max_documents=10, deadline=_deadline())
+        revisions = _list(reader=_reader(storage=storage))
 
-        assert revisions == {"a": None, "b": None}
+        assert {key: member.revision for key, member in revisions.items()} == {"a": None, "b": None}
 
     def test_table_without_hash_column_gives_no_revisions(self, storage: Any) -> None:
         _store(storage=storage, rows=[{"id": "a", "content": "x"}])
 
-        revisions = _reader(storage=storage).list_revisions(set_id=SET_ID, max_documents=10, deadline=_deadline())
+        revisions = _list(reader=_reader(storage=storage))
 
-        assert revisions == {"a": None}
+        assert {key: member.revision for key, member in revisions.items()} == {"a": None}
 
     def test_duplicate_ids_give_no_revision(self) -> None:
-        rows = [{"id": "a", "doc_id_hash": "h1"}, {"id": "a", "doc_id_hash": "h2"}, {"id": "b", "doc_id_hash": "h3"}]
+        rows = [
+            {"id": "a", "doc_id_hash": "h1", "allowed_users": None},
+            {"id": "a", "doc_id_hash": "h2", "allowed_users": None},
+            {"id": "b", "doc_id_hash": "h3", "allowed_users": None},
+        ]
         canned = _CannedStorage(rows=rows, columns=["id", "doc_id_hash"])
 
-        revisions = _reader(storage=canned).list_revisions(set_id=SET_ID, max_documents=10, deadline=_deadline())
+        revisions = _list(reader=_reader(storage=canned))
 
-        assert revisions == {"a": None, "b": "content:h3"}
+        assert {key: member.revision for key, member in revisions.items()} == {"a": None, "b": "content:h3"}
 
-    def test_membership_never_reads_content_or_access_columns(self, storage: Any) -> None:
+    def test_membership_never_reads_content_and_reads_users_only_on_request(self, storage: Any) -> None:
         _store(storage=storage, rows=[_row(doc_id="a", doc_hash="h1", users=["u"], chunks=_inline("secret"))])
         recording = _RecordingStorage(inner=storage)
 
-        _reader(storage=recording).list_revisions(set_id=SET_ID, max_documents=10, deadline=_deadline())
+        without_users = _list(reader=_reader(storage=recording))
+        with_users = _list(reader=_reader(storage=recording), users=True)
 
-        sql = " ".join(recording.queries).lower()
-        assert "chunked_content" not in sql
-        assert "allowed_users" not in sql
-        assert "select *" not in sql
+        assert [query for query in recording.queries if "chunked_content" in query.lower()] == []
+        assert not any("select *" in query.lower() for query in recording.queries)
+        assert 'allowed_users" AS allowed_users' in recording.queries[-1]
+        assert without_users["a"].allowed_users is None
+        assert with_users["a"] == MemberDocument(revision="content:h1", allowed_users=("u",))
+
+    def test_duplicate_ids_have_neither_revision_nor_users(self) -> None:
+        rows = [
+            {"id": "a", "doc_id_hash": "h1", "allowed_users": ["u"]},
+            {"id": "a", "doc_id_hash": "h2", "allowed_users": ["u"]},
+        ]
+        canned = _CannedStorage(rows=rows, columns=["id", "doc_id_hash", "allowed_users"])
+
+        assert _list(reader=_reader(storage=canned), users=True) == {"a": MemberDocument(revision=None)}
+
+    @pytest.mark.parametrize("users", [[1, 2], "not json", {"a": 1}])
+    def test_malformed_users_make_the_inventory_unavailable(self, users: Any) -> None:
+        canned = _CannedStorage(
+            rows=[{"id": "a", "doc_id_hash": "h", "allowed_users": users}],
+            columns=["id", "doc_id_hash", "allowed_users"],
+        )
+
+        with pytest.raises(MembershipUnavailableError):
+            _list(reader=_reader(storage=canned), users=True)
+
+    def test_deadline_that_expires_during_the_last_query_is_unavailable(self, storage: Any) -> None:
+        _store(storage=storage, rows=[_row(doc_id="a", doc_hash="h1", users=None, chunks=_inline("x"))])
+        deadline = _deadline()
+        # Query 1 reads the table's columns; query 2 is the inventory itself.
+        expiring = _ExpiringStorage(inner=storage, deadline=deadline, expire_after_query=2)
+
+        with pytest.raises(MembershipUnavailableError):
+            _list(reader=_reader(storage=expiring), deadline=deadline)
 
     def test_more_documents_than_the_budget_raises_the_limit_error(self, storage: Any) -> None:
         rows = [_row(doc_id=f"d{n}", doc_hash=f"h{n}", users=None, chunks=_inline("x")) for n in range(3)]
         _store(storage=storage, rows=rows)
 
         with pytest.raises(MembershipLimitExceededError):
-            _reader(storage=storage).list_revisions(set_id=SET_ID, max_documents=2, deadline=_deadline())
+            _list(reader=_reader(storage=storage), limit=2)
 
     def test_exactly_the_budget_is_complete(self, storage: Any) -> None:
         rows = [_row(doc_id=f"d{n}", doc_hash=f"h{n}", users=None, chunks=_inline("x")) for n in range(2)]
         _store(storage=storage, rows=rows)
 
-        revisions = _reader(storage=storage).list_revisions(set_id=SET_ID, max_documents=2, deadline=_deadline())
+        revisions = _list(reader=_reader(storage=storage), limit=2)
 
         assert len(revisions) == 2
+
+    def test_count_documents_counts_rows_without_selecting_ids_or_content(self, storage: Any) -> None:
+        rows = [_row(doc_id=f"d{n}", doc_hash=f"h{n}", users=None, chunks=_inline("x")) for n in range(3)]
+        _store(storage=storage, rows=rows)
+        recording = _RecordingStorage(inner=storage)
+
+        count = _reader(storage=recording).count_documents(set_id=SET_ID, deadline=_deadline())
+
+        assert count == 3
+        sql = recording.queries[-1].lower()
+        assert "count(*)" in sql
+        assert "chunked_content" not in sql
+        assert "doc_id_hash" not in sql
+
+    def test_count_of_an_unreadable_set_is_unavailable(self, storage: Any) -> None:
+        with pytest.raises(MembershipUnavailableError):
+            _reader(storage=storage, refs={}).count_documents(set_id=SET_ID, deadline=_deadline())
 
     def test_missing_attachment_is_unavailable(self, storage: Any) -> None:
         reader = _reader(storage=storage, refs={})
 
         with pytest.raises(MembershipUnavailableError):
-            reader.list_revisions(set_id=SET_ID, max_documents=10, deadline=_deadline())
+            _list(reader=reader)
 
     def test_missing_table_is_unavailable(self, storage: Any) -> None:
         with pytest.raises(MembershipUnavailableError):
-            _reader(storage=storage).list_revisions(set_id=SET_ID, max_documents=10, deadline=_deadline())
+            _list(reader=_reader(storage=storage))
 
     def test_expired_deadline_is_unavailable_without_querying(self, storage: Any) -> None:
         _store(storage=storage, rows=[_row(doc_id="a", doc_hash="h1", users=None, chunks=_inline("x"))])
         recording = _RecordingStorage(inner=storage)
 
         with pytest.raises(MembershipUnavailableError):
-            _reader(storage=recording).list_revisions(set_id=SET_ID, max_documents=10, deadline=_deadline(remaining=0))
+            _list(reader=_reader(storage=recording), deadline=_deadline(remaining=0))
 
         assert recording.queries == []
 
@@ -177,7 +272,7 @@ class TestListRevisions:
         reader = _reader(storage=recording, refs={SET_ID: _ref(table='docs"; DROP TABLE x; --')})
 
         with pytest.raises(MembershipUnavailableError):
-            reader.list_revisions(set_id=SET_ID, max_documents=10, deadline=_deadline())
+            _list(reader=reader)
 
         assert recording.queries == []
 
@@ -187,122 +282,83 @@ class TestListRevisions:
                 raise StorageException(message="boom")
 
         with pytest.raises(MembershipUnavailableError):
-            _reader(storage=_Broken()).list_revisions(set_id=SET_ID, max_documents=10, deadline=_deadline())
+            _list(reader=_reader(storage=_Broken()))
 
 
-class TestReadSourceRow:
-    def test_returns_revision_and_current_allowed_users(self, storage: Any) -> None:
-        _store(storage=storage, rows=[_row(doc_id="a", doc_hash="h1", users=["u1", "u2"], chunks=_inline("x"))])
-
-        row = _reader(storage=storage).read_source_row(set_id=SET_ID, document_id="a", deadline=_deadline())
-
-        assert row == SourceRow(revision="content:h1", allowed_users=("u1", "u2"))
-
-    def test_null_users_stay_null(self, storage: Any) -> None:
-        _store(storage=storage, rows=[_row(doc_id="a", doc_hash="h1", users=None, chunks=_inline("x"))])
-
-        row = _reader(storage=storage).read_source_row(set_id=SET_ID, document_id="a", deadline=_deadline())
-
-        assert row == SourceRow(revision="content:h1", allowed_users=None)
-
-    def test_table_without_access_column_has_null_users(self, storage: Any) -> None:
-        _store(storage=storage, rows=[{"id": "a", "doc_id_hash": "h1"}])
-
-        row = _reader(storage=storage).read_source_row(set_id=SET_ID, document_id="a", deadline=_deadline())
-
-        assert row == SourceRow(revision="content:h1", allowed_users=None)
-
-    def test_unknown_id_has_no_row(self, storage: Any) -> None:
-        _store(storage=storage, rows=[_row(doc_id="a", doc_hash="h1", users=None, chunks=_inline("x"))])
-
-        assert _reader(storage=storage).read_source_row(set_id=SET_ID, document_id="zz", deadline=_deadline()) is None
-
-    def test_never_reads_chunk_content(self, storage: Any) -> None:
-        _store(storage=storage, rows=[_row(doc_id="a", doc_hash="h1", users=["u"], chunks=_inline("secret"))])
-        recording = _RecordingStorage(inner=storage)
-
-        _reader(storage=recording).read_source_row(set_id=SET_ID, document_id="a", deadline=_deadline())
-
-        assert "chunked_content" not in " ".join(recording.queries).lower()
-
-    def test_duplicate_rows_are_an_error(self) -> None:
-        rows = [{"doc_id_hash": "h1", "allowed_users": None}, {"doc_id_hash": "h2", "allowed_users": None}]
-        canned = _CannedStorage(rows=rows, columns=["id", "doc_id_hash", "allowed_users"])
-
-        with pytest.raises(SourceReadError):
-            _reader(storage=canned).read_source_row(set_id=SET_ID, document_id="a", deadline=_deadline())
-
-    def test_missing_attachment_is_an_error(self, storage: Any) -> None:
-        with pytest.raises(SourceReadError):
-            _reader(storage=storage, refs={}).read_source_row(set_id=SET_ID, document_id="a", deadline=_deadline())
-
-
-class TestReadChunkText:
+class TestReadAuthorizedChunk:
     def test_reads_the_inline_chunk_at_its_sequence(self, storage: Any) -> None:
         _store(storage=storage, rows=[_row(doc_id="a", doc_hash="h1", users=None, chunks=_inline("zero", "one"))])
 
-        text = _reader(storage=storage).read_chunk_text(
-            set_id=SET_ID, document_id="a", chunk_sequence_number=1, deadline=_deadline()
-        )
-
-        assert text == "one"
+        assert _read(reader=_reader(storage=storage), sequence=1) == "one"
 
     def test_reads_the_chunk_from_a_memmap_reference(self, storage: Any, tmp_path: Path) -> None:
         chunk_file = tmp_path / "a_chunks.bin"
         write_chunks_to_file(chunks_list=_inline("zero", "one"), filepath=str(chunk_file))
-        _store(
-            storage=storage,
-            rows=[_row(doc_id="a", doc_hash="h1", users=None, chunks={"chunks_memmap_file": str(chunk_file)})],
-        )
+        reference = {"chunks_memmap_file": str(chunk_file)}
+        _store(storage=storage, rows=[_row(doc_id="a", doc_hash="h1", users=None, chunks=reference)])
 
-        text = _reader(storage=storage).read_chunk_text(
-            set_id=SET_ID, document_id="a", chunk_sequence_number=0, deadline=_deadline()
-        )
+        assert _read(reader=_reader(storage=storage)) == "zero"
 
-        assert text == "zero"
+    def test_the_guard_sees_the_revision_and_current_users_of_the_same_row(self, storage: Any) -> None:
+        _store(storage=storage, rows=[_row(doc_id="a", doc_hash="h1", users=["u1", "u2"], chunks=_inline("x"))])
+        seen: list[SourceRow] = []
+
+        def allow(row: SourceRow) -> bool:
+            seen.append(row)
+            return True
+
+        _read(reader=_reader(storage=storage), allow=allow)
+
+        assert seen == [SourceRow(revision="content:h1", allowed_users=("u1", "u2"))]
+
+    def test_a_refused_row_returns_nothing_and_its_chunk_file_is_never_opened(
+        self, storage: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        reference = {"chunks_memmap_file": str(tmp_path / "secret.bin")}
+        _store(storage=storage, rows=[_row(doc_id="a", doc_hash="h1", users=None, chunks=reference)])
+        opened: list[str] = []
+        monkeypatch.setattr(source_reader, "yield_chunks_from_file", lambda path: opened.append(path) or iter(()))
+
+        assert _read(reader=_reader(storage=storage), allow=lambda row: False) is None
+        assert opened == []
+
+    def test_one_row_query_serves_the_guard_and_the_text(self, storage: Any) -> None:
+        _store(storage=storage, rows=[_row(doc_id="a", doc_hash="h1", users=None, chunks=_inline("zero"))])
+        recording = _RecordingStorage(inner=storage)
+
+        _read(reader=_reader(storage=recording))
+
+        row_queries = [query for query in recording.queries if '"id" = ?' in query]
+        assert len(row_queries) == 1
+        assert all(column in row_queries[0] for column in ("doc_id_hash", "allowed_users", "chunked_content"))
+
+    def test_unknown_id_has_no_row(self, storage: Any) -> None:
+        _store(storage=storage, rows=[_row(doc_id="a", doc_hash="h1", users=None, chunks=_inline("zero"))])
+
+        assert _read(reader=_reader(storage=storage), document_id="zz") is None
 
     def test_missing_sequence_is_none(self, storage: Any) -> None:
         _store(storage=storage, rows=[_row(doc_id="a", doc_hash="h1", users=None, chunks=_inline("zero"))])
 
-        text = _reader(storage=storage).read_chunk_text(
-            set_id=SET_ID, document_id="a", chunk_sequence_number=5, deadline=_deadline()
-        )
+        assert _read(reader=_reader(storage=storage), sequence=5) is None
 
-        assert text is None
-
-    def test_duplicate_sequence_is_an_error(self, storage: Any) -> None:
-        chunks = [{"chunk": "p", "chunk_sequence_number": 0}, {"chunk": "q", "chunk_sequence_number": 0}]
-        _store(storage=storage, rows=[_row(doc_id="a", doc_hash="h1", users=None, chunks=chunks)])
+    def test_duplicate_rows_are_an_error(self) -> None:
+        rows = [{"doc_id_hash": "h1", "allowed_users": None, "chunked_content": []}] * 2
+        canned = _CannedStorage(rows=rows, columns=["id", "doc_id_hash", "allowed_users", "chunked_content"])
 
         with pytest.raises(SourceReadError):
-            _reader(storage=storage).read_chunk_text(
-                set_id=SET_ID, document_id="a", chunk_sequence_number=0, deadline=_deadline()
-            )
+            _read(reader=_reader(storage=canned))
+
+    def test_missing_attachment_is_an_error(self, storage: Any) -> None:
+        with pytest.raises(SourceReadError):
+            _read(reader=_reader(storage=storage, refs={}))
 
     def test_missing_memmap_file_is_an_error(self, storage: Any, tmp_path: Path) -> None:
         reference = {"chunks_memmap_file": str(tmp_path / "gone.bin")}
         _store(storage=storage, rows=[_row(doc_id="a", doc_hash="h1", users=None, chunks=reference)])
 
         with pytest.raises(SourceReadError):
-            _reader(storage=storage).read_chunk_text(
-                set_id=SET_ID, document_id="a", chunk_sequence_number=0, deadline=_deadline()
-            )
-
-    def test_unknown_document_is_an_error(self, storage: Any) -> None:
-        _store(storage=storage, rows=[_row(doc_id="a", doc_hash="h1", users=None, chunks=_inline("zero"))])
-
-        with pytest.raises(SourceReadError):
-            _reader(storage=storage).read_chunk_text(
-                set_id=SET_ID, document_id="zz", chunk_sequence_number=0, deadline=_deadline()
-            )
-
-    def test_unparseable_chunk_column_is_an_error(self) -> None:
-        canned = _CannedStorage(rows=[{"chunked_content": "not json"}], columns=["id", "chunked_content"])
-
-        with pytest.raises(SourceReadError):
-            _reader(storage=canned).read_chunk_text(
-                set_id=SET_ID, document_id="a", chunk_sequence_number=0, deadline=_deadline()
-            )
+            _read(reader=_reader(storage=storage))
 
     def test_reads_only_the_requested_document(self, storage: Any) -> None:
         rows = [
@@ -312,9 +368,7 @@ class TestReadChunkText:
         _store(storage=storage, rows=rows)
         recording = _RecordingStorage(inner=storage)
 
-        _reader(storage=recording).read_chunk_text(
-            set_id=SET_ID, document_id="a", chunk_sequence_number=0, deadline=_deadline()
-        )
+        _read(reader=_reader(storage=recording))
 
         chunk_queries = [query for query in recording.queries if "chunked_content" in query]
         assert len(chunk_queries) == 1
@@ -325,8 +379,74 @@ class TestReadChunkText:
         recording = _RecordingStorage(inner=storage)
 
         with pytest.raises(SourceReadError):
-            _reader(storage=recording).read_chunk_text(
-                set_id=SET_ID, document_id="a", chunk_sequence_number=0, deadline=_deadline(remaining=0)
-            )
+            _read(reader=_reader(storage=recording), deadline=_deadline(remaining=0))
 
         assert recording.queries == []
+
+    def test_deadline_that_expires_during_the_row_query_is_an_error(self, storage: Any) -> None:
+        _store(storage=storage, rows=[_row(doc_id="a", doc_hash="h1", users=None, chunks=_inline("zero"))])
+        deadline = _deadline()
+        # Query 1 reads the table's columns; query 2 is the row read that holds the text.
+        expiring = _ExpiringStorage(inner=storage, deadline=deadline, expire_after_query=2)
+
+        with pytest.raises(SourceReadError):
+            _read(reader=_reader(storage=expiring), deadline=deadline)
+
+    def test_deadline_that_expires_while_the_chunk_file_is_read_is_an_error(
+        self, storage: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        reference = {"chunks_memmap_file": str(tmp_path / "a_chunks.bin")}
+        _store(storage=storage, rows=[_row(doc_id="a", doc_hash="h1", users=None, chunks=reference)])
+        deadline = _deadline()
+
+        def slow_file(path: str):
+            expire_now(deadline=deadline)
+            yield json.dumps({"chunk": "zero", "chunk_sequence_number": 0})
+
+        monkeypatch.setattr(source_reader, "yield_chunks_from_file", slow_file)
+
+        with pytest.raises(SourceReadError):
+            _read(reader=_reader(storage=storage), deadline=deadline)
+
+
+class TestMalformedStoredChunks:
+    """Stored values with valid syntax but the wrong shape fail like the graph writer's checks, never as TypeError."""
+
+    @staticmethod
+    def _read_stored(*, chunks: Any, users: list[str] | None = None) -> str | None:
+        row = _row(doc_id="a", doc_hash="h1", users=users, chunks=chunks)
+        canned = _CannedStorage(rows=[row], columns=["id", "doc_id_hash", "allowed_users", "chunked_content"])
+        return _read(reader=_reader(storage=canned))
+
+    @pytest.mark.parametrize("path", [7, True, ["x"], {"nested": "x"}, "", None])
+    def test_chunk_file_reference_must_be_a_non_empty_string(self, path: Any) -> None:
+        with pytest.raises(SourceReadError):
+            self._read_stored(chunks={"chunks_memmap_file": path})
+
+    @pytest.mark.parametrize("sequence", [True, False, 0.0, 1.0, "0", None])
+    def test_sequence_number_must_be_a_real_integer(self, sequence: Any) -> None:
+        with pytest.raises(SourceReadError):
+            self._read_stored(chunks=[{"chunk": "zero", "chunk_sequence_number": sequence}])
+
+    @pytest.mark.parametrize(
+        "chunks",
+        [[{"chunk": 5, "chunk_sequence_number": 0}], [{"chunk_sequence_number": 0}], ["plain"], [None], "text", 3],
+    )
+    def test_every_chunk_needs_text_and_an_object_shape(self, chunks: Any) -> None:
+        with pytest.raises(SourceReadError):
+            self._read_stored(chunks=chunks)
+
+    def test_a_duplicate_sequence_anywhere_is_an_error(self) -> None:
+        chunks = [{"chunk": "p", "chunk_sequence_number": 1}, {"chunk": "q", "chunk_sequence_number": 1}]
+
+        with pytest.raises(SourceReadError):
+            self._read_stored(chunks=chunks)
+
+    def test_unparseable_chunk_column_is_an_error(self) -> None:
+        with pytest.raises(SourceReadError):
+            self._read_stored(chunks="not json")
+
+    @pytest.mark.parametrize("users", [[1], [None], "not json"])
+    def test_users_must_be_a_list_of_strings(self, users: Any) -> None:
+        with pytest.raises(SourceReadError):
+            self._read_stored(chunks=_inline("zero"), users=users)

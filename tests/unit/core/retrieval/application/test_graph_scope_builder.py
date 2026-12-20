@@ -25,7 +25,14 @@ from docpipe.core.operators.graph.domain.read_contract import (
 )
 from docpipe.core.retrieval.application.graph_scope_builder import GraphScopeBuilder
 from docpipe.exceptions.docpipe_exceptions import DocpipeException
-from tests.unit.core.retrieval.application.fakes import CALLER, NAMESPACE, FakeDocument, FakeSourceStore
+from tests.unit.core.retrieval.application.fakes import (
+    CALLER,
+    LOCAL_PRINCIPAL,
+    NAMESPACE,
+    FakeDocument,
+    FakeSourceStore,
+    expire_now,
+)
 
 LIBRARY = "library-1"
 
@@ -68,8 +75,12 @@ def _derivative(
     )
 
 
+def _builder(*, resolver: DerivativeResolverPort, membership: FakeSourceStore) -> GraphScopeBuilder:
+    return GraphScopeBuilder(resolver=resolver, membership=membership, reserved_principals=frozenset({LOCAL_PRINCIPAL}))
+
+
 def _build(store: FakeSourceStore, *derivatives: DocumentSetDerivative, deadline: CallDeadline | None = None):
-    builder = GraphScopeBuilder(resolver=_Resolver(derivatives=list(derivatives)), membership=store)
+    builder = _builder(resolver=_Resolver(derivatives=list(derivatives)), membership=store)
     return builder.build(library_id=LIBRARY, caller=CALLER, deadline=deadline or CallDeadline.start())
 
 
@@ -88,7 +99,9 @@ def _only_scope(envelope):
 
 class TestScopeContents:
     def test_each_set_keeps_its_own_acl_state_and_content_revisions_from_the_raw_hash(self) -> None:
-        store = _store(open={"a": "h1"}, prot={"b": "h2", "c": "h3"})
+        store = _store(open={"a": "h1"})
+        for document_id, doc_hash in {"b": "h2", "c": "h3"}.items():
+            store.add(set_id="prot", document_id=document_id, document=FakeDocument(doc_hash, users=(CALLER,)))
 
         envelope = _build(store, _derivative("open"), _derivative("prot", acl=AclState.PROTECTED))
 
@@ -110,6 +123,7 @@ class TestScopeContents:
             ("unk", ACL_UNKNOWN, {}),
         ]
         assert store.inventory_calls == ["open"]
+        assert store.count_calls == ["unk"]
 
     def test_missing_revision_stays_in_the_allowlist_but_is_not_a_candidate(self) -> None:
         store = _store(open={"a": None, "b": "h2"})
@@ -241,7 +255,7 @@ class TestIncompleteInventory:
 
     def test_resolver_failure_makes_graph_unavailable(self) -> None:
         resolver = _Resolver(derivatives=[], error=DocpipeException("no library", status_code=404))
-        builder = GraphScopeBuilder(resolver=resolver, membership=FakeSourceStore())
+        builder = _builder(resolver=resolver, membership=FakeSourceStore())
 
         envelope = builder.build(library_id=LIBRARY, caller=CALLER, deadline=CallDeadline.start())
 
@@ -251,7 +265,7 @@ class TestIncompleteInventory:
     def test_slow_resolution_that_uses_up_the_deadline_makes_graph_unavailable_without_reads(self) -> None:
         store = _store(a={"d1": "h1"})
         resolver = _Resolver(derivatives=[_derivative("a")], delay=0.05)
-        builder = GraphScopeBuilder(resolver=resolver, membership=store)
+        builder = _builder(resolver=resolver, membership=store)
 
         envelope = builder.build(library_id=LIBRARY, caller=CALLER, deadline=CallDeadline.start(remaining_seconds=0.01))
 
@@ -282,10 +296,9 @@ class TestLibrarySizeBound:
         assert sum(len(grant.documents) for grant in _only_scope(envelope).grants) == MAX_LIBRARY_DOCUMENTS
 
     def test_one_document_over_the_bound_makes_every_target_unavailable(self) -> None:
-        per_set = MAX_LIBRARY_DOCUMENTS // 2
         sets = {
-            "a": {f"a{m}": f"h{m}" for m in range(per_set)},
-            "b": {f"b{m}": f"h{m}" for m in range(per_set + 1)},
+            "a": {f"a{m}": f"h{m}" for m in range(MAX_LIBRARY_DOCUMENTS // 2)},
+            "b": {f"b{m}": f"h{m}" for m in range(MAX_LIBRARY_DOCUMENTS // 2)},
             "c": {"c0": "h"},
         }
         derivatives = [_derivative("a"), _derivative("b"), _derivative("c", stores=[_graph(namespace="other-ns")])]
@@ -294,3 +307,125 @@ class TestLibrarySizeBound:
 
         assert envelope.items == ()
         assert envelope.reasons == ("unavailable",)
+
+    @pytest.mark.parametrize("big_acl", [AclState.UNPROTECTED, AclState.UNKNOWN])
+    @pytest.mark.parametrize("big_stores", [[], [_graph(retrievable=False)]])
+    def test_a_member_without_graph_contribution_still_counts_toward_the_bound(
+        self, big_acl: AclState, big_stores: list[GraphStoreDerivative]
+    ) -> None:
+        sets = {"big": {f"b{m}": f"h{m}" for m in range(MAX_LIBRARY_DOCUMENTS)}, "graph": {"g0": "h"}}
+        derivatives = [_derivative("big", acl=big_acl, stores=big_stores), _derivative("graph")]
+
+        envelope = _build(_store(**sets), *derivatives)
+
+        assert envelope.items == ()
+        assert envelope.reasons == ("unavailable",)
+
+    def test_the_uncounted_member_after_the_graph_set_also_breaks_the_bound(self) -> None:
+        sets = {"graph": {"g0": "h"}, "big": {f"b{m}": f"h{m}" for m in range(MAX_LIBRARY_DOCUMENTS)}}
+        derivatives = [_derivative("graph"), _derivative("big", stores=[])]
+
+        assert _build(_store(**sets), *derivatives).items == ()
+
+    def test_exactly_the_bound_across_graph_and_non_graph_members_is_available(self) -> None:
+        sets = {"big": {f"b{m}": f"h{m}" for m in range(MAX_LIBRARY_DOCUMENTS - 1)}, "graph": {"g0": "h"}}
+        derivatives = [_derivative("big", stores=[]), _derivative("graph")]
+
+        envelope = _build(_store(**sets), *derivatives)
+
+        assert not envelope.incomplete
+        assert set(_only_scope(envelope).grants[0].documents) == {"g0"}
+
+    def test_an_unreadable_member_without_graph_does_not_hide_the_graph_target(self) -> None:
+        store = _store(graph={"g0": "h"})
+        derivatives = [_derivative("missing", stores=[]), _derivative("graph")]
+
+        envelope = _build(store, *derivatives)
+
+        assert not envelope.incomplete
+        assert store.count_calls == ["missing"]
+
+
+class TestDeadlineDuringReads:
+    def test_deadline_that_expires_during_the_last_inventory_makes_every_target_unavailable(self) -> None:
+        store = _store(a={"d1": "h1"}, b={"d2": "h2"})
+        deadline = CallDeadline.start()
+        store.on_read = lambda: expire_now(deadline=deadline) if store.inventory_calls[-1:] == ["b"] else None
+
+        envelope = _build(store, _derivative("a"), _derivative("b"), deadline=deadline)
+
+        assert store.inventory_calls == ["a", "b"]
+        assert envelope.items == ()
+        assert envelope.reasons == ("unavailable",)
+
+    def test_deadline_that_expires_during_a_count_makes_every_target_unavailable(self) -> None:
+        store = _store(a={"d1": "h1"}, none={"d2": "h2"})
+        deadline = CallDeadline.start()
+        store.on_read = lambda: expire_now(deadline=deadline) if store.count_calls else None
+
+        envelope = _build(store, _derivative("a"), _derivative("none", stores=[]), deadline=deadline)
+
+        assert envelope.items == ()
+        assert envelope.reasons == ("unavailable",)
+
+
+class TestCallerPrefilteredScope:
+    @staticmethod
+    def _protected_scope(**documents: FakeDocument):
+        store = FakeSourceStore()
+        for document_id, document in documents.items():
+            store.add(set_id="prot", document_id=document_id, document=document)
+        envelope = _build(store, _derivative("prot", acl=AclState.PROTECTED))
+        return store, _only_scope(envelope)
+
+    def test_protected_set_lists_only_documents_that_name_the_caller(self) -> None:
+        _, scope = self._protected_scope(
+            listed=FakeDocument("h1", users=(CALLER, "other")),
+            other=FakeDocument("h2", users=("other",)),
+            empty=FakeDocument("h3", users=()),
+            unset=FakeDocument("h4", users=None),
+        )
+
+        assert dict(scope.grants[0].documents) == {"listed": "content:h1"}
+
+    def test_reserved_principal_is_denied_even_when_listed(self) -> None:
+        store = FakeSourceStore()
+        store.add(set_id="prot", document_id="d", document=FakeDocument("h", users=(LOCAL_PRINCIPAL,)))
+        builder = _builder(
+            resolver=_Resolver(derivatives=[_derivative("prot", acl=AclState.PROTECTED)]), membership=store
+        )
+
+        envelope = builder.build(library_id=LIBRARY, caller=LOCAL_PRINCIPAL, deadline=CallDeadline.start())
+
+        assert dict(_only_scope(envelope).grants[0].documents) == {}
+
+    def test_open_set_keeps_every_document_whatever_its_users(self) -> None:
+        store = _store(open={"a": "h1"})
+        store.sets["open"]["a"] = FakeDocument("h1", users=("other",))
+
+        scope = _only_scope(_build(store, _derivative("open")))
+
+        assert dict(scope.grants[0].documents) == {"a": "content:h1"}
+
+    def test_protected_document_without_a_revision_is_dropped_when_the_caller_is_not_listed(self) -> None:
+        _, scope = self._protected_scope(
+            listed=FakeDocument(None, users=(CALLER,)), hidden=FakeDocument(None, users=())
+        )
+
+        assert dict(scope.grants[0].documents) == {"listed": None}
+
+    def test_users_are_requested_only_for_protected_sets(self) -> None:
+        store = _store(open={"a": "h1"}, prot={"b": "h2"})
+
+        _build(store, _derivative("open"), _derivative("prot", acl=AclState.PROTECTED))
+
+        assert store.users_requested == {"open": False, "prot": True}
+
+    def test_revoked_caller_is_dropped_from_the_next_scope_build(self) -> None:
+        store, first = self._protected_scope(a=FakeDocument("h1", users=(CALLER,)))
+        store.sets["prot"]["a"] = FakeDocument("h1", users=("other",))
+
+        second = _only_scope(_build(store, _derivative("prot", acl=AclState.PROTECTED)))
+
+        assert dict(first.grants[0].documents) == {"a": "content:h1"}
+        assert dict(second.grants[0].documents) == {}

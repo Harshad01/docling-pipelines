@@ -11,8 +11,8 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterable, Iterator
-from typing import Any, NoReturn
+from collections.abc import Callable, Iterable, Iterator
+from typing import Any
 
 from docpipe.core.assets.common.domain.ports.attachment_repository import AttachmentRepository
 from docpipe.core.constants.constants import DocpipeConstants
@@ -20,6 +20,7 @@ from docpipe.core.constants.operator_constants import OperatorConstants
 from docpipe.core.operators.graph.domain.models import CONTENT_REVISION_PREFIX
 from docpipe.core.operators.graph.domain.ports.library_membership import (
     LibraryMembershipPort,
+    MemberDocument,
     MembershipLimitExceededError,
     MembershipUnavailableError,
 )
@@ -51,45 +52,72 @@ class DuckDBSourceReader(LibraryMembershipPort, SourceChunkReadPort):
         self._storage = table_storage
         self._attachments = attachment_repository
 
-    def list_revisions(self, *, set_id: str, max_documents: int, deadline: CallDeadline) -> dict[str, str | None]:
-        """Select only ``id`` and ``doc_id_hash``; one extra row detects that the budget is exceeded."""
+    def list_revisions(
+        self, *, set_id: str, max_documents: int, include_allowed_users: bool, deadline: CallDeadline
+    ) -> dict[str, MemberDocument]:
+        """Select only ``id``, ``doc_id_hash`` and, on request, ``allowed_users``; one extra row detects overage."""
         try:
             table, columns = self._open(set_id=set_id, deadline=deadline)
             hash_column = self._column_or_null(columns=columns, name=_HASH_COLUMN)
+            users_column = (
+                self._column_or_null(columns=columns, name=_USERS_COLUMN) if include_allowed_users else "NULL"
+            )
             rows = self._query(
-                query=f'SELECT "id", {hash_column} AS doc_id_hash FROM "{table}" ORDER BY "id" LIMIT ?',  # nosec B608
+                query=(
+                    f'SELECT "id", {hash_column} AS doc_id_hash, {users_column} AS allowed_users '  # nosec B608
+                    f'FROM "{table}" ORDER BY "id" LIMIT ?'
+                ),
                 params=[max_documents + 1],
+                deadline=deadline,
+            )
+            if len(rows) > max_documents:
+                raise MembershipLimitExceededError("document set holds more documents than the remaining budget")
+            return self._members(rows=rows)
+        except (_AttachmentUnreadableError, ValueError) as error:
+            raise MembershipUnavailableError("document set attachment cannot be read") from error
+
+    def count_documents(self, *, set_id: str, deadline: CallDeadline) -> int:
+        """Count the rows of the attachment table; no ID, hash or content column is selected."""
+        try:
+            table, _ = self._open(set_id=set_id, deadline=deadline)
+            rows = self._query(
+                query=f'SELECT COUNT(*) AS document_count FROM "{table}"',  # nosec B608 - name is validated
+                params=[],
                 deadline=deadline,
             )
         except _AttachmentUnreadableError as error:
             raise MembershipUnavailableError("document set attachment cannot be read") from error
-        if len(rows) > max_documents:
-            raise MembershipLimitExceededError("document set holds more documents than the remaining budget")
-        return self._revisions(rows=rows)
+        return int(rows[0]["document_count"])
 
-    def read_source_row(self, *, set_id: str, document_id: str, deadline: CallDeadline) -> SourceRow | None:
-        """Read the revision and current ``allowed_users`` of one document, never its chunks."""
+    def read_authorized_chunk(
+        self,
+        *,
+        set_id: str,
+        document_id: str,
+        chunk_sequence_number: int,
+        is_authorized: Callable[[SourceRow], bool],
+        deadline: CallDeadline,
+    ) -> str | None:
+        """Select one row, let ``is_authorized`` judge its revision and users, then resolve its chunks.
+
+        The chunk column of a refused row is never parsed and its chunk file is never opened.
+        """
         try:
             rows = self._select_document(
-                set_id=set_id, document_id=document_id, wanted=(_HASH_COLUMN, _USERS_COLUMN), deadline=deadline
+                set_id=set_id,
+                document_id=document_id,
+                wanted=(_HASH_COLUMN, _USERS_COLUMN, _CHUNKS_COLUMN),
+                deadline=deadline,
             )
             if len(rows) > 1:
-                self._unreadable("document has more than one attachment row")
-            return self._source_row(row=rows[0]) if rows else None
-        except (_AttachmentUnreadableError, ValueError) as error:
-            raise SourceReadError("attachment row cannot be read") from error
-
-    def read_chunk_text(
-        self, *, set_id: str, document_id: str, chunk_sequence_number: int, deadline: CallDeadline
-    ) -> str | None:
-        """Load the chunk list of one document only and return the text at ``chunk_sequence_number``."""
-        try:
-            rows = self._select_document(
-                set_id=set_id, document_id=document_id, wanted=(_CHUNKS_COLUMN,), deadline=deadline
-            )
-            if len(rows) != 1:
-                self._unreadable("document has no unique attachment row")
-            return self._chunk_text(chunks=self._chunks(value=rows[0][_CHUNKS_COLUMN]), sequence=chunk_sequence_number)
+                raise _AttachmentUnreadableError("document has more than one attachment row")
+            if not rows or not is_authorized(self._source_row(row=rows[0])):
+                return None
+            chunks = self._chunks(value=rows[0][_CHUNKS_COLUMN], deadline=deadline)
+            text = self._chunk_text(chunks=chunks, sequence=chunk_sequence_number)
+            if deadline.expired():
+                raise _AttachmentUnreadableError("deadline reached")
+            return text
         except (_AttachmentUnreadableError, OSError, ValueError) as error:
             raise SourceReadError("attachment chunk cannot be read") from error
 
@@ -101,7 +129,7 @@ class DuckDBSourceReader(LibraryMembershipPort, SourceChunkReadPort):
             raise _AttachmentUnreadableError("attachment lookup failed") from error
         table = None if reference is None else reference.details.get("table_name")
         if not isinstance(table, str) or not _TABLE_NAME.match(table):
-            self._unreadable("attachment has no usable table")
+            raise _AttachmentUnreadableError("attachment has no usable table")
         rows = self._query(
             query="SELECT column_name FROM information_schema.columns WHERE table_name = ?",
             params=[table],
@@ -109,7 +137,7 @@ class DuckDBSourceReader(LibraryMembershipPort, SourceChunkReadPort):
         )
         columns = {row["column_name"] for row in rows}
         if _ID_COLUMN not in columns:
-            self._unreadable("attachment table does not exist or has no id column")
+            raise _AttachmentUnreadableError("attachment table does not exist or has no id column")
         return table, columns
 
     def _select_document(
@@ -125,18 +153,16 @@ class DuckDBSourceReader(LibraryMembershipPort, SourceChunkReadPort):
         )
 
     def _query(self, *, query: str, params: list[Any], deadline: CallDeadline) -> list[dict[str, Any]]:
-        """Run one read query, refusing to start once the call deadline is reached."""
+        """Run one read query; the deadline must hold before it starts and after its rows arrive."""
         if deadline.expired():
-            self._unreadable("deadline reached")
+            raise _AttachmentUnreadableError("deadline reached")
         try:
-            return self._storage.execute_query(query=query, params=params).to_pylist()
+            rows = self._storage.execute_query(query=query, params=params).to_pylist()
         except DocpipeException as error:
             raise _AttachmentUnreadableError("storage query failed") from error
-
-    @staticmethod
-    def _unreadable(reason: str) -> NoReturn:
-        """Fail with the internal error that the public methods translate into their port error."""
-        raise _AttachmentUnreadableError(reason)
+        if deadline.expired():
+            raise _AttachmentUnreadableError("deadline reached")
+        return rows
 
     @staticmethod
     def _column_or_null(*, columns: Iterable[str], name: str) -> str:
@@ -151,28 +177,38 @@ class DuckDBSourceReader(LibraryMembershipPort, SourceChunkReadPort):
         return None
 
     @staticmethod
-    def _revisions(*, rows: list[dict[str, Any]]) -> dict[str, str | None]:
-        """Map IDs to revisions; an ID that appears twice has no provable revision."""
-        revisions: dict[str, str | None] = {}
+    def _members(*, rows: list[dict[str, Any]]) -> dict[str, MemberDocument]:
+        """Map IDs to member data; an ID that appears twice has no provable revision and no users."""
+        members: dict[str, MemberDocument] = {}
         repeated: set[str] = set()
         for row in rows:
             document_id = row["id"]
             if document_id is None:
                 continue
-            if document_id in revisions:
+            if document_id in members:
                 repeated.add(document_id)
-            revisions[document_id] = DuckDBSourceReader._revision(doc_hash=row["doc_id_hash"])
-        return {key: None if key in repeated else value for key, value in revisions.items()}
+            members[document_id] = MemberDocument(
+                revision=DuckDBSourceReader._revision(doc_hash=row["doc_id_hash"]),
+                allowed_users=DuckDBSourceReader._users(value=row["allowed_users"]),
+            )
+        return {key: MemberDocument(revision=None) if key in repeated else value for key, value in members.items()}
+
+    @staticmethod
+    def _users(*, value: Any) -> tuple[str, ...] | None:
+        """Parse a stored ``allowed_users`` value; anything but a list of strings is malformed."""
+        users = DuckDBSourceReader._json_value(value=value)
+        if users is None:
+            return None
+        if not isinstance(users, list) or not all(isinstance(user, str) for user in users):
+            raise ValueError("allowed_users is not a list of strings")
+        return tuple(users)
 
     @staticmethod
     def _source_row(*, row: dict[str, Any]) -> SourceRow:
         """Convert one selected row into its revision and ``allowed_users`` tuple."""
-        users = DuckDBSourceReader._json_value(value=row[_USERS_COLUMN])
-        if users is not None and not isinstance(users, list):
-            raise ValueError("allowed_users is not a list")
         return SourceRow(
             revision=DuckDBSourceReader._revision(doc_hash=row[_HASH_COLUMN]),
-            allowed_users=None if users is None else tuple(str(user) for user in users),
+            allowed_users=DuckDBSourceReader._users(value=row[_USERS_COLUMN]),
         )
 
     @staticmethod
@@ -181,27 +217,41 @@ class DuckDBSourceReader(LibraryMembershipPort, SourceChunkReadPort):
         return json.loads(value) if isinstance(value, str) else value
 
     @staticmethod
-    def _chunks(*, value: Any) -> Iterator[Any]:
+    def _chunks(*, value: Any, deadline: CallDeadline) -> Iterator[Any]:
         """Iterate the stored chunks, inline or from the chunk file the row points to."""
         parsed = DuckDBSourceReader._json_value(value=value)
         if isinstance(parsed, dict):
             path = parsed.get(DocpipeConstants.CHUNKS_MEMMAP_FILE)
-            if not path:
+            if not isinstance(path, str) or not path:
                 raise ValueError("chunk reference has no file path")
-            return (json.loads(serialized) for serialized in yield_chunks_from_file(path))
+            return DuckDBSourceReader._file_chunks(path=path, deadline=deadline)
         if isinstance(parsed, list):
             return iter(parsed)
         raise ValueError("row has no chunks")
 
     @staticmethod
+    def _file_chunks(*, path: str, deadline: CallDeadline) -> Iterator[Any]:
+        """Yield the chunks of a chunk file, stopping at the deadline instead of finishing the file."""
+        for serialized in yield_chunks_from_file(path):
+            if deadline.expired():
+                raise _AttachmentUnreadableError("deadline reached")
+            yield json.loads(serialized)
+
+    @staticmethod
     def _chunk_text(*, chunks: Iterator[Any], sequence: int) -> str | None:
-        """Return the text of the one chunk with ``sequence``; two chunks with it are ambiguous."""
-        matches = [
-            chunk
-            for chunk in chunks
-            if isinstance(chunk, dict) and chunk.get(OperatorConstants.Columns.CHUNK_SEQUENCE_NUMBER) == sequence
-        ]
-        if len(matches) > 1:
-            raise ValueError("chunk sequence is not unique")
-        text = matches[0].get(OperatorConstants.Columns.CHUNK) if matches else None
-        return text if isinstance(text, str) else None
+        """Return the text of the chunk with ``sequence``; every chunk must be well-formed like the writer's."""
+        seen: set[int] = set()
+        found: str | None = None
+        for chunk in chunks:
+            if not isinstance(chunk, dict):
+                raise ValueError("chunk is not an object")
+            number = chunk.get(OperatorConstants.Columns.CHUNK_SEQUENCE_NUMBER)
+            text = chunk.get(OperatorConstants.Columns.CHUNK)
+            if isinstance(number, bool) or not isinstance(number, int) or not isinstance(text, str):
+                raise ValueError("chunk has no text or integer sequence number")
+            if number in seen:
+                raise ValueError("chunk sequence is not unique")
+            seen.add(number)
+            if number == sequence:
+                found = text
+        return found

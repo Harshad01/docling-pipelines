@@ -12,6 +12,7 @@ from docpipe.core.assets.derivatives.domain.models.derivative import AclState, D
 from docpipe.core.assets.derivatives.domain.ports.derivative_resolver import DerivativeResolverPort
 from docpipe.core.operators.graph.domain.ports.library_membership import (
     LibraryMembershipPort,
+    MemberDocument,
     MembershipLimitExceededError,
     MembershipUnavailableError,
 )
@@ -23,6 +24,7 @@ from docpipe.core.operators.graph.domain.read_contract import (
     ReadEnvelope,
     ReadScope,
 )
+from docpipe.core.retrieval.application.caller_access import caller_is_listed
 from docpipe.exceptions.docpipe_exceptions import DocpipeException
 
 DEFAULT_CONNECTION = "default"
@@ -49,13 +51,22 @@ class GraphTargetScope:
 class GraphScopeBuilder:
     """Resolves a library's graph targets and attaches each contributing set's ACL state and revisions.
 
+    The scope is prefiltered for the caller: a protected set lists only the documents whose current
+    attachment names the caller. The size bound counts every document of every member set, graph or not.
     An incomplete inventory of any contributing set removes that whole target, and a library over the
-    interim size bound or past the deadline removes every target. A partial inventory is never used.
+    bound or past the deadline removes every target. A partial inventory is never used.
     """
 
-    def __init__(self, *, resolver: DerivativeResolverPort, membership: LibraryMembershipPort) -> None:
+    def __init__(
+        self,
+        *,
+        resolver: DerivativeResolverPort,
+        membership: LibraryMembershipPort,
+        reserved_principals: frozenset[str],
+    ) -> None:
         self._resolver = resolver
         self._membership = membership
+        self._reserved_principals = reserved_principals
 
     def build(self, *, library_id: str, caller: str, deadline: CallDeadline) -> ReadEnvelope[GraphTargetScope]:
         """Return the available targets; ``unavailable`` marks the result incomplete when any target is withheld."""
@@ -65,13 +76,19 @@ class GraphScopeBuilder:
             return self._unavailable()
         if len(derivatives) > MAX_LIBRARY_SETS or deadline.expired():
             return self._unavailable()
+        if any(derivative.document_set_id is None for derivative in derivatives):
+            raise ValueError("resolver returned a derivative without a document set id")
         targets = self._group_targets(derivatives=derivatives)
         try:
-            revisions, failed_sets = self._read_inventories(targets=targets, deadline=deadline)
+            documents, failed_sets = self._read_inventories(
+                derivatives=derivatives, targets=targets, caller=caller, deadline=deadline
+            )
         except MembershipLimitExceededError:
             return self._unavailable()
+        if deadline.expired():
+            return self._unavailable()
         available = [
-            self._target_scope(key=key, members=members, revisions=revisions, library_id=library_id, caller=caller)
+            self._target_scope(key=key, members=members, documents=documents, library_id=library_id, caller=caller)
             for key, members in targets.items()
             if not failed_sets.intersection(self._set_ids(members=members))
         ]
@@ -80,28 +97,59 @@ class GraphScopeBuilder:
         return ReadEnvelope(items=tuple(available), incomplete=True, reasons=("unavailable",))
 
     def _read_inventories(
-        self, *, targets: dict[_TargetKey, list[DocumentSetDerivative]], deadline: CallDeadline
+        self,
+        *,
+        derivatives: list[DocumentSetDerivative],
+        targets: dict[_TargetKey, list[DocumentSetDerivative]],
+        caller: str,
+        deadline: CallDeadline,
     ) -> tuple[dict[str, dict[str, str | None]], set[str]]:
-        """List each known-state contributing set once; the document budget is shared by the whole library."""
-        revisions: dict[str, dict[str, str | None]] = {}
+        """Walk every member set once against one document budget for the whole library.
+
+        Sets that grant documents are listed; all others (no graph, unknown ACL) are only counted.
+        """
+        contributing = {set_id for members in targets.values() for set_id in self._set_ids(members=members)}
+        documents: dict[str, dict[str, str | None]] = {}
         failed: set[str] = set()
         remaining = MAX_LIBRARY_DOCUMENTS
-        for members in targets.values():
-            for derivative in members:
-                set_id = str(derivative.document_set_id)
-                if derivative.acl_state not in _KNOWN_ACL_STATES or set_id in revisions or set_id in failed:
-                    continue
-                try:
-                    revisions[set_id] = self._membership.list_revisions(
-                        set_id=set_id, max_documents=remaining, deadline=deadline
+        for derivative in derivatives:
+            set_id = str(derivative.document_set_id)
+            if set_id in documents or set_id in failed:
+                continue
+            lists_documents = set_id in contributing and derivative.acl_state in _KNOWN_ACL_STATES
+            try:
+                if lists_documents:
+                    members = self._membership.list_revisions(
+                        set_id=set_id,
+                        max_documents=remaining,
+                        include_allowed_users=derivative.acl_state == AclState.PROTECTED,
+                        deadline=deadline,
                     )
-                except MembershipLimitExceededError:
-                    raise
-                except MembershipUnavailableError:
+                    documents[set_id] = self._visible(members=members, derivative=derivative, caller=caller)
+                    remaining -= len(members)
+                else:
+                    remaining -= self._membership.count_documents(set_id=set_id, deadline=deadline)
+            except MembershipUnavailableError:
+                if lists_documents:
                     failed.add(set_id)
-                    continue
-                remaining -= len(revisions[set_id])
-        return revisions, failed
+                continue
+            if remaining < 0:
+                raise MembershipLimitExceededError("library holds more documents than the interim bound")
+        return documents, failed
+
+    def _visible(
+        self, *, members: dict[str, MemberDocument], derivative: DocumentSetDerivative, caller: str
+    ) -> dict[str, str | None]:
+        """Keep every document of an open set, and only the caller's documents of a protected set."""
+        protected = derivative.acl_state == AclState.PROTECTED
+        return {
+            document_id: member.revision
+            for document_id, member in members.items()
+            if not protected
+            or caller_is_listed(
+                caller=caller, allowed_users=member.allowed_users, reserved_principals=self._reserved_principals
+            )
+        }
 
     @staticmethod
     def _group_targets(*, derivatives: list[DocumentSetDerivative]) -> dict[_TargetKey, list[DocumentSetDerivative]]:
@@ -111,8 +159,6 @@ class GraphScopeBuilder:
             for store in derivative.graph_stores:
                 if not store.retrievable:
                     continue
-                if derivative.document_set_id is None:
-                    raise ValueError("resolver returned a derivative without a document set id")
                 key = _TargetKey(store.backend, store.connection or DEFAULT_CONNECTION, store.namespace)
                 members = targets.setdefault(key, [])
                 if not members or members[-1] is not derivative:
@@ -129,7 +175,7 @@ class GraphScopeBuilder:
         *,
         key: _TargetKey,
         members: list[DocumentSetDerivative],
-        revisions: dict[str, dict[str, str | None]],
+        documents: dict[str, dict[str, str | None]],
         library_id: str,
         caller: str,
     ) -> GraphTargetScope:
@@ -138,7 +184,7 @@ class GraphScopeBuilder:
             SetGrant(
                 set_id=str(derivative.document_set_id),
                 acl_state=derivative.acl_state.value,
-                documents=revisions.get(str(derivative.document_set_id), {}),
+                documents=documents.get(str(derivative.document_set_id), {}),
             )
             for derivative in members
         )

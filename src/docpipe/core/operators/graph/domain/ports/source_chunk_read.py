@@ -1,11 +1,12 @@
 # SPDX-FileCopyrightText: The Docling-pipeline Contributors
 # SPDX-License-Identifier: MIT
 
-"""Narrow port for exact reads of one attachment row and one of its chunks."""
+"""Narrow port for the exact, access-checked read of one chunk of one attachment row."""
 
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from docpipe.core.operators.graph.domain.read_contract import CallDeadline
@@ -27,20 +28,22 @@ class SourceChunkReadPort(ABC):
     """Exact reads from the current attachment of a document set."""
 
     @abstractmethod
-    def read_source_row(self, *, set_id: str, document_id: str, deadline: CallDeadline) -> SourceRow | None:
-        """Return the row's revision and current ``allowed_users``, or None when the ID has no row.
-
-        Raises:
-            SourceReadError: When the row is duplicated or the attachment cannot be read.
-        """
-
-    @abstractmethod
-    def read_chunk_text(
-        self, *, set_id: str, document_id: str, chunk_sequence_number: int, deadline: CallDeadline
+    def read_authorized_chunk(
+        self,
+        *,
+        set_id: str,
+        document_id: str,
+        chunk_sequence_number: int,
+        is_authorized: Callable[[SourceRow], bool],
+        deadline: CallDeadline,
     ) -> str | None:
-        """Return the text of the chunk at ``chunk_sequence_number``, or None when the sequence is absent.
+        """Return the chunk text of one row, or None when that same row is not authorized for the caller.
+
+        The row is read once. ``is_authorized`` sees its revision and current ``allowed_users`` before any
+        chunk content is resolved, so the access decision and the text always come from one row.
+        None means: no row for the ID, ``is_authorized`` refused it, or the sequence is absent.
 
         Raises:
-            SourceReadError: When the row is missing or duplicated, the sequence is ambiguous
-                or the chunk store cannot be read.
+            SourceReadError: When the row is duplicated, the stored row or chunks are malformed,
+                the store cannot be read or the deadline is reached.
         """

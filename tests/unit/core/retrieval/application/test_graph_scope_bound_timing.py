@@ -85,6 +85,7 @@ def test_library_at_the_size_bound_resolves_and_lists_well_inside_the_deadline(t
     builder = GraphScopeBuilder(
         resolver=DerivativeQueryService(source=_CardSource(set_ids=list(refs))),
         membership=DuckDBSourceReader(table_storage=storage, attachment_repository=InMemoryAttachments(refs=refs)),
+        reserved_principals=frozenset(),
     )
 
     started = time.monotonic()

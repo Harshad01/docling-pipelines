@@ -5,12 +5,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from docpipe.core.assets.common.domain.models.attachment_ref import AttachmentRef
 from docpipe.core.assets.common.domain.ports.attachment_repository import AttachmentRepository
 from docpipe.core.operators.graph.domain.ports.library_membership import (
     LibraryMembershipPort,
+    MemberDocument,
     MembershipLimitExceededError,
     MembershipUnavailableError,
 )
@@ -55,47 +57,74 @@ class FakeSourceStore(LibraryMembershipPort, SourceChunkReadPort):
     def __init__(self) -> None:
         self.sets: dict[str, dict[str, FakeDocument]] = {}
         self.broken_sets: set[str] = set()
-        self.vanished_rows: set[tuple[str, str]] = set()
         self.unreadable_rows: set[tuple[str, str]] = set()
-        self.unreadable_chunks: set[tuple[str, str]] = set()
         self.inventory_calls: list[str] = []
-        self.row_reads: list[tuple[str, str]] = []
+        self.count_calls: list[str] = []
+        self.users_requested: dict[str, bool] = {}
+        self.reads: list[tuple[str, str]] = []
         self.chunk_reads: list[tuple[str, str, int]] = []
+        self.on_read: Callable[[], None] | None = None
 
     def add(self, *, set_id: str, document_id: str, document: FakeDocument) -> None:
         self.sets.setdefault(set_id, {})[document_id] = document
 
-    def list_revisions(self, *, set_id: str, max_documents: int, deadline: CallDeadline) -> dict[str, str | None]:
+    def list_revisions(
+        self, *, set_id: str, max_documents: int, include_allowed_users: bool, deadline: CallDeadline
+    ) -> dict[str, MemberDocument]:
         self.inventory_calls.append(set_id)
-        if set_id in self.broken_sets or set_id not in self.sets:
-            raise MembershipUnavailableError("unreadable")
-        documents = self.sets[set_id]
+        self.users_requested[set_id] = include_allowed_users
+        documents = self._readable_set(set_id=set_id)
         if len(documents) > max_documents:
             raise MembershipLimitExceededError("too many documents")
-        return {doc_id: _revision(doc.doc_hash) for doc_id, doc in documents.items()}
+        return {
+            doc_id: MemberDocument(
+                revision=_revision(doc.doc_hash), allowed_users=doc.users if include_allowed_users else None
+            )
+            for doc_id, doc in documents.items()
+        }
 
-    def read_source_row(self, *, set_id: str, document_id: str, deadline: CallDeadline) -> SourceRow | None:
-        self.row_reads.append((set_id, document_id))
+    def count_documents(self, *, set_id: str, deadline: CallDeadline) -> int:
+        self.count_calls.append(set_id)
+        return len(self._readable_set(set_id=set_id))
+
+    def read_authorized_chunk(
+        self,
+        *,
+        set_id: str,
+        document_id: str,
+        chunk_sequence_number: int,
+        is_authorized: Callable[[SourceRow], bool],
+        deadline: CallDeadline,
+    ) -> str | None:
+        self.reads.append((set_id, document_id))
+        if self.on_read is not None:
+            self.on_read()
         if (set_id, document_id) in self.unreadable_rows:
             raise SourceReadError("unreadable")
         document = self.sets.get(set_id, {}).get(document_id)
-        if document is None or (set_id, document_id) in self.vanished_rows:
+        if document is None or not is_authorized(
+            SourceRow(revision=_revision(document.doc_hash), allowed_users=document.users)
+        ):
             return None
-        return SourceRow(revision=_revision(document.doc_hash), allowed_users=document.users)
-
-    def read_chunk_text(
-        self, *, set_id: str, document_id: str, chunk_sequence_number: int, deadline: CallDeadline
-    ) -> str | None:
         self.chunk_reads.append((set_id, document_id, chunk_sequence_number))
-        if (set_id, document_id) in self.unreadable_chunks:
-            raise SourceReadError("unreadable")
-        document = self.sets.get(set_id, {}).get(document_id)
-        if document is None or not 0 <= chunk_sequence_number < len(document.chunks):
+        if not 0 <= chunk_sequence_number < len(document.chunks):
             return None
         return document.chunks[chunk_sequence_number]
 
     def chunk_read_sets(self) -> set[str]:
         return {set_id for set_id, _, _ in self.chunk_reads}
+
+    def _readable_set(self, *, set_id: str) -> dict[str, FakeDocument]:
+        if self.on_read is not None:
+            self.on_read()
+        if set_id in self.broken_sets or set_id not in self.sets:
+            raise MembershipUnavailableError("unreadable")
+        return self.sets[set_id]
+
+
+def expire_now(*, deadline: CallDeadline) -> None:
+    """Make the deadline reach its end, as if the wall clock ran out during a read."""
+    object.__setattr__(deadline, "expires_at", 0.0)
 
 
 def _revision(doc_hash: str | None) -> str | None:
