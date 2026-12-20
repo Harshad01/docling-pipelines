@@ -618,7 +618,7 @@ class TestGraphStoreResolution:
         ids=["true", "explicit_false", "null_is_legacy_true"],
     )
     def test_card_retrievable_flag_is_preserved_and_null_stays_true(
-        self, recorded: bool | None, expected: bool
+        self, *, recorded: bool | None, expected: bool
     ) -> None:
         operators = [_graph_store(retrievable=recorded)]
         card = DataCard(

@@ -5,7 +5,6 @@
 
 import logging
 from dataclasses import replace
-from datetime import datetime
 
 import pytest
 
@@ -18,20 +17,11 @@ from docpipe.core.assets.derivatives.domain.models.derivative import (
     GraphResolutionSpec,
     GraphStoreDerivative,
 )
-from docpipe.core.assets.derivatives.domain.ports.data_card_source import DataCardSourcePort
-from docpipe.core.assets.document_sets.domain.models.data_card import (
-    DataCard,
-    DataCardDerivativeStore,
-    DataCardFlow,
-    DataCardFlowDetails,
-    DataCardGraphResolution,
-    DataCardJob,
-    DataCardOperator,
-    DataCardRun,
-)
+from docpipe.core.assets.document_sets.domain.models.data_card import DataCard
 from docpipe.core.retrieval.application.graph_connections import GraphConnection, GraphConnectionMap
 from docpipe.core.retrieval.application.graph_target_admission import GraphTargetAdmission
 from docpipe.core.retrieval.domain.embedding_allowlist import EmbeddingAllowlist
+from tests.unit.core.assets.derivatives.data_card_fixtures import FakeDataCardSource, card_with_graphs
 
 SERVER_CONNECTIONS = {
     "neo4j": {
@@ -78,25 +68,7 @@ def admit(
 
 def resolved_from_card(*, retrievable: bool | None, set_id: str = "set-1") -> DocumentSetDerivative:
     """Resolve a card with the real resolver, as the library listing does."""
-    store = DataCardDerivativeStore(
-        name="neo4j",
-        path="kb",
-        resolution=DataCardGraphResolution(merge_above=0.88),
-        retrievable=retrievable,
-    )
-    run = DataCardRun(
-        id="r1",
-        executed_at="2026-01-01T00:00:00Z",
-        operators=[DataCardOperator(type="graph_store", node_id="graph", derivative_store=store)],
-    )
-    card = DataCard(
-        propagate_source_acls=False,
-        flows=[
-            DataCardFlow(
-                type="docpipe_flow", details=DataCardFlowDetails(id="f1", jobs=[DataCardJob(id="j1", runs=[run])])
-            )
-        ],
-    )
+    card = card_with_graphs(("neo4j", None, "kb"), retrievable=retrievable)
     return replace(DerivativeResolution.resolve(card=card), document_set_id=set_id)
 
 
@@ -268,7 +240,7 @@ class TestEmbeddingAllowlist:
         ],
         ids=["exact_entry", "wildcard_entry", "null_provider_uses_default_provider"],
     )
-    def test_an_allowed_model_is_admitted(self, provider, model_id):
+    def test_an_allowed_model_is_admitted(self, *, provider, model_id):
         admission = admit(
             derivative(self.embedding_store(provider=provider, model_id=model_id)), allowlist=self.ALLOWLIST
         )
@@ -294,7 +266,7 @@ class TestEmbeddingAllowlist:
             "empty_provider_is_not_null",
         ],
     )
-    def test_a_rejected_model_withholds_the_target_with_a_note(self, provider, model_id):
+    def test_a_rejected_model_withholds_the_target_with_a_note(self, *, provider, model_id):
         spy = SpyConnectionMap(graph_stores=SERVER_CONNECTIONS)
 
         admission = GraphTargetAdmission.admit(
@@ -351,58 +323,11 @@ class TestEmbeddingAllowlist:
         assert "bolt://" not in exposed
 
 
-class FakeDataCardSource(DataCardSourcePort):
-    """Cards and library membership held in memory, so the real library listing runs."""
-
-    def __init__(self, *, cards: dict[str, DataCard], libraries: dict[str, list[str]]) -> None:
-        self._cards = cards
-        self._libraries = libraries
-
-    def get_card(self, *, document_set_id: str) -> DataCard | None:
-        return self._cards[document_set_id]
-
-    def get_updated_at(self, *, document_set_id: str) -> datetime | None:
-        return None
-
-    def list_document_set_ids(self, *, library_id: str) -> list[str]:
-        return list(self._libraries[library_id])
-
-    def is_shared_document_set(self, *, document_set_id: str) -> bool:
-        return sum(document_set_id in members for members in self._libraries.values()) >= 2
-
-
-def card_with_graph_stores(*targets: tuple[str, str]) -> DataCard:
-    """Card whose latest run writes one neo4j store per ``(connection, namespace)`` target."""
-    operators = [
-        DataCardOperator(
-            type="graph_store",
-            node_id=f"graph-{index}",
-            derivative_store=DataCardDerivativeStore(
-                name="neo4j",
-                path=namespace,
-                connection=connection,
-                resolution=DataCardGraphResolution(merge_above=0.88),
-                retrievable=True,
-            ),
-        )
-        for index, (connection, namespace) in enumerate(targets)
-    ]
-    run = DataCardRun(id="r1", executed_at="2026-01-01T00:00:00Z", operators=operators)
-    return DataCard(
-        propagate_source_acls=False,
-        flows=[
-            DataCardFlow(
-                type="docpipe_flow", details=DataCardFlowDetails(id="f1", jobs=[DataCardJob(id="j1", runs=[run])])
-            )
-        ],
-    )
-
-
 def admit_library(*, cards: dict[str, DataCard], libraries: dict[str, list[str]], library_id: str):
     """List the library with the real resolver service, then admit its graph targets."""
-    service = DerivativeQueryService(source=FakeDataCardSource(cards=cards, libraries=libraries))
+    source = FakeDataCardSource(cards=cards, updated_at=dict.fromkeys(cards), libraries=libraries)
     return GraphTargetAdmission.admit(
-        derivatives=service.list_for_library(library_id=library_id),
+        derivatives=DerivativeQueryService(source=source).list_for_library(library_id=library_id),
         connections=GraphConnectionMap(graph_stores=SERVER_CONNECTIONS),
         allowlist=EmbeddingAllowlist(),
     )
@@ -411,11 +336,11 @@ def admit_library(*, cards: dict[str, DataCard], libraries: dict[str, list[str]]
 class TestAmbiguousLibraryTarget:
     """A shared set whose graph target cannot be attributed to one library is withheld by the resolver."""
 
-    TWO_TARGETS = (("lib-a", "ns-a"), ("lib-b", "ns-b"))
+    TWO_TARGETS = (("neo4j", "lib-a", "ns-a"), ("neo4j", "lib-b", "ns-b"))
 
     def test_a_shared_set_with_two_targets_is_unavailable_and_issues_no_target(self):
         admission = admit_library(
-            cards={"set-s": card_with_graph_stores(*self.TWO_TARGETS)},
+            cards={"set-s": card_with_graphs(*self.TWO_TARGETS)},
             libraries={"lib-1": ["set-s"], "lib-2": ["set-s"]},
             library_id="lib-1",
         )
@@ -427,8 +352,8 @@ class TestAmbiguousLibraryTarget:
     def test_other_targets_of_the_library_continue(self):
         admission = admit_library(
             cards={
-                "set-s": card_with_graph_stores(*self.TWO_TARGETS),
-                "set-own": card_with_graph_stores(("lib-a", "own-ns")),
+                "set-s": card_with_graphs(*self.TWO_TARGETS),
+                "set-own": card_with_graphs(("neo4j", "lib-a", "own-ns")),
             },
             libraries={"lib-1": ["set-s", "set-own"], "lib-2": ["set-s"]},
             library_id="lib-1",
@@ -439,7 +364,7 @@ class TestAmbiguousLibraryTarget:
 
     def test_the_withheld_targets_are_not_named_in_the_outcome(self):
         admission = admit_library(
-            cards={"set-s": card_with_graph_stores(*self.TWO_TARGETS)},
+            cards={"set-s": card_with_graphs(*self.TWO_TARGETS)},
             libraries={"lib-1": ["set-s"], "lib-2": ["set-s"]},
             library_id="lib-1",
         )
@@ -449,7 +374,7 @@ class TestAmbiguousLibraryTarget:
 
     def test_a_shared_set_with_one_target_is_admitted_normally(self):
         admission = admit_library(
-            cards={"set-s": card_with_graph_stores(self.TWO_TARGETS[0])},
+            cards={"set-s": card_with_graphs(self.TWO_TARGETS[0])},
             libraries={"lib-1": ["set-s"], "lib-2": ["set-s"]},
             library_id="lib-1",
         )
@@ -460,7 +385,7 @@ class TestAmbiguousLibraryTarget:
 
     def test_a_shared_set_holding_both_default_spellings_is_one_target(self):
         admission = admit_library(
-            cards={"set-s": card_with_graph_stores((None, "kb"), ("default", "kb"))},
+            cards={"set-s": card_with_graphs(("neo4j", None, "kb"), ("neo4j", "default", "kb"))},
             libraries={"lib-1": ["set-s"], "lib-2": ["set-s"]},
             library_id="lib-1",
         )
@@ -471,7 +396,7 @@ class TestAmbiguousLibraryTarget:
 
     def test_a_non_shared_set_with_two_targets_is_admitted_normally(self):
         admission = admit_library(
-            cards={"set-s": card_with_graph_stores(*self.TWO_TARGETS)},
+            cards={"set-s": card_with_graphs(*self.TWO_TARGETS)},
             libraries={"lib-1": ["set-s"], "lib-2": []},
             library_id="lib-1",
         )
