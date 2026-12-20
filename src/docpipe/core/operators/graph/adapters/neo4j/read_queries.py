@@ -31,7 +31,9 @@ PROBE = f"{_DOCUMENT} WHERE {_scope('d')} RETURN true AS row ORDER BY d.document
 DOCUMENT = f"{_DOCUMENT} WHERE {_scope('d')} AND d.document_id = $document RETURN d.document_id AS row"
 DOCUMENT_REVISION = f"{_DOCUMENT} WHERE {_scope('d')} AND d.document_id = $document AND d.source_revision = $revision RETURN true AS row"
 # Return the stored revision of a completed document regardless of the caller's grant revision.
-DOCUMENT_STORED_REVISION = f"{_DOCUMENT} WHERE d.document_id = $document AND d.completed_at IS NOT NULL RETURN d.source_revision AS row"
+DOCUMENT_STORED_REVISION = (
+    f"{_DOCUMENT} WHERE d.document_id = $document AND d.completed_at IS NOT NULL RETURN d.source_revision AS row"
+)
 
 LOCALS = f"""
     {_LOCAL} WHERE {_LOCAL_SCOPE}

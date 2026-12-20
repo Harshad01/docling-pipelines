@@ -21,7 +21,6 @@ from docpipe.core.operators.graph.domain.read_contract import (
     PathStep,
 )
 
-
 # ---------------------------------------------------------------------------
 # Rule 5: same fact ID in two documents must not form a two-hop path
 # ---------------------------------------------------------------------------

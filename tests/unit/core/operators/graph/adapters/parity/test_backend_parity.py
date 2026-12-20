@@ -80,6 +80,10 @@ class _BackendHandle:
         self._world = world
         self._verifier = verifier
 
+    def close(self) -> None:
+        """Release any resources held by this backend."""
+        self.reader.close()
+
     def scope_of(self, *, world: World | None = None) -> ReadScope:
         """Build the read scope, using this backend's namespace (critical for Neo4j)."""
         w = world or self._world
@@ -106,9 +110,7 @@ class _FileHandle(_BackendHandle):
         path = tmp_path / "graph.duckdb"
         embedder = KeywordEmbedder(list(world.keywords)) if world.keywords else None
         store = FileGraphStore(storage_path=str(path), namespace=NAMESPACE)
-        publisher = DocumentPublisher(
-            store=store, scorer=ContextScorer(embedder=embedder, merge_above=world.threshold)
-        )
+        publisher = DocumentPublisher(store=store, scorer=ContextScorer(embedder=embedder, merge_above=world.threshold))
         for document in world.documents:
             publisher.publish(document=document, timers=StageTimers())
         store.close()
@@ -150,9 +152,7 @@ class _Neo4jHandle(_BackendHandle):
 
         self.reader.close()
         self._store.close()
-        with GraphDatabase.driver(
-            self._uri, auth=(self._username, self._password)
-        ) as driver:
+        with GraphDatabase.driver(self._uri, auth=(self._username, self._password)) as driver:
             driver.execute_query(
                 "MATCH (n) WHERE n.namespace = $ns DETACH DELETE n",
                 ns=self.namespace,
@@ -162,17 +162,22 @@ class _Neo4jHandle(_BackendHandle):
 
 def _backends(*, world: World, tmp_path: Path) -> list[tuple[str, _BackendHandle]]:
     """Build both backends. Skip Neo4j when the container is not configured."""
-    result = [("file", _FileHandle(tmp_path=tmp_path, world=world))]
+    result: list[tuple[str, _BackendHandle]] = [("file", _FileHandle(tmp_path=tmp_path, world=world))]
     if all(os.environ.get(name) for name in NEO4J_ENV):
         try:
             pytest.importorskip("neo4j")
-            result.append(("neo4j", _Neo4jHandle(
-                world=world,
-                uri=os.environ["KG_TEST_NEO4J_URI"],
-                username=os.environ["KG_TEST_NEO4J_USER"],
-                password=os.environ["KG_TEST_NEO4J_PASSWORD"],
-                database=os.environ.get("KG_TEST_NEO4J_DATABASE", "neo4j"),
-            )))
+            result.append(
+                (
+                    "neo4j",
+                    _Neo4jHandle(
+                        world=world,
+                        uri=os.environ["KG_TEST_NEO4J_URI"],
+                        username=os.environ["KG_TEST_NEO4J_USER"],
+                        password=os.environ["KG_TEST_NEO4J_PASSWORD"],
+                        database=os.environ.get("KG_TEST_NEO4J_DATABASE", "neo4j"),
+                    ),
+                )
+            )
         except Exception:
             pass
     return result
@@ -295,7 +300,9 @@ def test_unresolved_role_withholds_fact_on_both_backends(*, tmp_path: Path) -> N
     fact = FactSpec(fact_id="fact-supply", chunks=(0,), roles=(("supplier", "acme"), ("buyer", "ghost")))
     world = single_set_world(make_document(document_id="doc-a", texts=TEXTS, entities=entities, facts=(fact,)))
 
-    for _name, result in _run_parity(world=world, tmp_path=tmp_path, tool="get_facts", selector=FactIds(("fact-supply",))):
+    for _name, result in _run_parity(
+        world=world, tmp_path=tmp_path, tool="get_facts", selector=FactIds(("fact-supply",))
+    ):
         assert result.items == ()
         assert result.reasons == ("unavailable", "source_unavailable") or result.reasons == ("source_unavailable",)
 
@@ -314,7 +321,9 @@ def test_no_visible_id_entity_withholds_fact_on_both_backends(*, tmp_path: Path)
     fact = FactSpec(fact_id="fact-supply", chunks=(0,), roles=(("supplier", "acme"), ("buyer", "north")))
     world = single_set_world(make_document(document_id="doc-a", texts=TEXTS, entities=entities, facts=(fact,)))
 
-    for _name, result in _run_parity(world=world, tmp_path=tmp_path, tool="get_facts", selector=FactIds(("fact-supply",))):
+    for _name, result in _run_parity(
+        world=world, tmp_path=tmp_path, tool="get_facts", selector=FactIds(("fact-supply",))
+    ):
         assert result.items == ()
         assert "source_unavailable" in result.reasons
 
@@ -450,8 +459,7 @@ def _abc_world(*, threshold: float, keywords: tuple[str, ...] = IDENTITY_KEYWORD
     """The three identity documents from identity_fixtures, used as a World."""
     documents = identity_documents()
     sets = tuple(
-        SetSpec(set_id=f"set-{doc.document_id}", acl_state="unprotected", documents=(doc,))
-        for doc in documents
+        SetSpec(set_id=f"set-{doc.document_id}", acl_state="unprotected", documents=(doc,)) for doc in documents
     )
     return World(sets=sets, keywords=keywords, threshold=threshold)
 
