@@ -171,5 +171,6 @@ class VectorChunkHydration:
 
     @staticmethod
     def _withheld(*, reason: ReasonCode) -> ReadEnvelope[HydratedChunk]:
+        """An empty, incomplete envelope that carries only the reason code."""
         logger.debug("Vector chunk hydration withheld: %s", reason)
         return ReadEnvelope(items=(), incomplete=True, reasons=(reason,))

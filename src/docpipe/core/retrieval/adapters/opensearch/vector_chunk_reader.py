@@ -39,6 +39,7 @@ class OpenSearchChunkReader(VectorChunkReadPort):
         self._client = client
 
     def read_exact_chunk(self, *, request: ExactChunkRequest, deadline: CallDeadline) -> str | None:
+        """Run the one filter query within the remaining deadline and return the text of the single exact row."""
         remaining_seconds = deadline.remaining()
         if deadline.expired():
             raise VectorReadError("The deadline was reached before the vector index was read")
@@ -94,6 +95,7 @@ class OpenSearchChunkReader(VectorChunkReadPort):
 
     @staticmethod
     def _is_exact(*, request: ExactChunkRequest, source: dict[str, Any]) -> bool:
+        """True when the returned row holds exactly the requested identity values."""
         fields = request.fields
         sequence = source.get(fields.chunk_sequence_number)
         return (
