@@ -304,7 +304,7 @@ curl -X GET "http://localhost:8000/api/v1/document-libraries?offset=0&limit=10"
 }
 ```
 
-**Note on `is_derivative_available` and `propagate_source_acls`:** Both fields are computed from the document set's data card instead of its user-owned `metadata`. `is_derivative_available` is `true` when the resolved derivatives include at least one vector store and `false` otherwise. `propagate_source_acls` mirrors the card's three-state value (`true`, `false`, or `null` when no run has been recorded). Clients that previously set either field in `metadata` now see the card-derived value. See [Document Set Data Card](./DOCUMENT_SET_DATA_CARD.md#resolving-derivatives).
+**Note on `is_derivative_available` and `propagate_source_acls`:** Both fields are computed from the document set's data card instead of its user-owned `metadata`. `is_derivative_available` is `true` when the resolved derivatives include at least one vector store or one graph store and `false` otherwise. The graph stores of a set that several libraries list under more than one graph target are withheld in a library listing. `propagate_source_acls` mirrors the card's three-state value (`true`, `false`, or `null` when no run has been recorded). Clients that previously set either field in `metadata` now see the card-derived value. See [Document Set Data Card](./DOCUMENT_SET_DATA_CARD.md#resolving-derivatives).
 
 **Example using curl**:
 ```bash

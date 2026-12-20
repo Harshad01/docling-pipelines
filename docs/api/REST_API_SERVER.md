@@ -167,6 +167,7 @@ Manage collections of documents with ACL-based access control.
 | `GET` | `/api/v1/document-sets/{set_id}/preview` | Preview document set data |
 | `GET` | `/api/v1/document-sets/{set_id}/data-card` | Get the provenance data card of a document set |
 | `PATCH` | `/api/v1/document-sets/{set_id}/data-card` | Update the descriptive fields of the data card (editor role) |
+| `GET` | `/api/v1/document-sets/{set_id}/derivatives` | Get the vector stores and graph stores a document set resolves to |
 
 The data card records which flows, jobs and runs wrote to a document set, and holds descriptive fields that a
 curator maintains. `GET` returns the whole card, with an empty `flows` list for a set no run has written to. `PATCH`
