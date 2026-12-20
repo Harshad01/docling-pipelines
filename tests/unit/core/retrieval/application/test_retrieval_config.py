@@ -48,30 +48,27 @@ def test_null_blocks_read_as_empty():
     assert config.embeddings == {}
 
 
-@pytest.mark.parametrize("section", ["graph_stores", "embeddings"])
+@pytest.mark.parametrize(
+    ("section", "named_in_log"),
+    [
+        (None, "retrieval in the server configuration"),
+        ("graph_stores", "retrieval.graph_stores"),
+        ("embeddings", "retrieval.embeddings"),
+    ],
+    ids=["retrieval", "graph_stores", "embeddings"],
+)
 @pytest.mark.parametrize("value", NOT_A_MAPPING)
-def test_a_block_that_is_not_a_mapping_reads_as_empty(*, section, value, caplog):
-    DocpipeConfigLoader._config = {"retrieval": {section: value}}
+def test_a_section_that_is_not_a_mapping_reads_as_empty(*, section, named_in_log, value, caplog):
+    DocpipeConfigLoader._config = {"retrieval": value if section is None else {section: value}}
 
-    with caplog.at_level(logging.WARNING):
+    with caplog.at_level(logging.WARNING, logger="docpipe"):
         config = RetrievalConfig.load()
 
     assert config.graph_stores == {}
     assert config.embeddings == {}
-    assert f"retrieval.{section}" in caplog.text
-    assert "leaked" not in caplog.text
-
-
-@pytest.mark.parametrize("value", [["leaked-list-item"], "leaked-text", 7, True], ids=["list", "str", "int", "bool"])
-def test_a_retrieval_section_that_is_not_a_mapping_reads_as_empty(*, value, caplog):
-    DocpipeConfigLoader._config = {"retrieval": value}
-
-    with caplog.at_level(logging.WARNING):
-        config = RetrievalConfig.load()
-
-    assert config.graph_stores == {}
-    assert config.embeddings == {}
-    assert "retrieval in the server configuration" in caplog.text
+    # DocpipeConfigLoader already swaps a falsey retrieval root for its default, so no shape warning follows.
+    warned = section is not None or bool(value)
+    assert (named_in_log in caplog.text) is warned
     assert "leaked" not in caplog.text
 
 
