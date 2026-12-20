@@ -27,6 +27,21 @@ logger = get_logger()
 _ENV_REFERENCE = re.compile(r"\$\{[^${}]+\}")
 
 
+def expand_settings(*, settings: Mapping[str, Any]) -> dict[str, Any]:
+    """Expand every value that is exactly one ``${VAR}`` reference; every other value is kept literally.
+
+    ``resolve_env_var`` also swaps bare ``$VAR`` and upper-case names, which would replace a literal
+    setting such as a database name with an environment variable of the same name.
+
+    Raises:
+        ValueError: If a referenced variable is unset.
+    """
+    return {
+        key: resolve_env_var(value) if isinstance(value, str) and _ENV_REFERENCE.fullmatch(value) else value
+        for key, value in settings.items()
+    }
+
+
 @dataclass(frozen=True)
 class GraphConnection:
     """A mapped server connection. ``settings`` hold credentials and are kept out of ``repr``."""
@@ -54,22 +69,11 @@ class GraphConnectionMap:
             logger.debug("A graph derivative names a connection that the server does not map")
             return None
         try:
-            expanded = {key: self._expand_reference(value=value) for key, value in settings.items()}
+            expanded = expand_settings(settings=settings)
         except ValueError:
             logger.debug("A mapped graph connection has an unresolved credential reference")
             return None
         return GraphConnection(backend=backend, name=name, settings=expanded)
-
-    @staticmethod
-    def _expand_reference(*, value: Any) -> Any:
-        """Expand a value that is exactly one ``${VAR}`` reference; every other value is kept literally.
-
-        ``resolve_env_var`` also swaps bare ``$VAR`` and upper-case names, which would replace a
-        literal setting such as a database name with an environment variable of the same name.
-        """
-        if isinstance(value, str) and _ENV_REFERENCE.fullmatch(value):
-            return resolve_env_var(value)
-        return value
 
     @staticmethod
     def _named_connections(*, backend: str, block: Any) -> Mapping[str, Mapping[str, Any]]:

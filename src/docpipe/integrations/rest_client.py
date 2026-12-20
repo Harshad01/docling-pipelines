@@ -143,6 +143,7 @@ class RestClientConfig:
     retry_multiplier: float = 2.0
     retry_min_wait: float = 1.0
     retry_max_wait: float = 10.0
+    log_requests: bool = True  # False keeps the URL, the body and the headers out of the logs
 
 
 class RestClient:
@@ -461,25 +462,26 @@ class RestClient:
         if json_data is not None and form_data is not None:
             raise ValueError("json_data and form_data are mutually exclusive")
 
-        request_type = "multipart " if files is not None else ""
-        safe_url = sanitize_url(url)
-        if params:
-            logger.info(
-                "Making %s %srequest to %s with params: %s",
-                method.value,
-                request_type,
-                safe_url,
-                sanitize_sensitive_data(params),
-            )
-        else:
-            logger.info("Making %s %srequest to %s", method.value, request_type, safe_url)
-        logger.debug("Headers: %s", sanitize_sensitive_data(headers))
-        if json_data is not None:
-            logger.debug("Body: %s", sanitize_sensitive_data(json_data))
-        if form_data is not None:
-            logger.debug("Form data: %s", sanitize_sensitive_data(form_data))
-        if files is not None:
-            logger.debug("Files: %s", list(files.keys()))
+        if self.config.log_requests:
+            request_type = "multipart " if files is not None else ""
+            safe_url = sanitize_url(url)
+            if params:
+                logger.info(
+                    "Making %s %srequest to %s with params: %s",
+                    method.value,
+                    request_type,
+                    safe_url,
+                    sanitize_sensitive_data(params),
+                )
+            else:
+                logger.info("Making %s %srequest to %s", method.value, request_type, safe_url)
+            logger.debug("Headers: %s", sanitize_sensitive_data(headers))
+            if json_data is not None:
+                logger.debug("Body: %s", sanitize_sensitive_data(json_data))
+            if form_data is not None:
+                logger.debug("Form data: %s", sanitize_sensitive_data(form_data))
+            if files is not None:
+                logger.debug("Files: %s", list(files.keys()))
 
         response = self.session.request(
             method=method.value,
@@ -494,8 +496,9 @@ class RestClient:
             stream=stream,
         )
 
-        logger.info("Response status: %s", response.status_code)
-        logger.debug("Response headers: %s", dict(response.headers))
+        if self.config.log_requests:
+            logger.info("Response status: %s", response.status_code)
+            logger.debug("Response headers: %s", dict(response.headers))
 
         try:
             response.raise_for_status()

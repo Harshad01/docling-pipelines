@@ -5,7 +5,7 @@
 
 import pytest
 
-from docpipe.core.retrieval.application.agent_host_settings import RetrievalAgentSettings
+from docpipe.core.retrieval.application.agent_host_settings import AgentLimits, RetrievalAgentSettings
 from docpipe.utils.infrastructure.config_utils import DocpipeConfigLoader
 
 
@@ -88,3 +88,48 @@ def test_limits_are_read_from_the_retrieval_block():
 def test_a_limit_that_is_not_a_positive_integer_is_rejected(block, bad_value):
     with pytest.raises(ValueError, match="positive integer"):
         load_with(config={"retrieval": block(bad_value)})
+
+
+class TestRunLimits:
+    def test_a_run_may_spend_the_documented_defaults(self):
+        limits = load_with(config={"retrieval": {"enabled": True, "agent": {"enabled": True}}}).limits
+
+        assert limits == AgentLimits(
+            max_llm_calls=8,
+            max_tool_calls=12,
+            max_elapsed_ms=120_000,
+            max_tool_result_chars=8_000,
+            max_synthesis_chars=30_000,
+            synthesis_reserve_ms=15_000,
+        )
+
+    def test_each_budget_is_read_from_the_agent_block(self):
+        agent = {
+            "enabled": True,
+            "max_llm_calls": 3,
+            "max_tool_calls": 4,
+            "max_elapsed_ms": 5_000,
+            "max_tool_result_chars": 600,
+            "max_synthesis_chars": 900,
+            "synthesis_reserve_ms": 700,
+        }
+
+        limits = load_with(config={"retrieval": {"enabled": True, "agent": agent}}).limits
+
+        assert limits == AgentLimits(3, 4, 5_000, 600, 900, 700)
+
+    @pytest.mark.parametrize("key", list(AgentLimits.__dataclass_fields__))
+    def test_a_budget_that_is_not_a_positive_integer_is_refused(self, key):
+        with pytest.raises(ValueError):
+            load_with(config={"retrieval": {"enabled": True, "agent": {"enabled": True, key: 0}}})
+
+    @pytest.mark.parametrize("reserve", [5_000, 6_000])
+    def test_a_reserve_that_leaves_no_time_to_explore_is_refused_with_a_clear_error(self, reserve):
+        with pytest.raises(ValueError, match="synthesis_reserve_ms must be smaller than max_elapsed_ms"):
+            AgentLimits(max_elapsed_ms=5_000, synthesis_reserve_ms=reserve)
+
+    def test_the_same_check_applies_to_configured_budgets(self):
+        agent = {"enabled": True, "max_elapsed_ms": 10_000}
+
+        with pytest.raises(ValueError, match="synthesis_reserve_ms must be smaller than max_elapsed_ms"):
+            load_with(config={"retrieval": {"enabled": True, "agent": agent}})

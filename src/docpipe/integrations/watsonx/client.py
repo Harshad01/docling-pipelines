@@ -8,9 +8,11 @@ Provides a unified interface for interacting with IBM watsonx.ai models,
 with support for chat completions and IAM token authentication.
 """
 
+import math
 import os
 from typing import Any
 
+from docpipe.core.ports.llm_tool_calling_port import ToolCall, ToolChatReply
 from docpipe.exceptions.docpipe_exceptions import ConfigurationError, ExternalServiceError
 from docpipe.integrations.base_llm_client import BaseLLMClient, retry_with_backoff
 from docpipe.integrations.rest_client import RestClient, RestClientConfig, RestMethod
@@ -119,6 +121,8 @@ class WatsonXClient(BaseLLMClient):
             retry_min_wait=1.0,
             retry_max_wait=10.0,
         )
+        # Tool-calling turns are counted by the caller: one request, and no URL, prompt or tool text in the logs.
+        self._single_request_config = RestClientConfig(timeout=self.timeout, retry_max_attempts=1, log_requests=False)
 
         logger.info(
             "Initialized WatsonXClient with model '%s', container_kind '%s'",
@@ -243,6 +247,81 @@ class WatsonXClient(BaseLLMClient):
             logger.error("Unexpected error in WatsonX chat: %s", exc)
             err_msg = f"WatsonX chat failed with model '{self.model_name}': {exc}"
             raise ExternalServiceError(err_msg) from exc
+
+    def chat_with_tools(
+        self, *, messages: list[dict[str, Any]], tools: list[dict[str, Any]], **kwargs: Any
+    ) -> ToolChatReply:
+        """
+        Run one chat turn that may call tools.
+
+        Unlike ``chat`` this makes a single request without retry: the caller counts every model call.
+        ``timeout`` also bounds the HTTP call, rounded up to whole seconds.
+
+        Args:
+            messages: Chat messages, including earlier assistant tool calls and their ``tool`` answers
+            tools: Function tool schemas; an empty list sends none
+            **kwargs: ``timeout`` in seconds (lowers the client timeout), ``max_tokens``, ``temperature``
+
+        Raises:
+            ConfigurationError: If messages are invalid
+            ExternalServiceError: If the request fails
+        """
+        if not messages or not isinstance(messages, list):
+            err_msg = "messages must be a non-empty list"
+            raise ConfigurationError(err_msg)
+
+        timeout = min(self.timeout, kwargs.get("timeout", self.timeout))
+        payload: dict[str, Any] = {
+            "model_id": self.model_name,
+            "messages": self._to_watsonx_messages(messages=messages),
+            "max_tokens": kwargs.get("max_tokens", 500),
+            "temperature": kwargs.get("temperature", 0.0),
+            "time_limit": int(timeout * 1000),
+            f"{self.container_kind}_id": self.container_id,
+        }
+        if tools:
+            payload["tools"] = tools
+            payload["tool_choice_option"] = "auto"
+
+        try:
+            rest_client = RestClient(config=self._single_request_config, auth_token=self._get_access_token())
+            result = rest_client.call_rest_json(
+                method=RestMethod.POST,
+                url=f"{self.api_base}/ml/v1/text/chat",
+                json_data=payload,
+                headers={"Content-Type": "application/json", "Accept": "application/json"},
+                query_params={"version": "2023-10-25"},
+                expected_status_codes=[200],
+                timeout=math.ceil(timeout),
+            )
+            message = result["choices"][0]["message"]
+            usage = result.get("usage") or {}
+            return ToolChatReply(
+                content=message.get("content") or None,
+                tool_calls=tuple(
+                    ToolCall(
+                        id=call["id"],
+                        name=call["function"]["name"],
+                        arguments=call["function"].get("arguments") or "{}",
+                    )
+                    for call in message.get("tool_calls") or ()
+                ),
+                input_tokens=usage.get("prompt_tokens") or 0,
+                output_tokens=usage.get("completion_tokens") or 0,
+            )
+        except Exception as exc:
+            err_msg = f"WatsonX chat with tools failed with model '{self.model_name}'"
+            raise ExternalServiceError(err_msg) from exc
+
+    @staticmethod
+    def _to_watsonx_messages(*, messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Convert chat messages: user text goes in a content array, assistant and tool messages stay as given."""
+        return [
+            {"role": "user", "content": [{"type": "text", "text": message["content"]}]}
+            if message["role"] == "user"
+            else message
+            for message in messages
+        ]
 
     def generate(self, prompt: str, **kwargs: Any) -> str:
         """
