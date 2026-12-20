@@ -5,8 +5,10 @@
 
 import copy
 import json
+from collections import Counter
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 
@@ -76,6 +78,30 @@ class TestJsonProduction:
         ]
 
         assert len(warnings_of(*dag)) == 1
+
+    def test_visits_grow_with_the_edges_not_with_the_paths_of_a_fork_join_graph(self):
+        dag = [extract("producer", formats=["json"], after=())]
+        previous = "producer"
+        for number in range(12):
+            dag += [
+                node(f"a{number}", "merge", after=(previous,)),
+                node(f"b{number}", "merge", after=(previous,)),
+                node(f"join{number}", "merge", after=(f"a{number}", f"b{number}")),
+            ]
+            previous = f"join{number}"
+        dag.append(node("kg", "kg_extract", after=(previous,)))
+        visits: Counter[str] = Counter()
+        original = FlowValidator._json_confirmed
+
+        def counting(**arguments):
+            visits[arguments["node"]["id"]] += 1
+            return original(**arguments)
+
+        with patch.object(FlowValidator, "_json_confirmed", staticmethod(counting)):
+            assert warnings_of(*dag) == []
+
+        # One visit per edge plus the start: linear in the graph, not one per path (4,096 here).
+        assert sum(visits.values()) == 1 + sum(len(item["input_edges"]) for item in dag)
 
     def test_a_json_extract_branch_merged_with_an_unconfirmed_chunk_producer_warns(self):
         dag = [

@@ -1468,10 +1468,11 @@ class FlowValidator:
         nodes is read. A path with no extract_operator on it, such as an external chunk producer, cannot be confirmed.
         """
         by_id = {node["id"]: node for node in dag}
+        known: dict[str, bool] = {}
         for node in dag:
             if node.get(OperatorConstants.Misc.OPERATOR) != OperatorConstants.Operators.KG_EXTRACT:
                 continue
-            if FlowValidator._json_confirmed(node=node, by_id=by_id, visiting=set()):
+            if FlowValidator._json_confirmed(node=node, by_id=by_id, visiting=set(), known=known):
                 continue
             add_validation_alert(
                 message=ValidationMessage(
@@ -1483,11 +1484,16 @@ class FlowValidator:
             )
 
     @staticmethod
-    def _json_confirmed(*, node: dict, by_id: dict, visiting: set[str]) -> bool:
-        """Tell whether every path into a node passes an extract node that requests Docling JSON."""
+    def _json_confirmed(*, node: dict, by_id: dict, visiting: set[str], known: dict[str, bool]) -> bool:
+        """Tell whether every path into a node passes an extract node that requests Docling JSON.
+
+        `known` holds the answer for every node already settled, so a node shared by many paths is read once.
+        """
         is_extract = node.get(OperatorConstants.Misc.OPERATOR) == OperatorConstants.Operators.EXTRACT_OPERATOR
         if is_extract and FlowValidator._requests_json(extract_node=node):
             return True
+        if node["id"] in known:
+            return known[node["id"]]
         if node["id"] in visiting:
             return False
         parents = [
@@ -1496,9 +1502,11 @@ class FlowValidator:
             if edge[DocpipeConstants.NODE_ID_REF] in by_id
         ]
         visiting = visiting | {node["id"]}
-        return bool(parents) and all(
-            FlowValidator._json_confirmed(node=parent, by_id=by_id, visiting=visiting) for parent in parents
+        known[node["id"]] = bool(parents) and all(
+            FlowValidator._json_confirmed(node=parent, by_id=by_id, visiting=visiting, known=known)
+            for parent in parents
         )
+        return known[node["id"]]
 
     @staticmethod
     def _requests_json(*, extract_node: dict) -> bool:
