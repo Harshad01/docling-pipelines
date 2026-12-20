@@ -44,6 +44,11 @@ def provider_reply(*, message, usage=None) -> requests.Response:
     return response
 
 
+def answering(*, message):
+    """Patch the HTTP layer so every request gets a provider reply with ``message``."""
+    return patch(SESSION_REQUEST, autospec=True, return_value=provider_reply(message=message))
+
+
 def sent_payload(request) -> dict:
     return request.call_args.kwargs["json"]
 
@@ -67,7 +72,7 @@ class TestChatWithTools:
             {"role": "assistant", "content": None, "tool_calls": [{"id": "c1", "type": "function"}]},
             {"role": "tool", "tool_call_id": "c1", "content": "{}"},
         ]
-        with patch(SESSION_REQUEST, autospec=True, return_value=provider_reply(message={"content": "Done."})) as request:
+        with answering(message={"content": "Done."}) as request:
             client.chat_with_tools(messages=messages, tools=TOOLS)
 
         sent = sent_payload(request)["messages"]
@@ -75,14 +80,14 @@ class TestChatWithTools:
         assert sent[2] == {"role": "tool", "tool_call_id": "c1", "content": "{}"}
 
     def test_empty_tool_list_sends_no_tools(self, client):
-        with patch(SESSION_REQUEST, autospec=True, return_value=provider_reply(message={"content": "Done."})) as request:
+        with answering(message={"content": "Done."}) as request:
             result = client.chat_with_tools(messages=USER_HI, tools=[])
 
         assert "tools" not in sent_payload(request)
         assert (result.content, result.tool_calls) == ("Done.", ())
 
     def test_timeout_can_only_lower_the_client_limit_and_bounds_the_http_call(self, client):
-        with patch(SESSION_REQUEST, autospec=True, return_value=provider_reply(message={"content": "x"})) as request:
+        with answering(message={"content": "x"}) as request:
             for timeout in (5, 600, 2.2):
                 client.chat_with_tools(messages=USER_HI, tools=[], timeout=timeout)
 
@@ -113,7 +118,7 @@ class TestChatWithTools:
             {"role": "tool", "tool_call_id": "c1", "content": "confidential passage"},
         ]
         with caplog.at_level(logging.DEBUG):
-            with patch(SESSION_REQUEST, autospec=True, return_value=provider_reply(message={"content": "x"})):
+            with answering(message={"content": "x"}):
                 client.chat_with_tools(messages=messages, tools=TOOLS)
 
         logged = "\n".join(record.getMessage() for record in caplog.records)
