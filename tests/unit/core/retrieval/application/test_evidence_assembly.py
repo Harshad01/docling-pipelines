@@ -864,3 +864,31 @@ class TestDeadlineHandling:
         assert result.incomplete is True
         assert result.reasons == ("deadline",)
         assert len(store.reads) == 1
+
+    def test_assemble_paths_with_expired_deadline_reports_deadline_reason_only(self) -> None:
+        store, scope = _open_store_and_scope(
+            docs={"doc-a": FakeDocument(doc_hash="h1", chunks=("Acme supplies Northwind.",))}
+        )
+        service = _service(store=store)
+        deadline = CallDeadline.start(remaining_seconds=0.0)
+        path = PathItem(
+            entity_ids=("entity-supplier", "entity-buyer"),
+            steps=(
+                PathStep(
+                    from_entity_id="entity-supplier",
+                    from_role="supplier",
+                    fact=_fact(),
+                    to_role="buyer",
+                    to_entity_id="entity-buyer",
+                ),
+            ),
+        )
+
+        result = service.assemble_paths(paths=[path], scope=scope, deadline=deadline)
+
+        assert result.paths == ()
+        assert result.facts == ()
+        assert result.omitted_fact_keys == (("graph-target", "fact-1"),)
+        assert result.incomplete is True
+        assert result.reasons == ("deadline",)
+        assert store.reads == []

@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from docpipe.core.operators.graph.domain.models import CONTENT_REVISION_PREFIX
@@ -178,14 +178,15 @@ class EvidenceAssemblyService:
                 continue
             assembled.append(recovered)
 
-        assembled, omitted_keys, lost_entities, support_lost = self._prune_lost_support(
+        assembled, newly_omitted_keys, lost_entities = self._prune_lost_support(
             assembled=assembled,
             omitted_keys=omitted_keys,
             support_map=support_map,
             unavailable_chunks=unavailable_support_chunks,
             unavailable_fact_ids=unavailable_fact_ids,
         )
-        if support_lost:
+        if newly_omitted_keys:
+            omitted_keys.extend(newly_omitted_keys)
             reasons.append(_SOURCE_UNAVAILABLE)
 
         if max_chars is not None:
@@ -227,9 +228,9 @@ class EvidenceAssemblyService:
     ) -> AssembledPathsResult:
         """Recover facts backing each path, drop broken paths, and trim whole paths to ``max_chars``."""
         self._validate_max_chars(max_chars=max_chars)
-        unique_facts = self._dedupe_facts(facts=[step.fact for path in paths for step in path.steps])
+        raw_facts = [step.fact for path in paths for step in path.steps]
         facts_result = self.assemble_facts(
-            facts=unique_facts,
+            facts=raw_facts,
             scope=scope,
             deadline=deadline,
             max_chars=None,
@@ -242,15 +243,11 @@ class EvidenceAssemblyService:
         reasons: list[ReasonCode] = list(facts_result.reasons)
 
         surviving_paths: list[PathItem] = []
-        path_dropped = False
         for path in paths:
             rebuilt = self._rebuild_path(path=path, assembled_by_key=assembled_by_key, lost_entities=lost_entities)
             if rebuilt is None:
-                path_dropped = True
                 continue
             surviving_paths.append(rebuilt)
-        if path_dropped:
-            reasons.append(_SOURCE_UNAVAILABLE)
 
         if max_chars is not None:
             surviving_paths, trimmed_paths = self._trim_whole_items(
@@ -268,11 +265,9 @@ class EvidenceAssemblyService:
         surviving_facts = tuple(
             item for item in facts_result.facts if (item.fact.graph_id, item.fact.fact_id) in surviving_fact_keys
         )
-        omitted_keys = tuple(
-            (fact.graph_id, fact.fact_id)
-            for fact in unique_facts
-            if (fact.graph_id, fact.fact_id) not in surviving_fact_keys
-        )
+        # Deduplicate input fact keys in discovery order so each omitted key is reported once.
+        input_fact_keys = dict.fromkeys((fact.graph_id, fact.fact_id) for fact in raw_facts)
+        omitted_keys = tuple(key for key in input_fact_keys if key not in surviving_fact_keys)
         merged = merge_reasons(reasons)
         logger.debug(
             "Assembled %s paths (%s facts, incomplete=%s)",
@@ -325,19 +320,7 @@ class EvidenceAssemblyService:
             if dropped_indices[0] < retained[-1].original_index:
                 return None, fact_reasons
 
-        updated_fact = GraphFact(
-            graph_id=fact.graph_id,
-            fact_id=fact.fact_id,
-            document_id=fact.document_id,
-            statement=fact.statement,
-            predicate=fact.predicate,
-            roles=fact.roles,
-            attributes_json=fact.attributes_json,
-            anchor_kind=fact.anchor_kind,
-            anchor_id=fact.anchor_id,
-            sources=fact.sources,
-            evidence=tuple(item.entry for item in retained),
-        )
+        updated_fact = replace(fact, evidence=tuple(item.entry for item in retained))
         support_chunks, support_fact_ids = self._collect_fact_support(fact=updated_fact, support_map=support_map)
         return (
             AssembledFact(
@@ -395,14 +378,10 @@ class EvidenceAssemblyService:
                 reasons.append(_SOURCE_UNAVAILABLE)
             return None, reasons
 
+        # The first proving grant in scope order deterministically supplies pages, document_name, and location.
         first = proved[0]
-        hydrated = EvidenceEntry(
-            document_id=entry.document_id,
-            chunk_sequence_number=entry.chunk_sequence_number,
-            quote=entry.quote,
-            quote_start=entry.quote_start,
-            quote_end=entry.quote_end,
-            source_refs=entry.source_refs,
+        hydrated = replace(
+            entry,
             pages=first.pages,
             source_text=first.source_text,
             document_name=first.document_name,
@@ -505,18 +484,15 @@ class EvidenceAssemblyService:
     def _prune_lost_support(
         cls,
         *,
-        assembled: list[AssembledFact],
-        omitted_keys: list[tuple[str, str]],
+        assembled: Sequence[AssembledFact],
+        omitted_keys: Sequence[tuple[str, str]],
         support_map: Mapping[str, ProjectionSupport],
         unavailable_chunks: AbstractSet[ChunkRef],
         unavailable_fact_ids: AbstractSet[str],
-    ) -> tuple[list[AssembledFact], list[tuple[str, str]], set[str], bool]:
+    ) -> tuple[list[AssembledFact], list[tuple[str, str]], set[str]]:
         """Propagate lost entity support transitively across facts supported by omitted facts or chunks."""
         omitted_fact_ids = set(unavailable_fact_ids) | {fact_id for _, fact_id in omitted_keys}
         lost_entities: set[str] = set()
-        surviving = list(assembled)
-        updated_omitted = list(omitted_keys)
-        dropped_any = False
 
         while True:
             newly_lost = {
@@ -528,22 +504,22 @@ class EvidenceAssemblyService:
                     or any(fact_id in omitted_fact_ids for fact_id in support.support_fact_ids)
                 )
             }
-            lost_entities.update(newly_lost)
-            next_surviving: list[AssembledFact] = []
-            dropped_this_round = False
-            for item in surviving:
-                if cls._fact_entity_ids(fact=item.fact) & lost_entities:
-                    updated_omitted.append((item.fact.graph_id, item.fact.fact_id))
-                    omitted_fact_ids.add(item.fact.fact_id)
-                    dropped_this_round = True
-                    dropped_any = True
-                    continue
-                next_surviving.append(item)
-            surviving = next_surviving
-            if not newly_lost and not dropped_this_round:
+            if not newly_lost:
                 break
+            lost_entities.update(newly_lost)
+            for item in assembled:
+                if item.fact.fact_id not in omitted_fact_ids and cls._fact_entity_ids(fact=item.fact) & lost_entities:
+                    omitted_fact_ids.add(item.fact.fact_id)
 
-        return surviving, updated_omitted, lost_entities, dropped_any
+        surviving: list[AssembledFact] = []
+        newly_omitted_keys: list[tuple[str, str]] = []
+        for item in assembled:
+            if cls._fact_entity_ids(fact=item.fact) & lost_entities:
+                newly_omitted_keys.append((item.fact.graph_id, item.fact.fact_id))
+            else:
+                surviving.append(item)
+
+        return surviving, newly_omitted_keys, lost_entities
 
     @staticmethod
     def _rebuild_path(
@@ -560,15 +536,7 @@ class EvidenceAssemblyService:
             recovered = assembled_by_key.get((step.fact.graph_id, step.fact.fact_id))
             if recovered is None:
                 return None
-            steps.append(
-                PathStep(
-                    from_entity_id=step.from_entity_id,
-                    from_role=step.from_role,
-                    fact=recovered.fact,
-                    to_role=step.to_role,
-                    to_entity_id=step.to_entity_id,
-                )
-            )
+            steps.append(replace(step, fact=recovered.fact))
         return PathItem(entity_ids=path.entity_ids, steps=tuple(steps))
 
     @staticmethod
@@ -585,6 +553,7 @@ class EvidenceAssemblyService:
         total_chars = 2  # JSON array brackets.
         overflow = False
         for item in items:
+            # Survivors keep their input order, so the first item that does not fit ends the list.
             if overflow:
                 trimmed.append(to_key(item))
                 continue
