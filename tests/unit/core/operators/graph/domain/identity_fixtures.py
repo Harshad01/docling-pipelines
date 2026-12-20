@@ -21,6 +21,7 @@ DOCUMENT_IDS = (MEMBER_A[0], MEMBER_B[0], MEMBER_C[0])
 IDENTITY_ORDERS = tuple(permutations(DOCUMENT_IDS))
 IDENTITY_KEYWORDS = ("steel", "glass", "freight")
 NON_CLIQUE_THRESHOLD = 0.7
+# Just under the A-C keyword score, so the low threshold links A with C and the high one does not.
 CLIQUE_THRESHOLD = 0.49
 FAILED_SCORING_CHUNK = (MEMBER_B[0], 23)
 

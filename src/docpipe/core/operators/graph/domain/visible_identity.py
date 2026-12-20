@@ -57,15 +57,30 @@ class IdentityProjection:
         """Whether coverage lost support or source evidence."""
         return bool(self.reasons)
 
-    def resolve_required_entity_ids(self, *, entities: Iterable[LocalKey]) -> tuple[EntityId, ...] | None:
-        """Resolve ordered roles and an entity anchor together, or withhold the fact."""
-        resolved = []
-        for member in entities:
-            entity_id = self.entity_ids.get(member)
-            if entity_id is None:
-                return None
-            resolved.append(entity_id)
-        return tuple(resolved)
+
+def combine_projections(projections: Iterable[IdentityProjection]) -> IdentityProjection:
+    """Merge the per-name projections that one fact's roles and anchor span."""
+    entity_ids: dict[LocalKey, EntityId] = {}
+    omitted: set[LocalKey] = set()
+    reason_groups = []
+    for projection in projections:
+        entity_ids.update(projection.entity_ids)
+        omitted |= projection.omitted
+        reason_groups.append(projection.reasons)
+    return IdentityProjection(entity_ids=entity_ids, omitted=frozenset(omitted), reasons=merge_reasons(*reason_groups))
+
+
+def resolve_required_entity_ids(
+    *, projection: IdentityProjection, entities: Iterable[LocalKey]
+) -> tuple[EntityId, ...] | None:
+    """Resolve ordered roles and an entity anchor together, or withhold the fact."""
+    resolved = []
+    for member in entities:
+        entity_id = projection.entity_ids.get(member)
+        if entity_id is None:
+            return None
+        resolved.append(entity_id)
+    return tuple(resolved)
 
 
 def support_read_stop(*, budget: RecordBudget, deadline: CallDeadline) -> ReasonCode | None:
@@ -133,14 +148,13 @@ def _qualifying_links(
             continue
         if left[0] not in scoped_revisions or right[0] not in scoped_revisions:
             continue
-        left_revision, right_revision = scoped_revisions[left[0]], scoped_revisions[right[0]]
-        if (left_revision is not None and left_revision != support.left.revision) or (
-            right_revision is not None and right_revision != support.right.revision
-        ):
+        # Must run before the unproved check: a stale row is discarded even if its partner is unprovable.
+        if _is_stale_row(support=support, scoped_revisions=scoped_revisions):
             continue
-        if left_revision is None or right_revision is None:
+        if scoped_revisions[left[0]] is None or scoped_revisions[right[0]] is None:
             unproved.update(members.intersection((left, right)))
             continue
+        # Must run after the unproved check: an unprovable partner is never in members.
         if left not in members or right not in members:
             continue
         if chunk_is_proved(support.left) and chunk_is_proved(support.right):
@@ -148,6 +162,15 @@ def _qualifying_links(
         else:
             failed_proof = True
     return links, unproved, failed_proof
+
+
+def _is_stale_row(*, support: IdentitySupport, scoped_revisions: Mapping[str, str | None]) -> bool:
+    """Whether a side was scored against an older revision than the one now proved."""
+    for endpoint in (support.left, support.right):
+        proved_revision = scoped_revisions[endpoint.member[0]]
+        if proved_revision is not None and proved_revision != endpoint.revision:
+            return True
+    return False
 
 
 def _omit_connected(*, links: Iterable[tuple[LocalKey, LocalKey]], omitted: set[LocalKey]) -> None:

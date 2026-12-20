@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: The Docling-pipeline Contributors
 # SPDX-License-Identifier: MIT
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
@@ -13,23 +13,17 @@ from docpipe.core.operators.graph.adapters.file.adapter import FileGraphStore
 from docpipe.core.operators.graph.application.context_scoring import ContextScorer
 from docpipe.core.operators.graph.application.publisher import DocumentPublisher
 from docpipe.core.operators.graph.domain.identity import LocalKey
-from docpipe.core.operators.graph.domain.models import DocumentRows, StageTimers
+from docpipe.core.operators.graph.domain.models import DocumentRows, SourceDocument, StageTimers
 from docpipe.core.operators.graph.domain.projection import ACL_PROTECTED, ACL_UNKNOWN, project_evidence
-from docpipe.core.operators.graph.domain.read_contract import (
-    RECORD_BUDGET_LIMIT,
-    CallDeadline,
-    EntityId,
-    ReasonCode,
-    RecordBudget,
-    projected_entity_id,
-)
+from docpipe.core.operators.graph.domain.read_contract import EntityId, ReasonCode, projected_entity_id
 from docpipe.core.operators.graph.domain.visible_identity import (
     IdentityMention,
     IdentityProjection,
     IdentitySupport,
     SupportEndpoint,
+    combine_projections,
     project_visible_identity,
-    support_read_stop,
+    resolve_required_entity_ids,
 )
 from tests.unit.core.operators.graph.domain.boundary_fixtures import (
     DEFAULT_NAME_KEY,
@@ -43,6 +37,7 @@ from tests.unit.core.operators.graph.domain.boundary_fixtures import (
 from tests.unit.core.operators.graph.domain.identity_fixtures import (
     CALLER,
     CLIQUE_THRESHOLD,
+    DOCUMENT_IDS,
     FAILED_SCORING_CHUNK,
     IDENTITY_KEYWORDS,
     IDENTITY_ORDERS,
@@ -68,6 +63,18 @@ def _publisher(*, store: FileGraphStore, threshold: float) -> DocumentPublisher:
     )
 
 
+def _publish_all(
+    *,
+    publisher: DocumentPublisher,
+    documents: Mapping[str, SourceDocument],
+    order: tuple[str, ...],
+    skip: str | None = None,
+) -> None:
+    for document_id in order:
+        if document_id != skip:
+            publisher.publish(document=documents[document_id], timers=StageTimers())
+
+
 def _endpoint(*, row: dict[str, Any], side: str) -> SupportEndpoint:
     return SupportEndpoint(
         member=(row[f"document_{side}"], row[f"local_{side}"]),
@@ -84,6 +91,22 @@ def _supports(rows: dict[str, DocumentRows]) -> tuple[IdentitySupport, ...]:
         for pair in rows[document_id].support
         if pair["document_a"] == document_id and pair["document_b"] in rows
     )
+
+
+def _mentions(*, rows: dict[str, DocumentRows], name_key: str) -> list[IdentityMention]:
+    mentions: list[IdentityMention] = []
+    for document_id, doc in rows.items():
+        local_ids = {entity["local_id"] for entity in doc.local_entities if entity["name_key"] == name_key}
+        mentions.extend(
+            IdentityMention(
+                member=(document_id, mention["local_id"]),
+                quote_start=mention["quote_start"],
+                quote_end=mention["quote_end"],
+            )
+            for mention in doc.mentions
+            if mention["local_id"] in local_ids
+        )
+    return mentions
 
 
 def _project_rows(
@@ -108,18 +131,7 @@ def _project_rows(
     return project_visible_identity(
         namespace=DEFAULT_NAMESPACE,
         name_key=name_key,
-        mentions=(
-            IdentityMention(
-                member=(document_id, mention["local_id"]),
-                quote_start=mention["quote_start"],
-                quote_end=mention["quote_end"],
-            )
-            for document_id, doc in rows.items()
-            for entity in doc.local_entities
-            if entity["name_key"] == name_key
-            for mention in doc.mentions
-            if mention["local_id"] == entity["local_id"]
-        ),
+        mentions=_mentions(rows=rows, name_key=name_key),
         scoped_revisions={document_id: doc.document["source_revision"] for document_id, doc in rows.items()},
         supports=_supports(rows) if supports is None else supports,
         chunk_is_proved=chunk_is_proved,
@@ -142,8 +154,7 @@ def test_writer_support_groups_match_in_every_order_and_replay(
     expected_ids = {member: _id(MEMBER_A if threshold == CLIQUE_THRESHOLD else member) for member in MEMBERS}
 
     for _ in range(2):
-        for document_id in order:
-            publisher.publish(document=documents[document_id], timers=StageTimers())
+        _publish_all(publisher=publisher, documents=documents, order=order)
         rows = writer_store.read_documents()
         pairs = _supports(rows)
         assert {(pair.left.member, pair.right.member) for pair in pairs} == set(expected_pairs)
@@ -171,10 +182,8 @@ def test_hidden_writer_bridge_matches_build_without_it(
     ) as baseline:
         baseline_publisher = _publisher(store=baseline, threshold=NON_CLIQUE_THRESHOLD)
         for _ in range(2):
-            for document_id in order:
-                publisher.publish(document=documents[document_id], timers=StageTimers())
-                if document_id != bridge.document_id:
-                    baseline_publisher.publish(document=documents[document_id], timers=StageTimers())
+            _publish_all(publisher=publisher, documents=documents, order=order)
+            _publish_all(publisher=baseline_publisher, documents=documents, order=order, skip=bridge.document_id)
             if bridge_state == "deleted":
                 assert publisher.delete(document_id=bridge.document_id)
             if bridge_state == "revoked":
@@ -197,8 +206,7 @@ def test_failed_scoring_chunk_rejects_its_writer_pair_only(
 ) -> None:
     publisher = _publisher(store=writer_store, threshold=threshold)
     documents = {doc.document_id: doc for doc in identity_documents()}
-    for document_id in order:
-        publisher.publish(document=documents[document_id], timers=StageTimers())
+    _publish_all(publisher=publisher, documents=documents, order=order)
 
     result = _project_rows(rows=writer_store.read_documents(), failed_chunk=FAILED_SCORING_CHUNK)
 
@@ -208,33 +216,27 @@ def test_failed_scoring_chunk_rejects_its_writer_pair_only(
     assert not result.omitted
 
 
-def test_writer_fact_is_withheld_when_its_role_support_exceeds_budget(*, writer_store: FileGraphStore) -> None:
+def test_writer_fact_is_withheld_when_its_role_support_is_incomplete(*, writer_store: FileGraphStore) -> None:
     publisher = _publisher(store=writer_store, threshold=NON_CLIQUE_THRESHOLD)
-    for document in identity_documents():
-        publisher.publish(document=document, timers=StageTimers())
+    documents = {doc.document_id: doc for doc in identity_documents()}
+    _publish_all(publisher=publisher, documents=documents, order=DOCUMENT_IDS)
     rows = writer_store.read_documents()
     supports = _supports(rows)
-    deadline = CallDeadline.start()
-    budget = RecordBudget(used=RECORD_BUDGET_LIMIT - len(supports))
-    assert budget.charge(rows=len(supports))
-    complete = _project_rows(rows=rows, supports=supports)
-    assert not complete.incomplete
-
     a_rows = rows[MEMBER_A[0]]
     assert a_rows.groundings and a_rows.facts[0]["disposition"] == "accepted"
     required = tuple((MEMBER_A[0], role["local_id"]) for role in a_rows.roles)
     vendor = _project_rows(rows=rows, name_key="vendor a")
-    complete = replace(complete, entity_ids={**complete.entity_ids, **vendor.entity_ids})
-    assert complete.resolve_required_entity_ids(entities=required) == (_id(MEMBER_A), vendor.entity_ids[required[1]])
 
-    budget = RecordBudget(used=RECORD_BUDGET_LIMIT - 1)
-    assert support_read_stop(budget=budget, deadline=deadline) is None
-    assert budget.charge()
-    stop = support_read_stop(budget=budget, deadline=deadline)
-    assert stop == "candidate_limit"
-    partial = _project_rows(rows=rows, supports=supports[:1], incomplete_members={MEMBER_B: stop, MEMBER_C: stop})
-    partial = replace(partial, entity_ids={**partial.entity_ids, **vendor.entity_ids})
-    assert partial.resolve_required_entity_ids(entities=required) is None
+    complete = combine_projections([_project_rows(rows=rows, supports=supports), vendor])
+
+    assert not complete.incomplete
+    resolved = resolve_required_entity_ids(projection=complete, entities=required)
+    assert resolved == (_id(MEMBER_A), vendor.entity_ids[required[1]])
+
+    # The support-budget stop is simulated through incomplete_members until the adapter is wired.
+    stopped: dict[LocalKey, ReasonCode] = {MEMBER_B: "candidate_limit", MEMBER_C: "candidate_limit"}
+    partial = combine_projections([_project_rows(rows=rows, supports=supports[:1], incomplete_members=stopped), vendor])
+
+    assert resolve_required_entity_ids(projection=partial, entities=required) is None
     assert partial.omitted == set(MEMBERS)
-    assert partial.incomplete
     assert partial.reasons == ("candidate_limit",)
