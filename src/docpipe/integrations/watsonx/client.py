@@ -8,6 +8,7 @@ Provides a unified interface for interacting with IBM watsonx.ai models,
 with support for chat completions and IAM token authentication.
 """
 
+import math
 import os
 from typing import Any
 
@@ -120,6 +121,8 @@ class WatsonXClient(BaseLLMClient):
             retry_min_wait=1.0,
             retry_max_wait=10.0,
         )
+        # Tool-calling turns are counted by the caller: one request, and no URL, prompt or tool text in the logs.
+        self._single_request_config = RestClientConfig(timeout=self.timeout, retry_max_attempts=1, log_requests=False)
 
         logger.info(
             "Initialized WatsonXClient with model '%s', container_kind '%s'",
@@ -246,12 +249,13 @@ class WatsonXClient(BaseLLMClient):
             raise ExternalServiceError(err_msg) from exc
 
     def chat_with_tools(
-        self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], **kwargs: Any
+        self, *, messages: list[dict[str, Any]], tools: list[dict[str, Any]], **kwargs: Any
     ) -> ToolChatReply:
         """
         Run one chat turn that may call tools.
 
         Unlike ``chat`` this makes a single request without retry: the caller counts every model call.
+        ``timeout`` also bounds the HTTP call, rounded up to whole seconds.
 
         Args:
             messages: Chat messages, including earlier assistant tool calls and their ``tool`` answers
@@ -280,13 +284,15 @@ class WatsonXClient(BaseLLMClient):
             payload["tool_choice_option"] = "auto"
 
         try:
-            result = self._get_rest_client().call_rest_json(
+            rest_client = RestClient(config=self._single_request_config, auth_token=self._get_access_token())
+            result = rest_client.call_rest_json(
                 method=RestMethod.POST,
                 url=f"{self.api_base}/ml/v1/text/chat",
                 json_data=payload,
                 headers={"Content-Type": "application/json", "Accept": "application/json"},
                 query_params={"version": "2023-10-25"},
                 expected_status_codes=[200],
+                timeout=math.ceil(timeout),
             )
             message = result["choices"][0]["message"]
             usage = result.get("usage") or {}

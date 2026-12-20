@@ -363,7 +363,7 @@ class LiteLLMLLMClient(BaseLLMClient):
             raise ExternalServiceError(msg) from e
 
     def chat_with_tools(
-        self, messages: list[dict[str, Any]], tools: list[dict[str, Any]], **kwargs: Any
+        self, *, messages: list[dict[str, Any]], tools: list[dict[str, Any]], **kwargs: Any
     ) -> ToolChatReply:
         """
         Run one chat turn that may call tools.
@@ -386,6 +386,8 @@ class LiteLLMLLMClient(BaseLLMClient):
         combined_kwargs = {**self.config, **kwargs}
         combined_kwargs.pop("stream", None)
         timeout = float(combined_kwargs.pop("timeout", 600.0))
+        # The caller counts every model call, so neither LiteLLM nor the provider SDK may retry on its own.
+        combined_kwargs.update(num_retries=0, max_retries=0)
         if tools:
             combined_kwargs["tools"] = tools
         try:

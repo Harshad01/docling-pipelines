@@ -3,6 +3,7 @@
 
 """Unit tests for ``LiteLLMLLMClient.chat_with_tools``. ``litellm.completion`` is patched, so no provider is called."""
 
+import inspect
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -35,7 +36,7 @@ class TestChatWithTools:
         with patch.object(
             client.litellm, "completion", return_value=completion_reply(tool_calls=[tool_call()])
         ) as call:
-            reply = client.chat_with_tools(MESSAGES, TOOLS, timeout=7)
+            reply = client.chat_with_tools(messages=MESSAGES, tools=TOOLS, timeout=7)
 
         assert call.call_args.kwargs["tools"] == TOOLS
         assert call.call_args.kwargs["timeout"] == 7.0
@@ -46,19 +47,19 @@ class TestChatWithTools:
 
     def test_text_answer_has_no_tool_calls(self, client):
         with patch.object(client.litellm, "completion", return_value=completion_reply(content="Done.")):
-            reply = client.chat_with_tools(MESSAGES, TOOLS)
+            reply = client.chat_with_tools(messages=MESSAGES, tools=TOOLS)
 
         assert (reply.content, reply.tool_calls) == ("Done.", ())
 
     def test_empty_tool_list_sends_no_tools(self, client):
         with patch.object(client.litellm, "completion", return_value=completion_reply(content="Done.")) as call:
-            client.chat_with_tools(MESSAGES, [])
+            client.chat_with_tools(messages=MESSAGES, tools=[])
 
         assert "tools" not in call.call_args.kwargs
 
     def test_missing_usage_counts_as_zero(self, client):
         with patch.object(client.litellm, "completion", return_value=completion_reply(content="x", usage=None)):
-            reply = client.chat_with_tools(MESSAGES, [])
+            reply = client.chat_with_tools(messages=MESSAGES, tools=[])
 
         assert (reply.input_tokens, reply.output_tokens) == (0, 0)
 
@@ -67,11 +68,30 @@ class TestChatWithTools:
             client.litellm, "completion", side_effect=RuntimeError("secret host http://internal")
         ) as call:
             with pytest.raises(ExternalServiceError) as raised:
-                client.chat_with_tools(MESSAGES, TOOLS)
+                client.chat_with_tools(messages=MESSAGES, tools=TOOLS)
 
         assert call.call_count == 1
         assert "internal" not in str(raised.value)
 
     def test_empty_messages_are_refused(self, client):
         with pytest.raises(ConfigurationError, match="non-empty list"):
-            client.chat_with_tools([], TOOLS)
+            client.chat_with_tools(messages=[], tools=TOOLS)
+
+    def test_messages_and_tools_are_keyword_only(self, client):
+        parameters = inspect.signature(client.chat_with_tools).parameters
+
+        assert parameters["messages"].kind is inspect.Parameter.KEYWORD_ONLY
+        assert parameters["tools"].kind is inspect.Parameter.KEYWORD_ONLY
+
+    def test_the_provider_library_is_told_not_to_retry(self, client):
+        with patch.object(client.litellm, "completion", return_value=completion_reply(content="x")) as call:
+            client.chat_with_tools(messages=MESSAGES, tools=[])
+
+        assert (call.call_args.kwargs["num_retries"], call.call_args.kwargs["max_retries"]) == (0, 0)
+
+    def test_a_retry_setting_in_the_client_config_cannot_turn_retries_back_on(self):
+        client = LiteLLMLLMClient(model_name="gpt-4", api_key="test-key", num_retries=5)  # pragma: allowlist secret
+        with patch.object(client.litellm, "completion", return_value=completion_reply(content="x")) as call:
+            client.chat_with_tools(messages=MESSAGES, tools=[])
+
+        assert call.call_args.kwargs["num_retries"] == 0
