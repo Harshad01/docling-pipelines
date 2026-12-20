@@ -3,7 +3,7 @@
 
 """The extraction result of one document, in the records of the shared Arrow payload."""
 
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -28,7 +28,7 @@ class DocumentResult:
     counts: Counter[str] = field(default_factory=Counter)
     source_counts: Counter[str] = field(default_factory=Counter)
     call_counts: Counter[str] = field(default_factory=Counter)
-    timings: Counter[str] = field(default_factory=Counter)
+    timings: defaultdict[str, float] = field(default_factory=lambda: defaultdict(float))
 
     @classmethod
     def failed(cls, *, reason: str, chunk_sequences: tuple[int, ...] = ()) -> "DocumentResult":

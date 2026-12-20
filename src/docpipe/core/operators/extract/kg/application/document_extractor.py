@@ -28,8 +28,10 @@ from docpipe.core.operators.extract.kg.domain.models import (
     STATUS_EMPTY,
     STATUS_EXTRACTED,
     STATUS_FAILED,
+    AliasClaim,
     ClassField,
     DocumentInput,
+    FactClaim,
     Mention,
     SourceProposals,
 )
@@ -230,7 +232,8 @@ def _chunk_outcomes(
 ) -> list[dict[str, Any]]:
     """Give every chunk one outcome: failed, else extracted if any source proposed something, else empty."""
     sources: dict[int, set[str]] = {}
-    for item in (*proposals.mentions, *proposals.aliases, *proposals.facts):
+    claims: list[Mention | AliasClaim | FactClaim] = [*proposals.mentions, *proposals.aliases, *proposals.facts]
+    for item in claims:
         if item.source != SOURCE_HINT:
             sources.setdefault(item.evidence.chunk_sequence_number, set()).add(item.source)
     for party in proposals.parties:

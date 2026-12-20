@@ -254,11 +254,12 @@ class KGExtractOperator(AbstractOperator):
             },
         }
 
-    def validate(self, *, errors: list[str], warnings: list[str], available_features: list[str]) -> None:
+    def validate(self, errors: list[str], warnings: list[str], available_features: list[str]) -> None:
         """Check the settings and the input columns, both at flow validation and before execution."""
         errors.extend(self._setting_errors())
         required = [OperatorConstants.Columns.ID, self.chunks_column] if isinstance(self.chunks_column, str) else []
-        OperatorUtils.validate_columns(available_features, required, self.short_name, errors)
+        # Same call as AbstractOperator.validate, which passes the plain list the validator collects.
+        OperatorUtils.validate_columns(available_features, required, self.short_name, errors)  # type: ignore[arg-type]
 
     def transform(self, table: pa.Table) -> TransformResult:
         """Extract every row and return the table with the KG columns replaced."""
@@ -384,7 +385,8 @@ class KGExtractOperator(AbstractOperator):
             report[name] += result.counts[name]
         report["sources"].update(result.source_counts)
         report["calls"].update(result.call_counts)
-        report["timings_seconds"].update(result.timings)
+        for stage, seconds in result.timings.items():
+            report["timings_seconds"][stage] += seconds
         report["warnings"].extend(result.warnings)
 
     def _failure_reason(self, *, exc: BaseException) -> str:

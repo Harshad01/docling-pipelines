@@ -75,6 +75,14 @@ def _file_chunks(reference: dict[str, Any]) -> Iterator[dict[str, Any]]:
         raise InvalidDocumentError(msg) from error
 
 
+def _integer_field(*, raw: dict[str, Any], key: str, label: str) -> int:
+    value = raw.get(key)
+    if isinstance(value, bool) or not isinstance(value, int):
+        msg = f"Chunk has no integer {label}"
+        raise InvalidDocumentError(msg)
+    return value
+
+
 def _read_chunk(*, raw: Any) -> SourceChunk:
     """Validate one chunk: its text, sequence number and start index."""
     if not isinstance(raw, dict):
@@ -84,12 +92,8 @@ def _read_chunk(*, raw: Any) -> SourceChunk:
     if not isinstance(text, str) or not text.strip():
         msg = "Chunk has no text"
         raise InvalidDocumentError(msg)
-    sequence = raw.get(OperatorConstants.Columns.CHUNK_SEQUENCE_NUMBER)
-    start_index = raw.get("start_index")
-    for value, label in ((sequence, "sequence number"), (start_index, "start index")):
-        if isinstance(value, bool) or not isinstance(value, int):
-            msg = f"Chunk has no integer {label}"
-            raise InvalidDocumentError(msg)
+    sequence = _integer_field(raw=raw, key=OperatorConstants.Columns.CHUNK_SEQUENCE_NUMBER, label="sequence number")
+    start_index = _integer_field(raw=raw, key="start_index", label="start index")
     structure = raw.get("structure")
     return SourceChunk(
         sequence=sequence,

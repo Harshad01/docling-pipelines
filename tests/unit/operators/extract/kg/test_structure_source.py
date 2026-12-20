@@ -101,7 +101,7 @@ class TestRecordedInvoice:
         assert [fact.predicate for fact in result.proposals.facts] == ["checkbox option"] * 2
 
     def test_checkboxes_state_their_own_option_and_state_only(self):
-        result, document = self.result()
+        result, _document = self.result()
 
         boxes = [fact for fact in result.proposals.facts if fact.predicate == "checkbox option"]
 
