@@ -51,8 +51,8 @@
         "provider": "litellm",
         "model_name": "openai/granite4:latest",
         "provider_config": {
-          "api_base": "http://localhost:11434/v1",
-          "api_key": "${OLLAMA_API_KEY:-ollama}"
+          "api_base": "${OLLAMA_API_BASE}",
+          "api_key": "${OLLAMA_API_KEY}"
         }
       },
       "depends_on": ["chunk_documents"]

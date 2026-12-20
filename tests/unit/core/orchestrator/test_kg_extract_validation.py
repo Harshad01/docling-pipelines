@@ -124,6 +124,12 @@ def validate(flow_definition: dict[str, Any]) -> dict[str, Any]:
     return ValidationService().validate_flow(flow_definition=flow_definition, is_elyra=False)
 
 
+def assert_only_the_storage_advisory(result: dict[str, Any]) -> None:
+    """The sample ends at kg_extract on purpose, so validation warns only that no storage operator follows."""
+    assert result["status"] == "SUCCEEDED_WITH_WARNINGS", result.get("errors")
+    assert [item["message_code"] for item in result["warnings"]] == ["GENERATE_OUTPUT_MISSING"]
+
+
 def kg_node(flow_definition: dict[str, Any]) -> dict[str, Any]:
     return next(item for item in flow_definition["flow"] if item["type"] == "kg_extract")
 
@@ -132,8 +138,7 @@ class TestSampleFlow:
     def test_the_shipped_sample_has_no_errors_and_no_json_warning(self, flow):
         result = validate(flow)
 
-        assert result["status"] == "SUCCEEDED", result.get("errors")
-        assert WARNING not in json.dumps(result.get("warnings"))
+        assert_only_the_storage_advisory(result)
 
     @pytest.mark.parametrize("provider", ["docling_serve", "docling_library"])
     def test_requested_json_on_either_extract_provider_clears_the_warning(self, flow, provider):
@@ -144,8 +149,7 @@ class TestSampleFlow:
 
         result = validate(flow)
 
-        assert result["status"] == "SUCCEEDED", result.get("errors")
-        assert WARNING not in json.dumps(result.get("warnings"))
+        assert_only_the_storage_advisory(result)
 
     def test_dropping_json_from_the_extract_node_warns_without_failing(self, flow):
         config = next(item for item in flow["flow"] if item["type"] == "extract_operator")["config"]
@@ -221,4 +225,4 @@ class TestSampleFlow:
     def test_a_key_the_framework_adds_is_not_rejected(self, flow):
         kg_node(flow)["config"]["job_id"] = "job-1"
 
-        assert validate(flow)["status"] == "SUCCEEDED"
+        assert_only_the_storage_advisory(validate(flow))
