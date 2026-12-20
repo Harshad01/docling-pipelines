@@ -652,3 +652,56 @@ def test_path_expansion_caps_visible_fanout(neo4j_backend):
     result = read(**args, tool="find_path", start_entity_id=EntityId(start), end_entity_id=EntityId(end), limit=20)
     assert result.reasons == ("fanout_limit", "result_limit")
     assert [path.steps[0].fact.fact_id for path in result.items] == [fact.fact_id for fact in facts[:20]]
+
+
+def _document_with_unlocated_vendor():
+    """Vendor fact cannot be projected because the vendor entity has no located mention."""
+    original = identity_documents()[0]
+    acme, vendor = original.entities
+    unlocated = replace(
+        vendor, evidence=tuple(replace(item, quote_start=None, quote_end=None) for item in vendor.evidence)
+    )
+    projectable = replace(original.facts[0], fact_id="carrier-only", roles=(("carrier", "e"),))
+    return replace(original, entities=(acme, unlocated), facts=(original.facts[0], projectable))
+
+
+@pytest.fixture
+def withheld_fact_read(neo4j_backend):
+    reader, store, _, _, namespace = neo4j_backend
+    document = _document_with_unlocated_vendor()
+    publish(store=store, documents=(document,))
+    scope = scope_for(namespace=namespace, grants=identity_grants(documents=(document,)))
+    args = {"reader": reader, "scope": scope, "attachments": Attachments((document,))}
+    return lambda **selectors: read(**args, **selectors), document
+
+
+def test_withheld_fact_by_id_is_incomplete(withheld_fact_read):
+    get, _ = withheld_fact_read
+    withheld = get(tool="get_facts", selector=FactIds(fact_ids=("vendor-shipment",)))
+    assert withheld.items == ()
+    assert withheld.reasons == ("source_unavailable",)
+    mixed = get(tool="get_facts", selector=FactIds(fact_ids=("vendor-shipment", "carrier-only")))
+    assert [fact.fact_id for fact in mixed.items] == ["carrier-only"]
+    assert mixed.reasons == ("source_unavailable",)
+
+
+def test_withheld_fact_by_document_is_incomplete(withheld_fact_read):
+    get, document = withheld_fact_read
+    result = get(tool="get_facts", selector=DocumentId(document_id=document.document_id))
+    assert [fact.fact_id for fact in result.items] == ["carrier-only"]
+    assert result.reasons == ("source_unavailable",)
+
+
+def test_withheld_fact_in_expansion_is_incomplete(withheld_fact_read):
+    get, _ = withheld_fact_read
+    acme = get(tool="find_entities", name="Acme").items[0].entity_id
+    result = get(tool="expand_entity", entity_id=EntityId(acme))
+    assert [fact.fact_id for fact in result.items] == ["carrier-only"]
+    assert result.reasons == ("source_unavailable",)
+
+
+def test_missing_fact_id_keeps_unavailable_reason(withheld_fact_read):
+    get, _ = withheld_fact_read
+    result = get(tool="get_facts", selector=FactIds(fact_ids=("missing-fact",)))
+    assert result.items == ()
+    assert result.reasons == ("unavailable",)

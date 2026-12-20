@@ -129,9 +129,13 @@ class ReadFacts:
         evidence = self._evidence(fact=fact, params=params)
         if not evidence:
             return None
+        recorded = len(self._session.reasons)
         roles = self._roles(fact=fact, params=params)
         anchor = self._anchor(fact)
         if roles is None or anchor is None:
+            # Reads that failed already left a reason. A silent miss means an entity has no visible ID.
+            if len(self._session.reasons) == recorded:
+                self._session.reasons.append("source_unavailable")
             return None
         return GraphFact(
             graph_id=self._graph_id,
