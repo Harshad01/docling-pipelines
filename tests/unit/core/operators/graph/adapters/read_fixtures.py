@@ -174,14 +174,15 @@ class SetSpec:
     documents: tuple[SourceDocument, ...]
     revision_overrides: Mapping[str, str | None] = field(default_factory=dict)
 
-    def grant(self) -> SetGrant:
-        """Build the trusted grant of this set."""
+    def grant(self, *, caller: str = CALLER) -> SetGrant:
+        """Build the caller-prefiltered grant: a protected set lists only the documents that name the caller."""
         return SetGrant(
             set_id=self.set_id,
             acl_state=self.acl_state,
             documents={
                 document.document_id: self.revision_overrides.get(document.document_id, document.source_revision)
                 for document in self.documents
+                if self.acl_state != ACL_PROTECTED or caller in (document.allowed_users or ())
             },
         )
 
@@ -209,7 +210,7 @@ class World:
             library_id="library-1",
             caller=caller,
             namespace=NAMESPACE,
-            grants=tuple(spec.grant() for spec in self.sets),
+            grants=tuple(spec.grant(caller=caller) for spec in self.sets),
         )
 
     def verifier(self, *, attachment_overrides: Mapping[tuple[str, str, int], str] | None = None) -> FakeVerifier:

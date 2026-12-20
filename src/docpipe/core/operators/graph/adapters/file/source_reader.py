@@ -12,15 +12,15 @@ from typing import Any
 from docpipe.core.operators.graph.adapters.file.read_session import ReadSession, Row
 from docpipe.core.operators.graph.adapters.file.read_sql import chunk_by_key, documents_by_id
 from docpipe.core.operators.graph.domain.ports.graph_read import ChunkBindingVerifier
-from docpipe.core.operators.graph.domain.projection import ACL_UNPROTECTED, SetGrant
+from docpipe.core.operators.graph.domain.projection import SetGrant
 from docpipe.core.operators.graph.domain.read_contract import SourceGrant
 
 
 @dataclass(frozen=True, kw_only=True)
 class DocumentInfo:
-    """An authorized stored document and the grants that serve exactly its stored revision.
+    """A stored document that is in scope and the grants that serve exactly its stored revision.
 
-    No grants means the caller may read the document but no set serves its stored revision.
+    No grants means the document is in scope but no set serves its stored revision.
     """
 
     document_id: str
@@ -102,15 +102,12 @@ class SourceReader:
         return None
 
     def _document_info(self, *, row: Row) -> DocumentInfo:
-        scope = self._session.scope
-        allowed = None if row["allowed_users"] is None else json.loads(row["allowed_users"])
         grants = tuple(
             sorted(
                 (
                     grant
-                    for grant in scope.active_grants
+                    for grant in self._session.scope.active_grants
                     if grant.documents.get(row["document_id"]) == row["source_revision"]
-                    and (grant.acl_state == ACL_UNPROTECTED or (allowed is not None and scope.caller in allowed))
                 ),
                 key=lambda grant: grant.set_id,
             )

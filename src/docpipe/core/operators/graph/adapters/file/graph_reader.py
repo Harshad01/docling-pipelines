@@ -31,6 +31,7 @@ from docpipe.core.operators.graph.domain.read_contract import (
     MAX_EXPAND_ENTITY_LIMIT,
     MAX_EXPANSION_FANOUT,
     MAX_FIND_ENTITIES_LIMIT,
+    MAX_FIND_PATH_LIMIT,
     MAX_GET_FACTS_LIMIT,
     CallDeadline,
     ChunkItem,
@@ -155,7 +156,15 @@ class FileGraphReader(GraphReadPort):
         deadline: CallDeadline,
         budget: RecordBudget,
     ) -> ReadEnvelope[PathItem]:
-        raise NotImplementedError
+        """Find visible role connections of at most two distinct facts, shortest first."""
+        readers = self._readers(graph_id=graph_id, scope=scope, verifier=verifier, deadline=deadline, budget=budget)
+
+        def work(items: list[PathItem]) -> None:
+            readers.paths.find(
+                start_id=start_entity_id, end_id=end_entity_id, limit=min(limit, MAX_FIND_PATH_LIMIT), out=items
+            )
+
+        return self._collect(session=readers.session, work=work)
 
     def get_facts(
         self,

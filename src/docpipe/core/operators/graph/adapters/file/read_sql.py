@@ -14,12 +14,10 @@ from typing import Any
 
 from docpipe.core.operators.graph.domain.identity import LocalKey
 from docpipe.core.operators.graph.domain.models import DISPOSITION_ACCEPTED
-from docpipe.core.operators.graph.domain.read_contract import ACL_UNPROTECTED, ReadScope
+from docpipe.core.operators.graph.domain.read_contract import ReadScope
 
 # Name of the SQL function that applies the writer's name normalization to stored text.
 NORMALIZE_FUNCTION = "kg_normalize"
-
-_ACL_CHECK = "list_contains(from_json(CAST(d.allowed_users AS JSON), '[\"VARCHAR\"]'), ?)"
 
 
 @dataclass(frozen=True)
@@ -31,11 +29,11 @@ class Query:
 
 
 def scope_clause(*, scope: ReadScope, exact_revision: bool) -> Query:
-    """Build the CTE that lists the documents this caller may read.
+    """Build the CTE that lists the documents this call may read.
 
-    A document is listed when some known-state grant names it, the document is completed in the namespace
-    and either that grant removes the user check or the caller is in the document's current `allowed_users`
-    (null or empty denies). With `exact_revision` the grant must also name the stored revision.
+    The scope is already filtered for the caller, so a document is listed when a known-state grant
+    names it and the document is completed in the namespace. The graph's own copied `allowed_users`
+    is never a gate. With `exact_revision` the grant must also name the stored revision.
     """
     candidates = [
         candidate
@@ -44,18 +42,15 @@ def scope_clause(*, scope: ReadScope, exact_revision: bool) -> Query:
     ]
     revision_match = " AND s.revision = d.source_revision" if exact_revision else ""
     sql = (
-        "WITH scope AS (SELECT unnest(?::VARCHAR[]) AS document_id, unnest(?::VARCHAR[]) AS revision, "
-        "unnest(?::VARCHAR[]) AS acl_state), "
+        "WITH scope AS (SELECT unnest(?::VARCHAR[]) AS document_id, unnest(?::VARCHAR[]) AS revision), "
         "visible AS (SELECT DISTINCT d.namespace, d.document_id FROM kg_documents d "
         f"JOIN scope s ON s.document_id = d.document_id{revision_match} "
-        f"WHERE d.namespace = ? AND d.completed_at IS NOT NULL AND (s.acl_state = '{ACL_UNPROTECTED}' OR {_ACL_CHECK})) "
+        "WHERE d.namespace = ? AND d.completed_at IS NOT NULL) "
     )
     params = (
         [candidate.document_id for candidate in candidates],
         [candidate.source_revision for candidate in candidates],
-        [candidate.acl_state for candidate in candidates],
         scope.namespace,
-        scope.caller,
     )
     return Query(sql=sql, params=params)
 
@@ -73,7 +68,7 @@ def any_visible_document() -> Query:
 def documents_by_id(*, document_ids: list[str]) -> Query:
     """Authorized document rows by ID, whatever revision they hold."""
     return Query(
-        sql="SELECT d.document_id, d.name, d.source_revision, d.allowed_users FROM kg_documents d "
+        sql="SELECT d.document_id, d.name, d.source_revision FROM kg_documents d "
         f"{_visible('d')} WHERE d.document_id IN (SELECT unnest(?::VARCHAR[])) ORDER BY d.document_id",
         params=(document_ids,),
     )

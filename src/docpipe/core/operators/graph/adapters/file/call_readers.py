@@ -11,6 +11,7 @@ import duckdb
 
 from docpipe.core.operators.graph.adapters.file.fact_reader import FactReader
 from docpipe.core.operators.graph.adapters.file.identity_reader import IdentityReader
+from docpipe.core.operators.graph.adapters.file.path_search import PathSearch
 from docpipe.core.operators.graph.adapters.file.read_session import ReadSession
 from docpipe.core.operators.graph.adapters.file.source_reader import SourceReader
 from docpipe.core.operators.graph.domain.ports.graph_read import ChunkBindingVerifier
@@ -25,6 +26,7 @@ class CallReaders:
     sources: SourceReader
     identity: IdentityReader
     facts: FactReader
+    paths: PathSearch
 
     @classmethod
     def open(
@@ -42,4 +44,5 @@ class CallReaders:
         sources = SourceReader(session=session, verifier=verifier)
         identity = IdentityReader(session=session, sources=sources)
         facts = FactReader(session=session, sources=sources, identity=identity, graph_id=graph_id)
-        return cls(session=session, sources=sources, identity=identity, facts=facts)
+        paths = PathSearch(session=session, identity=identity, facts=facts)
+        return cls(session=session, sources=sources, identity=identity, facts=facts, paths=paths)

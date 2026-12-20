@@ -9,6 +9,7 @@ import duckdb
 import pytest
 
 from docpipe.core.operators.graph.adapters.file.graph_reader import FileGraphReader
+from docpipe.core.operators.graph.domain.projection import SetGrant
 from docpipe.core.operators.graph.domain.read_contract import CallDeadline, RecordBudget
 from tests.unit.core.operators.graph.adapters.file.file_world import fresh_call, open_reader, publish_world
 from tests.unit.core.operators.graph.adapters.read_fixtures import (
@@ -56,6 +57,20 @@ def test_probe_applies_each_set_acl(
 
     assert result.items == (expected,)
     assert not result.incomplete
+
+
+def test_the_copied_graph_acl_is_not_a_gate_for_a_prefiltered_scope(*, tmp_path: Path) -> None:
+    world = _world(acl_state=ACL_PROTECTED, allowed_users=("someone-else",))
+    prefiltered = SetGrant(set_id="set-a", acl_state=ACL_PROTECTED, documents={"doc-a": "content:doc-a"})
+    publish_world(world=world, path=tmp_path / "graph.duckdb")
+    deadline, budget = fresh_call()
+
+    with open_reader(path=tmp_path / "graph.duckdb") as reader:
+        result = reader.has_authorized_completed_document(
+            scope=replace(world.scope(), grants=(prefiltered,)), deadline=deadline, budget=budget
+        )
+
+    assert result.items == (True,)
 
 
 def test_probe_ignores_a_grant_at_another_revision(*, tmp_path: Path) -> None:
