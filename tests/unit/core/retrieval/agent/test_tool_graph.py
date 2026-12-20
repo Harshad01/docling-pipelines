@@ -62,7 +62,7 @@ from tests.unit.core.operators.graph.domain.boundary_fixtures import (
 
 OTHER_GRAPH_ID = GraphId("graph-other")
 RAW_CYPHER = "MATCH (n) RETURN n"
-SECRET_ERR = "driver-detail-internal-host-7687-private-db"
+DRIVER_ERR = "driver-detail-internal-host-7687-private-db"
 
 
 class _FakeVerifier:
@@ -579,8 +579,8 @@ class TestHandleAndFailureHandling:
 
     def test_port_timeout_and_runtime_errors_are_sanitized(self, caplog: pytest.LogCaptureFixture) -> None:
         bundle, port, *_ = _make_harness()
-        port.errors["find_entities"] = TimeoutError(SECRET_ERR)
-        port.errors["expand_entity"] = RuntimeError(SECRET_ERR)
+        port.errors["find_entities"] = TimeoutError(DRIVER_ERR)
+        port.errors["expand_entity"] = RuntimeError(DRIVER_ERR)
 
         with caplog.at_level(logging.WARNING):
             timeout_result = bundle.find_entities(graph_id=DEFAULT_GRAPH_ID, name="Acme")
@@ -588,7 +588,7 @@ class TestHandleAndFailureHandling:
 
         assert timeout_result == ReadEnvelope(items=(), incomplete=True, reasons=("deadline",))
         assert runtime_result == ReadEnvelope(items=(), incomplete=True, reasons=("unavailable",))
-        assert SECRET_ERR not in caplog.text
+        assert DRIVER_ERR not in caplog.text
         assert "entity-secret" not in caplog.text
 
     def test_dispatch_passes_over_returned_envelope_through_unchanged(self) -> None:
