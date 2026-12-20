@@ -9,6 +9,7 @@ rows) are exposed as ``chunk_sequence_number`` at the read-port boundary.
 
 from __future__ import annotations
 
+import math
 import time
 from collections import defaultdict, deque
 from collections.abc import Callable, Iterable
@@ -67,13 +68,13 @@ __all__ = [
     "EntitySourceRef",
     "EvidenceEntry",
     "ExtractionSource",
-    "FactId",
     "FactIds",
     "FactRole",
     "FactSelector",
     "GraphFact",
     "GraphId",
     "GraphToolName",
+    "MembershipCandidate",
     "PathItem",
     "PathStep",
     "ReadEnvelope",
@@ -130,7 +131,6 @@ EXTRACTION_SOURCES: tuple[ExtractionSource, ...] = ("structure", "open_llm", "sc
 
 GraphId = NewType("GraphId", str)
 EntityId = NewType("EntityId", str)
-FactId = NewType("FactId", str)
 
 MAX_ID_LENGTH = 256
 MAX_NAME_LENGTH = 512
@@ -176,9 +176,42 @@ def _require_non_negative_int(*, value: object, field_name: str) -> int:
     return value
 
 
-@dataclass(frozen=True)
+def _is_valid_content_revision(*, value: object) -> bool:
+    """Return True for a ``content:`` revision carrying a nonempty suffix."""
+    return (
+        isinstance(value, str)
+        and value.startswith(CONTENT_REVISION_PREFIX)
+        and bool(value[len(CONTENT_REVISION_PREFIX) :].strip())
+    )
+
+
+def _require_content_revision(*, value: object) -> str:
+    """Validate a content revision carrying a nonempty suffix after ``content:``."""
+    if not _is_valid_content_revision(value=value):
+        raise ValueError(f"source_revision must start with {CONTENT_REVISION_PREFIX!r} followed by a nonempty value")
+    return str(value)
+
+
+@dataclass(frozen=True, kw_only=True)
+class MembershipCandidate:
+    """Pre-proof scope candidate associating a document revision with a known-state set."""
+
+    set_id: str
+    acl_state: str
+    document_id: str
+    source_revision: str
+
+    def __post_init__(self) -> None:
+        _require_bounded_str(value=self.set_id, field_name="set_id", max_length=MAX_ID_LENGTH)
+        if self.acl_state not in (ACL_PROTECTED, ACL_UNPROTECTED):
+            raise ValueError(f"acl_state must be {ACL_PROTECTED!r} or {ACL_UNPROTECTED!r}")
+        _require_bounded_str(value=self.document_id, field_name="document_id", max_length=MAX_ID_LENGTH)
+        _require_content_revision(value=self.source_revision)
+
+
+@dataclass(frozen=True, kw_only=True)
 class SourceGrant:
-    """Proved grant binding one source document revision to the set that authorized it."""
+    """Grant created only at the proof boundary after ACL, exact revision, and chunk binding pass."""
 
     set_id: str
     document_id: str
@@ -187,11 +220,10 @@ class SourceGrant:
     def __post_init__(self) -> None:
         _require_bounded_str(value=self.set_id, field_name="set_id", max_length=MAX_ID_LENGTH)
         _require_bounded_str(value=self.document_id, field_name="document_id", max_length=MAX_ID_LENGTH)
-        if not isinstance(self.source_revision, str) or not self.source_revision.startswith(CONTENT_REVISION_PREFIX):
-            raise ValueError(f"source_revision must start with {CONTENT_REVISION_PREFIX!r}")
+        _require_content_revision(value=self.source_revision)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class ReadScope:
     """Trusted per-call visibility scope carrying each contributing set's grant and document allowlist."""
 
@@ -203,20 +235,29 @@ class ReadScope:
     def __post_init__(self) -> None:
         _require_bounded_str(value=self.library_id, field_name="library_id", max_length=MAX_ID_LENGTH)
         _require_bounded_str(value=self.caller, field_name="caller", max_length=MAX_ID_LENGTH)
-        _require_bounded_str(value=self.namespace, field_name="namespace", max_length=MAX_ID_LENGTH)
+        # Trusted namespace values match the writer contract, which has no 256-character cap.
+        if not isinstance(self.namespace, str) or not self.namespace.strip() or ":" in self.namespace:
+            raise ValueError("namespace must be a nonempty string without ':'")
 
     @property
     def active_grants(self) -> tuple[SetGrant, ...]:
         """Return grants with known ACL state (``protected`` or ``unprotected``)."""
         return tuple(grant for grant in self.grants if grant.acl_state in (ACL_PROTECTED, ACL_UNPROTECTED))
 
-    def source_grants(self, *, document_id: str) -> tuple[SourceGrant, ...]:
-        """Return known-state grants carrying a content revision for ``document_id``."""
-        found: list[SourceGrant] = []
+    def membership_candidates(self, *, document_id: str) -> tuple[MembershipCandidate, ...]:
+        """Return pre-proof candidates carrying a valid content revision for ``document_id``."""
+        found: list[MembershipCandidate] = []
         for grant in self.active_grants:
             revision = grant.documents.get(document_id)
-            if revision is not None and revision.startswith(CONTENT_REVISION_PREFIX):
-                found.append(SourceGrant(set_id=grant.set_id, document_id=document_id, source_revision=revision))
+            if revision is not None and _is_valid_content_revision(value=revision):
+                found.append(
+                    MembershipCandidate(
+                        set_id=grant.set_id,
+                        acl_state=grant.acl_state,
+                        document_id=document_id,
+                        source_revision=revision,
+                    )
+                )
         return tuple(found)
 
     def grants_by_document(self) -> dict[str, tuple[SetGrant, ...]]:
@@ -243,8 +284,20 @@ class CallDeadline:
         clock: Callable[[], float] = time.monotonic,
     ) -> CallDeadline:
         """Create a deadline capped at ``min(max_seconds, remaining_seconds)``."""
-        if max_seconds < 0:
-            raise ValueError("max_seconds must be >= 0")
+        if (
+            isinstance(max_seconds, bool)
+            or not isinstance(max_seconds, (int, float))
+            or not math.isfinite(max_seconds)
+            or max_seconds < 0
+            or max_seconds > MAX_CALL_DEADLINE_SECONDS
+        ):
+            raise ValueError(f"max_seconds must be a finite number between 0 and {MAX_CALL_DEADLINE_SECONDS}")
+        if remaining_seconds is not None and (
+            isinstance(remaining_seconds, bool)
+            or not isinstance(remaining_seconds, (int, float))
+            or math.isnan(remaining_seconds)
+        ):
+            raise ValueError("remaining_seconds must be a number (not NaN or a boolean)")
         effective = max_seconds if remaining_seconds is None else min(max_seconds, remaining_seconds)
         return cls(expires_at=clock() + max(0.0, effective))
 
@@ -257,7 +310,7 @@ class CallDeadline:
         return self.remaining(clock=clock) <= 0.0
 
 
-@dataclass
+@dataclass(kw_only=True)
 class RecordBudget:
     """Shared per-call counter charging one unit per fetched graph record row.
 
@@ -271,7 +324,11 @@ class RecordBudget:
 
     def __post_init__(self) -> None:
         _require_non_negative_int(value=self.limit, field_name="limit")
+        if self.limit > RECORD_BUDGET_LIMIT:
+            raise ValueError(f"limit must be at most {RECORD_BUDGET_LIMIT}")
         _require_non_negative_int(value=self.used, field_name="used")
+        if self.used > self.limit:
+            raise ValueError("used must be <= limit")
 
     @property
     def remaining(self) -> int:
@@ -294,6 +351,10 @@ class FactIds:
     fact_ids: tuple[str, ...]
 
     def __post_init__(self) -> None:
+        if not isinstance(self.fact_ids, (list, tuple)):
+            raise ValueError("fact_ids must be a list or tuple of strings")
+        if isinstance(self.fact_ids, list):
+            object.__setattr__(self, "fact_ids", tuple(self.fact_ids))
         if not 1 <= len(self.fact_ids) <= MAX_FACT_IDS_INPUT:
             raise ValueError(f"fact_ids must contain between 1 and {MAX_FACT_IDS_INPUT} items")
         for fact_id in self.fact_ids:
@@ -315,7 +376,7 @@ class DocumentId:
 FactSelector = FactIds | DocumentId
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class ChunkRef:
     """Exact graph chunk reference matching a stored document and chunk sequence."""
 
@@ -327,7 +388,7 @@ class ChunkRef:
         _require_non_negative_int(value=self.chunk_sequence_number, field_name="chunk_sequence_number")
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class FactRole:
     """One ordered participant role of a fact."""
 
@@ -335,7 +396,7 @@ class FactRole:
     entity_id: str
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class EvidenceEntry:
     """Authorized chunk-level citation backing a fact."""
 
@@ -358,9 +419,11 @@ class EvidenceEntry:
             for page in self.pages:
                 if isinstance(page, bool) or not isinstance(page, int):
                     raise ValueError("pages entries must be integers (not booleans)")
+            if len(set(self.pages)) != len(self.pages):
+                raise ValueError("pages must not contain duplicates")
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class GraphFact:
     """Accepted fact in the exact public ``graph_evidence`` shape."""
 
@@ -386,7 +449,7 @@ class GraphFact:
             raise ValueError("evidence must be nonempty")
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class EntityAlias:
     """Visible source-scoped alias reference from stored alias rows."""
 
@@ -403,7 +466,7 @@ class EntityAlias:
         _require_non_negative_int(value=self.chunk_sequence_number, field_name="chunk_sequence_number")
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class EntitySourceRef:
     """Visible source-scoped mention reference from stored mention rows."""
 
@@ -418,7 +481,7 @@ class EntitySourceRef:
         _require_non_negative_int(value=self.chunk_sequence_number, field_name="chunk_sequence_number")
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class EntityItem:
     """Visible entity candidate returned by ``find_entities``."""
 
@@ -429,7 +492,7 @@ class EntityItem:
     sources: tuple[EntitySourceRef, ...] = ()
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class PathStep:
     """One fact-role traversal step inside a ``PathItem``."""
 
@@ -440,7 +503,7 @@ class PathStep:
     to_entity_id: str
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class PathItem:
     """Bounded visible path of one or two distinct facts."""
 
@@ -462,7 +525,7 @@ class PathItem:
             raise ValueError("path facts must be distinct")
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class ChunkItem:
     """Visited chunk contributing at least one new fact or entity in ``get_chunk_context``."""
 
@@ -488,7 +551,7 @@ class ChunkItem:
             raise ValueError("entity_ids must be unique and sorted in ascending order")
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class ReadEnvelope[T]:
     """Typed bounded read result paired with completeness flag and reason codes."""
 
@@ -517,10 +580,9 @@ def merge_reasons(*reason_groups: Iterable[ReasonCode]) -> tuple[ReasonCode, ...
 
 def projected_entity_id(*, namespace: str, name_key: str, members: Iterable[LocalKey]) -> EntityId:
     """Derive a group's stable projected entity ID from its smallest ``(document_id, local_id)``."""
-    member_list = list(members)
-    if not member_list:
+    first_member = min(members, default=None)
+    if first_member is None:
         raise ValueError("members must be nonempty")
-    first_member = min(member_list)
     return EntityId(canonical_entity_id(namespace=namespace, name_key=name_key, first_member=first_member))
 
 

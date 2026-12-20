@@ -26,6 +26,7 @@ from docpipe.core.operators.graph.domain.read_contract import (
     ReadEnvelope,
     ReadScope,
     RecordBudget,
+    SourceGrant,
 )
 
 
@@ -40,8 +41,9 @@ class ChunkBindingVerifier(Protocol):
         source_revision: str,
         chunk_sequence_number: int,
         graph_text: str | None,
-    ) -> str | None:
-        """Return the proved attachment chunk text, or None when binding fails.
+        deadline: CallDeadline,
+    ) -> tuple[SourceGrant, str] | None:
+        """Return the proved ``SourceGrant`` and attachment chunk text, or None when binding fails.
 
         Adapters must still charge the fetched graph row against the call's
         ``RecordBudget`` even when this returns None.
