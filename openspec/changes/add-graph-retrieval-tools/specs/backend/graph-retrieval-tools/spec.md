@@ -57,14 +57,14 @@ Readers SHALL map each graph derivative's `backend` and `connection` to server c
 - **THEN** cards, DTOs, tool arguments and outputs, traces, logs and public errors expose no URI, host, port, username, password, database, filesystem path or `embedding_provider_config`
 
 ### Requirement: Graph embedding models follow the retrieval allowlist
-Before issuing a graph handle, the reader SHALL apply the vector rules for `retrieval.embeddings.allowed_models` to non-null `resolution.embedding`. A rejected target SHALL be skipped with the generic retrieval note `embedding_model_not_allowed`, graph coverage reason `unavailable` and response status `partial`. A lexical-only target SHALL bypass the check. Tool output, traces and errors SHALL omit model names, provider settings and credentials.
+Before issuing a graph handle, the reader SHALL validate `resolution.embedding` against `retrieval.embeddings.allowed_models`. All five read tools SHALL remain lexical and exact. Rejection (including null model ID in non-null embedding) SHALL skip the target with note `embedding_model_not_allowed`, reason `unavailable` and status `partial`. Null `resolution.embedding` SHALL bypass allowlist checks.
 
 #### Scenario: Allowed graph embedding model
 - **WHEN** an otherwise eligible graph target's recorded model ID matches an exact entry or the `"*"` entry for its embedding provider, using `retrieval.embeddings.default_provider` if the recorded provider is null
-- **THEN** the reader issues a graph handle and uses the recorded model ID for semantic queries
+- **THEN** the reader issues a graph handle and allows exact and lexical graph tool calls against that target
 
 #### Scenario: Graph embedding model is not allowed
-- **WHEN** the target's recorded model ID is not allowed for its effective provider, including when the provider has no allowlist entry
+- **WHEN** the target's recorded model ID is not allowed for its effective provider, including when the provider has no allowlist entry or when `resolution.embedding` is non-null but has a null model ID
 - **THEN** the reader issues no handle, makes no graph query or embedding call for that target and uses no alternate model or `default` connection. It records `embedding_model_not_allowed` in the existing retrieval notes without model or provider details. Graph coverage is incomplete with reason `unavailable`, the response status is `partial` and other eligible targets and standard retrieval continue.
 
 #### Scenario: Lexical-only graph bypasses the allowlist
@@ -97,6 +97,18 @@ When the library resolver reports `ambiguous_library_target`, the reader SHALL i
 - **WHEN** an otherwise eligible derivative has `retrievable: true`, known ACL state and a mapped reachable server connection whose bounded initialization read finds at least one completed document in the target namespace
 - **THEN** `describe_library` exposes a run-scoped graph handle for that target and the graph tools can query it under the existing access, evidence and flag rules
 
+#### Scenario: Foreign-only namespace occupancy at initialization
+- **WHEN** a derivative has `retrievable: true` and its mapped server connection is reachable, but the namespace contains completed documents only from foreign libraries not authorized in the caller's scope
+- **THEN** the reader detects no authorized completed documents, treats the handle as unavailable with reason `unavailable` and response status `partial`, and makes no tool call on it without disclosing foreign namespace occupancy
+
+#### Scenario: Missing file backend store at initialization
+- **WHEN** a file graph derivative specifies a `storage_path` that does not exist or has no DuckDB file
+- **THEN** the read-only probe does not create missing files or schemas, marks the handle `unavailable` with reason `unavailable` and response status `partial`, and makes no tool call on it
+
+#### Scenario: Derivative recorded as non-retrievable
+- **WHEN** a graph derivative has `retrievable: false` recorded on its data card
+- **THEN** the reader skips the target at admission without probing storage or issuing a handle, and graph coverage reports `incomplete: true` with reason `unavailable` and response status `partial`
+
 #### Scenario: Store fails after availability check
 - **WHEN** an initially reachable target fails during a graph call
 - **THEN** the call follows the existing sanitized unavailable and incomplete-result behavior instead of retrying another store
@@ -121,7 +133,7 @@ Every lookup, expansion, path hop and source recovery SHALL require exact namesp
 
 #### Scenario: Derivative resolution does not enumerate documents
 - **WHEN** retrieval resolves a library's graph derivatives
-- **THEN** the resolver supplies only contributing set identities, ACL states and graph metadata, and the retrieval membership port separately enumerates current document IDs and revision identities before graph access
+- **THEN** `DerivativeResolverPort.list_for_library` supplies only contributing set identities, ACL states and graph metadata (unpaged), and `LibraryMembershipPort` separately enumerates current document IDs and revision identities (`id` and `content:<doc_id_hash>`) using current set attachments as the ACL authority before graph access
 
 #### Scenario: Membership removed during the run
 - **WHEN** a document set is removed from the library after an earlier tool call
@@ -242,7 +254,7 @@ All graph tools SHALL exclude flagged and ungrounded facts, rejected aliases, st
 - **THEN** that edge supplies no path
 
 ### Requirement: Visible identity joins and grouping
-Lookup, expansion, traversal and returned entity IDs (including fact roles and entity anchors) SHALL use the same caller-visible grouping. Each cross-document identity join or grouping SHALL require direct qualifying mention support from current sources independently authorized for that caller. Shared stored IDs and chains through hidden mentions SHALL NOT establish identity.
+Lookup, expansion, traversal and returned entity IDs (including fact roles and entity anchors) SHALL use the same caller-visible grouping. Each cross-document identity join or grouping SHALL require direct qualifying mention support from current sources independently authorized for that caller to every member of the group. Shared stored IDs and chains through hidden mentions SHALL NOT establish identity.
 
 #### Scenario: Three same-name mentions with a hidden identity bridge
 - **WHEN** on Neo4j and local file three same-name mentions are written in all six orders and replayed unchanged, the middle mention qualifies with each endpoint but the endpoints lack direct support, and the middle mention is denied, deleted, unknown or revoked
@@ -325,7 +337,7 @@ Every visited chunk SHALL pass the membership, revision-bound grant, current ACL
 - **THEN** complete items already obtained remain, no item, fact or citation is cut into a fragment, the result reports `incomplete: true` with `deadline`, `candidate_limit` or `result_limit`, and the coverage call entry names `get_chunk_context`
 
 ### Requirement: Exact authorized source recovery
-When graph source text is absent, the tools SHALL recover text by exact chunk identity from an authorized chunk or vector store. Recovery SHALL use trusted field mappings, the same source grant as projection and current ACL checks. Similarity search or matching quotes and spans SHALL NOT substitute for exact identity or revision proof. Unrecoverable sources SHALL be omitted from citations with incomplete coverage.
+When graph source text is absent, the tools SHALL recover text by exact chunk identity from an authorized chunk or vector store. Recovery SHALL use documented index field mappings for document ID, original chunk sequence, revision and set scope, the same source grant as projection and current ACL checks. Similarity search or matching quotes and spans SHALL NOT substitute for exact identity or revision proof. Unrecoverable sources SHALL be omitted from citations with incomplete coverage.
 
 #### Scenario: Exact vector source available
 - **WHEN** graph text is absent and a configured vector mapping resolves the exact document and chunk in the current revision
@@ -435,7 +447,7 @@ Returned facts SHALL preserve the complete logical `attributes_json` envelope: r
 - **THEN** expansion, fact retrieval and public `graph_evidence` retain every literal, time value and diagnostic array unchanged in its original envelope location, while a flagged version remains excluded from ordinary evidence
 
 ### Requirement: Evidence indices remain stable under filtering
-If authorization, hydration or output trimming would shift a retained evidence entry's index or leave an indexed check without its source, the affected fact and dependent paths SHALL be omitted with incomplete coverage.
+Original evidence order from extraction and storage and index semantics SHALL be preserved. If authorization, hydration or output trimming would shift a retained evidence entry's index or leave an indexed check without its source, the affected fact and dependent paths SHALL be omitted with incomplete coverage.
 
 #### Scenario: Filtering would shift an evidence index or remove its source
 - **WHEN** hydration, access revalidation or the output cap removes evidence entry 0 and a value check refers to entry 1, or removes entry 1 itself
