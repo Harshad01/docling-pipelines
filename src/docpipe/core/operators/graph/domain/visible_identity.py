@@ -123,6 +123,7 @@ def _qualifying_links(
     supports: Iterable[IdentitySupport],
     chunk_is_proved: Callable[[SupportEndpoint], bool],
 ) -> tuple[list[tuple[LocalKey, LocalKey]], set[LocalKey], bool]:
+    """Find links and distinguish unproved revisions from failed scoring chunks."""
     links = []
     unproved: set[LocalKey] = set()
     failed_proof = False
@@ -150,6 +151,7 @@ def _qualifying_links(
 
 
 def _omit_connected(*, links: Iterable[tuple[LocalKey, LocalKey]], omitted: set[LocalKey]) -> None:
+    """Withhold the whole component if missing support could change its grouping."""
     if not omitted:
         return
     adjacency: dict[LocalKey, set[LocalKey]] = defaultdict(set)
