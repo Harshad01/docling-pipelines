@@ -1,8 +1,12 @@
+# SPDX-FileCopyrightText: The Docling-pipeline Contributors
+# SPDX-License-Identifier: MIT
+
 """Unit tests for graph scope construction from resolved library derivatives."""
 
 from __future__ import annotations
 
 import time
+from collections.abc import Mapping
 
 import pytest
 
@@ -69,7 +73,7 @@ def _build(store: FakeSourceStore, *derivatives: DocumentSetDerivative, deadline
     return builder.build(library_id=LIBRARY, caller=CALLER, deadline=deadline or CallDeadline.start())
 
 
-def _store(**sets: dict[str, str | None]) -> FakeSourceStore:
+def _store(**sets: Mapping[str, str | None]) -> FakeSourceStore:
     store = FakeSourceStore()
     for set_id, documents in sets.items():
         for document_id, doc_hash in documents.items():

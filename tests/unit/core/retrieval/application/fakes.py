@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: The Docling-pipeline Contributors
+# SPDX-License-Identifier: MIT
+
 """In-memory stand-ins for the membership and source read ports, shared by the retrieval application tests."""
 
 from __future__ import annotations
@@ -16,7 +19,7 @@ from docpipe.core.operators.graph.domain.projection import SetGrant
 from docpipe.core.operators.graph.domain.read_contract import CallDeadline, ReadScope
 
 NAMESPACE = "library-ns"
-CALLER = "alice"
+CALLER = "caller-1"
 LOCAL_PRINCIPAL = "<local-principal>"
 
 

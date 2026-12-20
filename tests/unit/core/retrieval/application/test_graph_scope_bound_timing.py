@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: The Docling-pipeline Contributors
+# SPDX-License-Identifier: MIT
+
 """Measures real resolution and real DuckDB membership at the interim library-size bound against the deadline."""
 
 from __future__ import annotations
@@ -70,7 +73,7 @@ def test_library_at_the_size_bound_resolves_and_lists_well_inside_the_deadline(t
             {
                 "id": [f"doc-{set_number}-{n}" for n in range(per_set)],
                 "doc_id_hash": [f"hash-{set_number}-{n}" for n in range(per_set)],
-                "allowed_users": [["alice"]] * per_set,
+                "allowed_users": [["caller-1"]] * per_set,
                 "chunked_content": [[{"chunk": "text " * 200, "chunk_sequence_number": 0}]] * per_set,
             }
         )

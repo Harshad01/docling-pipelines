@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: The Docling-pipeline Contributors
+# SPDX-License-Identifier: MIT
+
 """Unit tests for DuckDBSourceReader against a real DuckDB file and a recording storage wrapper."""
 
 from __future__ import annotations

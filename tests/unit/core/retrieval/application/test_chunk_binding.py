@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: The Docling-pipeline Contributors
+# SPDX-License-Identifier: MIT
+
 """Unit tests for the chunk binding proof of design decision 4."""
 
 from __future__ import annotations
@@ -158,11 +161,11 @@ class TestProveChunk:
 
 class TestProtectedSets:
     def test_listed_caller_is_proved(self) -> None:
-        store = _store(prot=FakeDocument("h1", users=("bob", CALLER)))
+        store = _store(prot=FakeDocument("h1", users=("other-user", CALLER)))
 
         assert _prove(store=store, grant=_protected_grant()) is not None
 
-    @pytest.mark.parametrize("users", [None, (), ("bob",)])
+    @pytest.mark.parametrize("users", [None, (), ("other-user",)])
     def test_missing_empty_or_other_users_deny_and_the_text_is_never_read(self, users: tuple[str, ...] | None) -> None:
         store = _store(prot=FakeDocument("h1", users=users))
 
@@ -188,7 +191,7 @@ class TestProtectedSets:
         assert store.chunk_reads == []
 
     def test_unprotected_set_needs_no_user_check(self) -> None:
-        store = _store(open=FakeDocument("h1", users=("bob",)))
+        store = _store(open=FakeDocument("h1", users=("other-user",)))
 
         assert _prove(store=store, grant=_open_grant()) is not None
 
@@ -205,7 +208,7 @@ class TestProtectedSets:
         }
         assert binding.prove_chunk(**arguments) is not None
 
-        store.sets["prot"][DOC] = FakeDocument("h1", users=("bob",))
+        store.sets["prot"][DOC] = FakeDocument("h1", users=("other-user",))
 
         assert binding.prove_chunk(**arguments) is None
 
@@ -243,7 +246,7 @@ class TestGrantingSets:
         assert [grant.set_id for grant in granted] == ["a", "b"]
 
     def test_open_attachment_beside_a_denied_one_proves_alone_and_the_denied_text_is_never_read(self) -> None:
-        store = _store(open=FakeDocument("h1"), prot=FakeDocument("h1", users=("bob",)))
+        store = _store(open=FakeDocument("h1"), prot=FakeDocument("h1", users=("other-user",)))
 
         granted = self._granting(store, _protected_grant("prot"), _open_grant("open"))
 
@@ -254,7 +257,7 @@ class TestGrantingSets:
         store = _store(
             open=FakeDocument("h1"),
             ok=FakeDocument("h1", users=(CALLER,)),
-            denied=FakeDocument("h1", users=("bob",)),
+            denied=FakeDocument("h1", users=("other-user",)),
             unk=FakeDocument("h1"),
         )
         grants = (
@@ -302,7 +305,7 @@ _COMBINATION_SETS = {
         ACL_PROTECTED,
         {
             "y-authorized": FakeDocument("hy", users=(CALLER,)),
-            "z-denied": FakeDocument("hz", users=("bob",)),
+            "z-denied": FakeDocument("hz", users=("other-user",)),
             "q-empty": FakeDocument("hq", users=()),
         },
     ),

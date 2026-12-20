@@ -52,6 +52,7 @@ class DuckDBSourceReader(LibraryMembershipPort, SourceChunkReadPort):
         self._attachments = attachment_repository
 
     def list_revisions(self, *, set_id: str, max_documents: int, deadline: CallDeadline) -> dict[str, str | None]:
+        """Select only ``id`` and ``doc_id_hash``; one extra row detects that the budget is exceeded."""
         try:
             table, columns = self._open(set_id=set_id, deadline=deadline)
             hash_column = self._column_or_null(columns=columns, name=_HASH_COLUMN)
@@ -67,6 +68,7 @@ class DuckDBSourceReader(LibraryMembershipPort, SourceChunkReadPort):
         return self._revisions(rows=rows)
 
     def read_source_row(self, *, set_id: str, document_id: str, deadline: CallDeadline) -> SourceRow | None:
+        """Read the revision and current ``allowed_users`` of one document, never its chunks."""
         try:
             rows = self._select_document(
                 set_id=set_id, document_id=document_id, wanted=(_HASH_COLUMN, _USERS_COLUMN), deadline=deadline
@@ -80,6 +82,7 @@ class DuckDBSourceReader(LibraryMembershipPort, SourceChunkReadPort):
     def read_chunk_text(
         self, *, set_id: str, document_id: str, chunk_sequence_number: int, deadline: CallDeadline
     ) -> str | None:
+        """Load the chunk list of one document only and return the text at ``chunk_sequence_number``."""
         try:
             rows = self._select_document(
                 set_id=set_id, document_id=document_id, wanted=(_CHUNKS_COLUMN,), deadline=deadline
@@ -122,6 +125,7 @@ class DuckDBSourceReader(LibraryMembershipPort, SourceChunkReadPort):
         )
 
     def _query(self, *, query: str, params: list[Any], deadline: CallDeadline) -> list[dict[str, Any]]:
+        """Run one read query, refusing to start once the call deadline is reached."""
         if deadline.expired():
             self._unreadable("deadline reached")
         try:
@@ -131,14 +135,17 @@ class DuckDBSourceReader(LibraryMembershipPort, SourceChunkReadPort):
 
     @staticmethod
     def _unreadable(reason: str) -> NoReturn:
+        """Fail with the internal error that the public methods translate into their port error."""
         raise _AttachmentUnreadableError(reason)
 
     @staticmethod
     def _column_or_null(*, columns: Iterable[str], name: str) -> str:
+        """Quote a column that exists, or select NULL so older tables without it read as missing data."""
         return f'"{name}"' if name in columns else "NULL"
 
     @staticmethod
     def _revision(*, doc_hash: Any) -> str | None:
+        """Build ``content:<doc_id_hash>`` from the raw hash, matching the revision stored in graph rows."""
         if isinstance(doc_hash, str) and doc_hash.strip():
             return f"{CONTENT_REVISION_PREFIX}{doc_hash}"
         return None
@@ -159,6 +166,7 @@ class DuckDBSourceReader(LibraryMembershipPort, SourceChunkReadPort):
 
     @staticmethod
     def _source_row(*, row: dict[str, Any]) -> SourceRow:
+        """Convert one selected row into its revision and ``allowed_users`` tuple."""
         users = DuckDBSourceReader._json_value(value=row[_USERS_COLUMN])
         if users is not None and not isinstance(users, list):
             raise ValueError("allowed_users is not a list")

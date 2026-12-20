@@ -30,6 +30,8 @@ _KNOWN_ACL_STATES = (AclState.PROTECTED, AclState.UNPROTECTED)
 
 
 class _TargetKey(NamedTuple):
+    """Identity of a graph target; a missing connection label is the ``default`` connection."""
+
     backend: str
     connection: str
     namespace: str
@@ -119,6 +121,7 @@ class GraphScopeBuilder:
 
     @staticmethod
     def _set_ids(*, members: list[DocumentSetDerivative]) -> set[str]:
+        """IDs of the sets that contribute to one target."""
         return {str(derivative.document_set_id) for derivative in members}
 
     @staticmethod
@@ -130,6 +133,7 @@ class GraphScopeBuilder:
         library_id: str,
         caller: str,
     ) -> GraphTargetScope:
+        """Give every contributing set its own grant; an unknown set has no inventory and so no documents."""
         grants = tuple(
             SetGrant(
                 set_id=str(derivative.document_set_id),
@@ -143,4 +147,5 @@ class GraphScopeBuilder:
 
     @staticmethod
     def _unavailable() -> ReadEnvelope[GraphTargetScope]:
+        """Withhold every target of the library."""
         return ReadEnvelope(items=(), incomplete=True, reasons=("unavailable",))
