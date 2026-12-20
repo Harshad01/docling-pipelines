@@ -1,0 +1,636 @@
+# SPDX-FileCopyrightText: The Docling-pipeline Contributors
+# SPDX-License-Identifier: MIT
+
+"""Extraction of one document through the operator, with a scripted model: the worked example of the design and its edges."""
+
+import json
+
+import pytest
+
+from docpipe.core.constants.constants import ExecutionStatus
+from tests.unit.operators.extract.kg import prompt_examples as examples
+from tests.unit.operators.extract.kg.fakes import (
+    FixedClasses,
+    ScriptedPort,
+    chunk_numbers,
+    decide_names,
+    headed_tables,
+    keep_every_name,
+    lease_row,
+    make_operator,
+    none_for_every_chunk,
+    run,
+)
+from tests.unit.operators.extract.kg.rows import recorded_row
+
+
+SCHEMA = {
+    "fields": [
+        {"name": "monthly_rent", "description": "rent"},
+        {"name": "status", "description": "state", "available_options": ["active", "ended"]},
+    ]
+}
+
+
+def lease_port(**handlers):
+    handlers.setdefault("extraction", lambda user: examples.LEASE_ANSWER)
+    handlers.setdefault("admission", decide_names(Lessor="DROP|label", Lessee="DROP|label"))
+    handlers.setdefault("card", lambda user: examples.CARD_ANSWER)
+    return ScriptedPort(**handlers)
+
+
+def facts_by_statement(row):
+    return {fact["statement"]: fact for fact in row["kg_facts"]}
+
+
+def envelope(fact):
+    return json.loads(fact["attributes_json"])
+
+
+class TestWorkedExample:
+    @pytest.fixture
+    def row(self):
+        rows, _ = run(make_operator(lease_port()), lease_row())
+        return rows[0]
+
+    def test_supported_facts_are_accepted_and_the_unsupported_one_is_flagged(self, row):
+        facts = facts_by_statement(row)
+
+        assert [fact["disposition"] for fact in facts.values()] == ["accepted", "accepted", "flagged"]
+        flagged = facts["TenantCo may not sublet Unit 12."]
+        assert flagged["flag_reasons"] == ["role_not_in_quote", "value_not_in_quote"]
+
+    def test_an_nary_fact_keeps_its_roles_in_order_and_anchors_on_the_first(self, row):
+        fact = facts_by_statement(row)["Acme Corp leases Unit 12 to TenantCo for EUR 1,200 per month from 1 May 2025."]
+        entities = {entity["entity_id"]: entity["name"] for entity in row["kg_entities"]}
+
+        assert [(role["role"], entities[role["entity_id"]]) for role in fact["roles"]] == [
+            ("lessor", "Acme Corp"),
+            ("lessee", "TenantCo"),
+            ("leased unit", "Unit 12"),
+        ]
+        assert fact["anchor_kind"] == "entity"
+        assert entities[fact["anchor_id"]] == "Acme Corp"
+        assert fact["sources"] == ["open_llm"]
+
+    def test_the_envelope_has_exactly_literals_time_and_diagnostics(self, row):
+        fact = facts_by_statement(row)["Acme Corp leases Unit 12 to TenantCo for EUR 1,200 per month from 1 May 2025."]
+        payload = envelope(fact)
+
+        assert list(payload) == ["literals", "time", "diagnostics"]
+        assert payload["literals"] == {"rent": "EUR 1,200 per month"}
+        assert payload["time"] == "from 1 May 2025"
+        assert list(payload["diagnostics"]) == ["rejected_roles", "value_checks", "conflicting_proposals"]
+        assert {check["result"] for check in payload["diagnostics"]["value_checks"]} == {"passed"}
+
+    def test_evidence_keeps_the_raw_span_of_the_chunk(self, row):
+        fact = facts_by_statement(row)["This lease is made between Acme Corp and TenantCo."]
+        evidence = fact["evidence"][0]
+
+        assert evidence["chunk_sequence_number"] == 4
+        assert row["chunked_content"][0]["chunk"][evidence["quote_start"] : evidence["quote_end"]] == evidence["quote"]
+
+    def test_defined_terms_become_aliases_and_party_roles(self, row):
+        names = {entity["entity_id"]: entity for entity in row["kg_entities"]}
+
+        assert {alias["short_name"]: alias["disposition"] for alias in row["kg_aliases"]} == {
+            "Lessor": "accepted",
+            "Lessee": "accepted",
+        }
+        assert {entity["name"]: entity["party_roles"] for entity in names.values()} == {
+            "Acme Corp": ["Lessor"],
+            "TenantCo": ["Lessee"],
+            "Unit 12": [],
+        }
+
+    def test_every_chunk_has_one_outcome(self, row):
+        assert row["kg_chunk_status"] == [
+            {
+                "chunk_sequence_number": 4,
+                "status": "extracted",
+                "sources": ["open_llm"],
+                "accepted_facts": 2,
+                "flagged_facts": 1,
+                "reason": None,
+            },
+            {
+                "chunk_sequence_number": 5,
+                "status": "empty",
+                "sources": ["open_llm"],
+                "accepted_facts": 0,
+                "flagged_facts": 0,
+                "reason": "no facts found",
+            },
+        ]
+
+    def test_the_card_selects_only_shown_parties_and_a_checked_date_fact(self, row):
+        card = row["kg_document_card"]
+        date_fact = facts_by_statement(row)[
+            "Acme Corp leases Unit 12 to TenantCo for EUR 1,200 per month from 1 May 2025."
+        ]
+
+        assert card["title"] == "Lease of Unit 12" and card["generated_text"] is True
+        assert card["date_fact_ids"] == [date_fact["fact_id"]]
+        assert len(card["party_entity_ids"]) == 2
+
+    def test_ids_are_the_same_on_every_run(self, row):
+        again, _ = run(make_operator(lease_port()), lease_row())
+
+        assert [e["entity_id"] for e in again[0]["kg_entities"]] == [e["entity_id"] for e in row["kg_entities"]]
+        assert [f["fact_id"] for f in again[0]["kg_facts"]] == [f["fact_id"] for f in row["kg_facts"]]
+
+
+class TestMetadata:
+    def test_counts_split_anchors_sources_calls_and_names(self):
+        _, metadata = run(make_operator(lease_port()), lease_row())
+        report = metadata["kg_extraction"]
+
+        assert metadata["node_status"] == ExecutionStatus.COMPLETED.value
+        assert (metadata["documents_in_scope"], metadata["processed_docs"], metadata["failed_docs_count"]) == (1, 1, 0)
+        assert (report["accepted_facts"], report["flagged_facts"]) == (2, 1)
+        assert (report["entity_anchored_facts"], report["document_anchored_facts"]) == (3, 0)
+        assert (report["admitted_names"], report["rejected_names"]) == (3, 0)
+        assert report["calls"] == {"table_shape": 0, "extraction": 1, "admission": 1, "card": 1}
+        assert report["sources"] == {"open_llm": 3}
+        assert (report["chunks_extracted"], report["chunks_empty"], report["chunks_failed"]) == (1, 1, 0)
+        assert set(report["timings_seconds"]) >= {"extraction", "admission", "assembly", "card"}
+        assert report["prompt_versions"]["open_extraction"] == "v1"
+
+    def test_sampling_settings_reach_every_call(self):
+        port = lease_port()
+
+        run(make_operator(port, temperature=0.2, max_output_tokens=777), lease_row())
+
+        assert {(call.settings["temperature"], call.settings["max_tokens"]) for call in port.calls} == {(0.2, 777)}
+
+
+class TestRoles:
+    def run_with(self, answer, **handlers):
+        port = lease_port(extraction=lambda user: answer, **handlers)
+        rows, _ = run(make_operator(port), lease_row())
+        return rows[0]
+
+    def test_a_reversed_role_assignment_is_flagged(self):
+        answer = (
+            'ENTITY|e1|4|Acme Corp|company|"This lease is made between Acme Corp ("Lessor") and TenantCo ("Lessee")."\n'
+            'ENTITY|e2|4|TenantCo|company|"This lease is made between Acme Corp ("Lessor") and TenantCo ("Lessee")."\n'
+            'FACT|f1|4|is made between|TenantCo and Acme Corp made this lease.|"This lease is made between Acme Corp ("Lessor") and TenantCo ("Lessee")."\n'
+            "ROLE|f1|party|e2\nROLE|f1|party|e1\nNONE|5\nEND\n"
+        )
+
+        fact = self.run_with(answer)["kg_facts"][0]
+
+        assert fact["flag_reasons"] == ["role_order_unsupported"]
+        assert fact["disposition"] == "flagged"
+
+    def test_an_undeclared_role_id_without_a_surface_is_flagged_as_malformed(self):
+        answer = (
+            'FACT|f1|4|leases|Acme Corp leases the unit.|"The Lessor leases Unit 12 to the Lessee for EUR 1,200 per month from 1 May 2025."\n'
+            "ROLE|f1|lessor|e9\nNONE|5\nEND\n"
+        )
+
+        fact = self.run_with(answer)["kg_facts"][0]
+
+        assert fact["roles"] == [] and fact["anchor_kind"] == "document"
+        assert fact["flag_reasons"] == ["role_reference_malformed"]
+        assert envelope(fact)["diagnostics"]["rejected_roles"] == [
+            {"role": "lessor", "model_id": "e9", "surface": None}
+        ]
+
+    def test_a_rejected_name_stays_a_literal_and_the_fact_is_flagged(self):
+        answer = (
+            'ENTITY|e1|4|Unit 12|rental unit|"The Lessor leases Unit 12 to the Lessee for EUR 1,200 per month from 1 May 2025."\n'
+            'FACT|f1|4|leases|The unit is leased.|"The Lessor leases Unit 12 to the Lessee for EUR 1,200 per month from 1 May 2025."\n'
+            "ROLE|f1|leased unit|e1\nNONE|5\nEND\n"
+        )
+
+        fact = self.run_with(answer, admission=decide_names(Unit_12="DROP|label"))["kg_facts"][0]
+
+        assert fact["roles"] == [] and fact["flag_reasons"] == ["unresolved_role"]
+        assert envelope(fact)["literals"] == {"leased unit": "Unit 12"}
+
+    def test_a_context_only_quote_cannot_ground_a_fact(self):
+        answer = 'FACT|f1|4|signed|Copies were signed.|"signed in two copies."\nNONE|5\nEND\n'
+
+        fact = self.run_with(answer)["kg_facts"][0]
+
+        assert fact["flag_reasons"] == ["quote_not_found"]
+        assert fact["evidence"][0]["quote_start"] is None
+
+
+class TestAliases:
+    def test_a_pronoun_alias_is_flagged_and_not_linked_to_an_accepted_fact(self):
+        answer = (
+            'ENTITY|e1|4|Acme Corp|company|"This lease is made between Acme Corp ("Lessor") and TenantCo ("Lessee")."\n'
+            'ALIAS|e1|4|Lessor|Acme Corp|"Acme Corp ("Lessor")"\nNONE|4\nNONE|5\nEND\n'
+        )
+        port = lease_port(extraction=lambda user: answer, admission=decide_names(Lessor="DROP|reference"))
+
+        rows, _ = run(make_operator(port), lease_row())
+
+        alias = rows[0]["kg_aliases"][0]
+        assert (alias["disposition"], alias["flag_reasons"]) == ("flagged", ["alias_unproved"])
+
+    def test_one_short_name_for_two_parties_is_a_conflict_and_neither_is_accepted(self):
+        row = lease_row()
+        row["chunked_content"][0]["chunk"] = 'Acme Corp ("Lessor") and TenantCo ("Lessor") sign.'
+        quote = 'Acme Corp ("Lessor") and TenantCo ("Lessor") sign.'
+        answer = (
+            f'ENTITY|e1|4|Acme Corp|company|"{quote}"\nENTITY|e2|4|TenantCo|company|"{quote}"\n'
+            'ALIAS|e1|4|Lessor|Acme Corp|"Acme Corp ("Lessor")"\n'
+            'ALIAS|e2|4|Lessor|TenantCo|"TenantCo ("Lessor")"\nNONE|4\nNONE|5\nEND\n'
+        )
+        port = lease_port(extraction=lambda user: answer, admission=decide_names(Lessor="DROP|label"))
+
+        rows, metadata = run(make_operator(port), row)
+
+        aliases = rows[0]["kg_aliases"]
+        assert [alias["flag_reasons"] for alias in aliases] == [["alias_conflict"], ["alias_conflict"]]
+        assert [alias["disposition"] for alias in aliases] == ["flagged", "flagged"]
+        assert metadata["kg_extraction"]["alias_conflicts"] == 2
+
+    def test_an_alias_whose_quote_lacks_the_full_name_is_flagged(self):
+        answer = (
+            'ENTITY|e1|4|Acme Corp|company|"This lease is made between Acme Corp ("Lessor") and TenantCo ("Lessee")."\n'
+            'ALIAS|e1|4|Lessor|Acme Corp|"The Lessor leases Unit 12 to the Lessee"\nNONE|4\nNONE|5\nEND\n'
+        )
+        port = lease_port(extraction=lambda user: answer, admission=decide_names(Lessor="DROP|label"))
+
+        rows, _ = run(make_operator(port), lease_row())
+
+        assert rows[0]["kg_aliases"][0]["flag_reasons"] == ["alias_unproved"]
+
+
+class TestEnvelopeKeys:
+    def test_class_fields_named_like_diagnostics_stay_literals(self):
+        names = ["time", "rejected_roles", "value_checks", "conflicting_proposals", "diagnostics"]
+        classes = FixedClasses({"lease": {"fields": [{"name": name, "description": name} for name in names]}})
+        details = "".join(f"DETAIL|f1|{name}|monthly\n" for name in names)
+        answer = (
+            'FACT|f1|4|leases|The Lessor leases Unit 12 for EUR 1,200 per month.|"The Lessor leases Unit 12 to the Lessee for EUR 1,200 per month from 1 May 2025."\n'
+            f"{details}TIME|f1|from 1 May 2025\nNONE|5\nEND\n"
+        )
+        port = lease_port(extraction=lambda user: answer)
+        row = lease_row(document_type="lease")
+
+        rows, _ = run(make_operator(port, classes), row)
+
+        fact = rows[0]["kg_facts"][0]
+        payload = envelope(fact)
+        assert payload["literals"] == dict.fromkeys(names, "monthly")
+        assert payload["time"] == "from 1 May 2025"
+        assert list(payload["diagnostics"]) == ["rejected_roles", "value_checks", "conflicting_proposals"]
+        assert fact["sources"] == ["schema_llm"]
+
+    def test_repeated_keys_keep_their_values_in_order(self):
+        answer = (
+            'FACT|f1|4|leases|Acme Corp leases a unit.|"The Lessor leases Unit 12 to the Lessee for EUR 1,200 per month from 1 May 2025."\n'
+            "DETAIL|f1|unit|Unit 12\nDETAIL|f1|unit|Unit 12\nNONE|5\nEND\n"
+        )
+
+        rows, _ = run(make_operator(lease_port(extraction=lambda user: answer)), lease_row())
+
+        assert envelope(rows[0]["kg_facts"][0])["literals"] == {"unit": ["Unit 12", "Unit 12"]}
+
+
+class TestSchemaGuidance:
+    def test_a_class_with_fields_guides_the_prompt_and_marks_the_source(self):
+        port = lease_port(extraction=lambda user: "".join(f"NONE|{n}\n" for n in chunk_numbers(user)) + "END\n")
+
+        run(make_operator(port, FixedClasses({"lease": SCHEMA})), lease_row(document_type="lease"))
+
+        call = port.of_kind("extraction")[0]
+        assert "DOCUMENT TYPE: lease" in call.user and "- status: state (one of: active, ended)" in call.user
+
+    def test_a_value_outside_the_closed_options_is_a_schema_violation(self):
+        answer = (
+            'FACT|f1|4|status|The lease is over.|"The Lessor leases Unit 12 to the Lessee for EUR 1,200 per month from 1 May 2025."\n'
+            "DETAIL|f1|status|unknown\nNONE|5\nEND\n"
+        )
+        port = lease_port(extraction=lambda user: answer)
+
+        rows, _ = run(make_operator(port, FixedClasses({"lease": SCHEMA})), lease_row(document_type="lease"))
+
+        assert rows[0]["kg_facts"][0]["flag_reasons"] == ["schema_violation"]
+
+    def test_an_unreadable_schema_fails_the_document_without_any_call(self):
+        port = ScriptedPort()
+
+        rows, metadata = run(make_operator(port, FixedClasses(fail=True)), lease_row(document_type="lease"))
+
+        assert port.calls == []
+        assert metadata["failed_docs_count"] == 1
+        assert metadata["node_status"] == ExecutionStatus.COMPLETED_WITH_ERRORS.value
+        assert {outcome["status"] for outcome in rows[0]["kg_chunk_status"]} == {"failed"}
+        assert "schema" in rows[0]["kg_chunk_status"][0]["reason"]
+
+    def test_a_class_without_a_field_list_fails_the_document(self):
+        _, metadata = run(make_operator(ScriptedPort(), FixedClasses({"lease": {}})), lease_row(document_type="lease"))
+
+        assert metadata["failed_docs_count"] == 1
+
+    def test_a_class_with_an_empty_field_list_extracts_openly(self):
+        port = lease_port()
+
+        rows, _ = run(make_operator(port, FixedClasses({"lease": {"fields": []}})), lease_row(document_type="lease"))
+
+        assert "DOCUMENT TYPE" not in port.of_kind("extraction")[0].user
+        assert {fact["sources"][0] for fact in rows[0]["kg_facts"]} == {"open_llm"}
+
+    def test_no_document_type_means_open_extraction(self):
+        port = lease_port()
+
+        run(make_operator(port), lease_row(document_type=None))
+
+        assert "FIELDS" not in port.of_kind("extraction")[0].user
+
+
+class TestMergingIdenticalStatements:
+    QUOTE_A = '"The Lessor leases Unit 12 to the Lessee for EUR 1,200 per month from 1 May 2025."'
+
+    def two_chunk_row(self):
+        row = lease_row()
+        row["chunked_content"][1]["chunk"] = "Acme Corp rents out the unit. Unit 12 costs EUR 1,200."
+        return row
+
+    def test_case_and_space_variants_share_one_fact_with_both_quotes(self):
+        answer = (
+            'FACT|f1|4|rent|Unit 12 costs EUR 1,200.|"Unit 12 to the Lessee for EUR 1,200"\n'
+            'FACT|f2|5|rent|unit  12 costs eur 1,200.|"Unit 12 costs EUR 1,200."\nEND\n'
+        )
+
+        rows, _ = run(make_operator(lease_port(extraction=lambda user: answer)), self.two_chunk_row())
+
+        facts = rows[0]["kg_facts"]
+        assert len(facts) == 1 and facts[0]["statement"] == "Unit 12 costs EUR 1,200."
+        assert [item["chunk_sequence_number"] for item in facts[0]["evidence"]] == [4, 5]
+        assert facts[0]["disposition"] == "accepted"
+        assert envelope(facts[0])["diagnostics"]["conflicting_proposals"] == []
+
+    def test_incompatible_proposals_stay_one_flagged_fact_with_every_proposal(self):
+        answer = (
+            'FACT|f1|4|rent|Unit 12 costs EUR 1,200.|"Unit 12 to the Lessee for EUR 1,200"\nDETAIL|f1|unit|12\n'
+            'FACT|f2|5|rent|Unit 12 costs EUR 1,200.|"Unit 12 costs EUR 1,200."\nDETAIL|f2|unit|Twelve\nEND\n'
+        )
+
+        rows, _ = run(make_operator(lease_port(extraction=lambda user: answer)), self.two_chunk_row())
+
+        (fact,) = rows[0]["kg_facts"]
+        proposals = envelope(fact)["diagnostics"]["conflicting_proposals"]
+        assert fact["disposition"] == "flagged" and "conflicting_proposals" in fact["flag_reasons"]
+        assert [(p["literals"], [e["chunk_sequence_number"] for e in p["evidence"]]) for p in proposals] == [
+            ({"unit": "12"}, [4]),
+            ({"unit": "Twelve"}, [5]),
+        ]
+
+    def test_a_value_present_in_only_one_quote_cannot_be_borrowed(self):
+        answer = (
+            'FACT|f1|4|rent|Unit 12 costs EUR 1,200.|"for EUR 1,200 per month"\n'
+            'FACT|f2|5|rent|Unit 12 costs EUR 1,200.|"Unit 12 costs EUR 1,200."\nEND\n'
+        )
+        row = self.two_chunk_row()
+
+        rows, _ = run(make_operator(lease_port(extraction=lambda user: answer)), row)
+
+        fact = rows[0]["kg_facts"][0]
+        assert "value_not_in_quote" in fact["flag_reasons"]
+        results = [(c["evidence_index"], c["result"]) for c in envelope(fact)["diagnostics"]["value_checks"]]
+        assert (0, "value_not_in_quote") in results and (1, "passed") in results
+
+
+class TestFailureHandling:
+    def malformed_then(self, *answers):
+        replies = iter(answers)
+        return lambda user: next(replies)
+
+    def test_a_malformed_answer_is_retried_once_and_a_good_retry_leaves_no_failure(self):
+        good = 'FACT|f1|4|rent|Unit 12 costs EUR 1,200.|"Unit 12 to the Lessee for EUR 1,200"\nEND\n'
+        port = lease_port(extraction=self.malformed_then("not an answer", good, "NONE|5\nEND\n"))
+
+        rows, metadata = run(make_operator(port), lease_row())
+
+        assert metadata["failed_docs_count"] == 0
+        assert len(rows[0]["kg_facts"]) == 1
+
+    def test_a_batch_failure_retries_each_chunk_alone(self):
+        replies = ["garbage", "NONE|4\nEND\n", "NONE|5\nEND\n"]
+        port = lease_port(extraction=self.malformed_then(*replies))
+
+        rows, metadata = run(make_operator(port), lease_row())
+
+        assert [len(call.user) > 0 for call in port.of_kind("extraction")] == [True] * 3
+        assert [outcome["status"] for outcome in rows[0]["kg_chunk_status"]] == ["empty", "empty"]
+        assert metadata["kg_extraction"]["calls"]["extraction"] == 3
+
+    def test_a_single_chunk_is_retried_in_two_halves(self):
+        row = lease_row()
+        row["chunked_content"] = row["chunked_content"][:1]
+        replies = ["garbage", 'FACT|f1|4|rent|Unit 12 costs EUR 1,200.|"EUR 1,200 per month"\nEND\n', "NONE|4\nEND\n"]
+        port = lease_port(extraction=self.malformed_then(*replies))
+
+        rows, _ = run(make_operator(port), row)
+
+        calls = port.of_kind("extraction")
+        assert len(calls) == 3
+        assert calls[1].user != calls[2].user
+        assert all(len(call.user) < len(calls[0].user) for call in calls[1:])
+        assert len(rows[0]["kg_facts"]) == 1
+
+    def test_an_unresolved_error_fails_the_chunk_and_the_document_once(self):
+        port = lease_port(extraction=lambda user: "garbage")
+
+        rows, metadata = run(make_operator(port), lease_row(), lease_row(document_id="other"))
+
+        assert metadata["failed_docs_count"] == 2
+        assert [doc["id"] for doc in metadata["failed_docs"]] == ["lease", "other"]
+        assert {outcome["status"] for outcome in rows[0]["kg_chunk_status"]} == {"failed"}
+        assert "malformed" in rows[0]["kg_chunk_status"][0]["reason"]
+        assert metadata["node_status"] == ExecutionStatus.COMPLETED_WITH_ERRORS.value
+
+    def test_one_failed_document_does_not_stop_the_next(self):
+        calls = {"count": 0}
+
+        def extraction(user):
+            calls["count"] += 1
+            if "lease" in user and calls["count"] <= 3:
+                raise TimeoutError("provider timed out")
+            return none_for_every_chunk(user)
+
+        port = lease_port(extraction=extraction)
+        good = lease_row(document_id="good")
+        good["chunked_content"][0]["chunk"] = "Nothing to see."
+
+        rows, metadata = run(make_operator(port), lease_row(), good)
+
+        assert (metadata["processed_docs"], metadata["failed_docs_count"]) == (1, 1)
+        assert rows[1]["kg_chunk_status"][0]["status"] == "empty"
+
+    def test_a_provider_error_text_is_never_stored(self):
+        def extraction(user):
+            raise TimeoutError("secret-token-123")
+
+        _, metadata = run(make_operator(lease_port(extraction=extraction)), lease_row())
+
+        assert "secret-token-123" not in json.dumps(metadata, default=str)
+
+    def test_a_failed_chunk_names_the_page_grade_and_is_never_empty_or_extracted(self):
+        row = recorded_row(name="invoice.pdf")
+        row["chunked_content"][0]["structure"]["low_grade"] = "poor"
+        port = lease_port(extraction=lambda user: "garbage", table_shape=headed_tables)
+
+        rows, _ = run(make_operator(port), row)
+
+        outcomes = rows[0]["kg_chunk_status"]
+        assert outcomes[0]["status"] == "failed" and outcomes[0]["reason"].endswith("; low_grade poor")
+        assert [o["status"] for o in outcomes[1:]] == ["failed", "failed"]
+
+    def test_the_empty_outcome_names_the_supplied_grade_and_no_grade_means_no_text(self):
+        row = recorded_row(name="invoice.pdf")
+        row["chunked_content"][0]["structure"]["low_grade"] = "fair"
+        port = lease_port(extraction=none_for_every_chunk, table_shape=headed_tables)
+
+        rows, _ = run(make_operator(port), row)
+        plain, _ = run(make_operator(port), lease_row())
+
+        assert rows[0]["kg_chunk_status"][0]["reason"] == "no facts found; low_grade fair"
+        assert (
+            plain[0]["kg_chunk_status"][0]["reason"] is None
+            or plain[0]["kg_chunk_status"][1]["reason"] == "no facts found"
+        )
+
+
+class TestAdmission:
+    def test_a_failed_batch_leaves_its_names_unadmitted_and_fails_the_document(self):
+        def admission(user):
+            raise TimeoutError("context limit")
+
+        port = lease_port(admission=admission)
+
+        rows, metadata = run(make_operator(port), lease_row())
+
+        assert rows[0]["kg_entities"] == []
+        assert metadata["failed_docs_count"] == 1
+        assert rows[0]["kg_chunk_status"][0]["status"] == "failed"
+        assert rows[0]["kg_chunk_status"][0]["reason"].startswith("admission_failed")
+        assert all("admission_failed" in fact["flag_reasons"] for fact in rows[0]["kg_facts"])
+
+    def test_names_go_through_batches_of_one_hundred(self):
+        names = [f"Company {number}" for number in range(205)]
+        row = lease_row()
+        row["chunked_content"][0]["chunk"] = " ".join(f"{name} signs." for name in names)
+        answer = (
+            "".join(f'ENTITY|e{number}|4|{name}|company|"{name} signs."\n' for number, name in enumerate(names))
+            + "NONE|4\nNONE|5\nEND\n"
+        )
+        port = lease_port(extraction=lambda user: answer, admission=keep_every_name)
+
+        rows, metadata = run(make_operator(port), row)
+
+        assert [call.user.count("NAME ") for call in port.of_kind("admission")] == [100, 100, 5]
+        assert metadata["kg_extraction"]["admitted_names"] == 205
+        assert len(rows[0]["kg_entities"]) == 205
+
+    def test_no_name_means_no_admission_call(self):
+        port = lease_port(extraction=none_for_every_chunk)
+
+        run(make_operator(port), lease_row())
+
+        assert port.of_kind("admission") == []
+
+    def test_names_that_differ_only_in_case_and_unicode_spaces_are_one_entity(self):
+        row = lease_row()
+        row["chunked_content"][0]["chunk"] = (
+            "General\u00a0Electric\u00a0Capital Corporation and General Electric Capital Corporation."
+        )
+        answer = (
+            'ENTITY|e1|4|General Electric Capital Corporation|company|"General Electric Capital Corporation and"\n'
+            'ENTITY|e1|4|General\u00a0Electric Capital Corporation|company|"General Electric Capital Corporation."\n'
+            "NONE|4\nNONE|5\nEND\n"
+        )
+
+        rows, _ = run(make_operator(lease_port(extraction=lambda user: answer, admission=keep_every_name)), row)
+
+        (entity,) = rows[0]["kg_entities"]
+        assert len(entity["evidence"]) == 2 and all(item["quote_start"] is not None for item in entity["evidence"])
+
+    def test_two_referents_with_one_name_in_one_answer_stay_apart(self):
+        row = lease_row()
+        row["chunked_content"][0]["chunk"] = "Alex Lee (tenant) pays. Alex Lee (guarantor) signs."
+        answer = (
+            'ENTITY|e1|4|Alex Lee|person|"Alex Lee (tenant) pays."\n'
+            'ENTITY|e2|4|Alex Lee|person|"Alex Lee (guarantor) signs."\nNONE|4\nNONE|5\nEND\n'
+        )
+
+        rows, _ = run(make_operator(lease_port(extraction=lambda user: answer, admission=keep_every_name)), row)
+
+        assert len(rows[0]["kg_entities"]) == 2
+
+    def test_an_unlocated_name_is_left_out_with_a_warning(self):
+        answer = 'ENTITY|e1|4|Ghost Corp|company|"Ghost Corp invented this."\nNONE|4\nNONE|5\nEND\n'
+
+        rows, metadata = run(
+            make_operator(lease_port(extraction=lambda user: answer, admission=keep_every_name)), lease_row()
+        )
+
+        assert rows[0]["kg_entities"] == []
+        assert any("left out" in warning for warning in metadata["kg_extraction"]["warnings"])
+
+    def test_an_upstream_hint_found_in_a_chunk_is_a_candidate_and_one_found_nowhere_is_not(self):
+        port = lease_port(extraction=none_for_every_chunk, admission=keep_every_name)
+        row = lease_row(entities=json.dumps({"ORG": ["TenantCo", "Nowhere Ltd"]}))
+
+        rows, _ = run(make_operator(port), row)
+
+        assert [entity["name"] for entity in rows[0]["kg_entities"]] == ["TenantCo"]
+
+
+class TestCard:
+    def test_a_failed_card_call_leaves_a_null_card_and_a_warning(self):
+        def card(user):
+            raise TimeoutError("down")
+
+        rows, metadata = run(make_operator(lease_port(card=card)), lease_row())
+
+        assert rows[0]["kg_document_card"] is None
+        assert rows[0]["kg_facts"]
+        assert any("card" in warning for warning in metadata["kg_extraction"]["warnings"])
+
+    def test_a_party_or_date_the_call_was_not_shown_is_omitted_with_a_warning(self):
+        answer = "KIND|lease\nTITLE|t\nSUMMARY|s\nPARTY|e1\nPARTY|e99\nDATE|f1\nDATE|f99\nEND\n"
+
+        rows, metadata = run(make_operator(lease_port(card=lambda user: answer)), lease_row())
+
+        card = rows[0]["kg_document_card"]
+        assert len(card["party_entity_ids"]) == 1
+        assert card["date_fact_ids"] == []
+        assert len([w for w in metadata["kg_extraction"]["warnings"] if "card" in w]) == 3
+
+    def test_a_document_type_is_the_card_kind(self):
+        classes = FixedClasses({"lease": {"fields": []}})
+
+        rows, _ = run(make_operator(lease_port(), classes), lease_row(document_type="lease"))
+
+        assert rows[0]["kg_document_card"]["kind"] == "lease"
+
+    def test_the_call_is_bounded_and_skipped_without_accepted_evidence(self):
+        port = lease_port(extraction=none_for_every_chunk)
+
+        rows, _ = run(make_operator(port), lease_row())
+
+        assert port.of_kind("card") == [] and rows[0]["kg_document_card"] is None
+
+    def test_the_input_of_a_long_document_is_bounded_in_chunk_order(self):
+        count = 60
+        row = lease_row()
+        row["chunked_content"][0]["chunk"] = " ".join(f"Item {number} is blue." for number in range(count))
+        answer = (
+            "".join(f'FACT|f{number}|4|is|Item {number} is blue.|"Item {number} is blue."\n' for number in range(count))
+            + "NONE|5\nEND\n"
+        )
+        port = lease_port(extraction=lambda user: answer)
+
+        run(make_operator(port), row)
+
+        card_input = port.of_kind("card")[0].user
+        assert card_input.count("FACT f") == 40
+        assert "Item 0 is blue." in card_input and "Item 59 is blue." not in card_input

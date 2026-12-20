@@ -78,6 +78,8 @@ class DocumentExtractor:
             return DocumentResult.failed(reason=f"schema: {error}", chunk_sequences=sequences)
 
         result = DocumentResult()
+        if not structure.structured:
+            result.warnings.append("missing_structure: the document has no native structure, only chunk text is used")
         with _timed(result=result, stage="structure"):
             tables = structure.tables()
             shapes = classify_tables(tables=tables, ask=self._model.ask) if tables else TableShapes()
