@@ -580,6 +580,40 @@ class TestFailureHandling:
         assert (metadata["processed_docs"], metadata["failed_docs_count"]) == (1, 1)
         assert rows[1]["kg_chunk_status"][0]["status"] == "empty"
 
+    def test_a_scalar_chunk_value_fails_its_row_and_not_the_batch(self):
+        row = {"id": "bad", "name": "bad.pdf", "chunked_content": 9}
+
+        rows, metadata = run(make_operator(lease_port()), row)
+
+        assert [doc["id"] for doc in metadata["failed_docs"]] == ["bad"]
+        assert [outcome["status"] for outcome in rows[0]["kg_chunk_status"]] == ["failed"]
+
+    def test_the_second_half_is_still_asked_when_the_first_half_fails(self):
+        row = lease_row()
+        row["chunked_content"] = row["chunked_content"][:1]
+        good = 'FACT|f1|4|rent|Unit 12 costs EUR 1,200.|"EUR 1,200 per month"\nEND\n'
+        port = lease_port(extraction=self.malformed_then("garbage", "garbage", good))
+
+        rows, metadata = run(make_operator(port), row)
+
+        assert len(port.of_kind("extraction")) == 3
+        assert [fact["statement"] for fact in rows[0]["kg_facts"]] == ["Unit 12 costs EUR 1,200."]
+        assert rows[0]["kg_chunk_status"][0]["status"] == "failed"
+        assert metadata["failed_docs_count"] == 1
+
+    def test_a_document_that_fails_before_extraction_carries_the_grade_and_the_failed_count(self):
+        row = recorded_row(name="invoice.pdf")
+        row["content_json"] = None
+        row["chunked_content"][0]["structure"]["low_grade"] = "poor"
+
+        rows, metadata = run(make_operator(lease_port()), row)
+
+        outcomes = rows[0]["kg_chunk_status"]
+        assert [outcome["status"] for outcome in outcomes] == ["failed"] * 3
+        assert outcomes[0]["reason"] == "structure_json_missing; low_grade poor"
+        assert all(outcome["reason"].startswith("structure_json_missing; low_grade") for outcome in outcomes)
+        assert metadata["kg_extraction"]["chunks_failed"] == 3
+
     def test_a_provider_error_text_is_never_stored(self):
         def extraction(user):
             raise TimeoutError("secret-token-123")
@@ -644,6 +678,14 @@ class TestAdmission:
         assert [call.user.count("NAME ") for call in port.of_kind("admission")] == [100, 100, 5]
         assert metadata["kg_extraction"]["admitted_names"] == 205
         assert len(rows[0]["kg_entities"]) == 205
+
+    def test_the_reasons_for_rejected_names_are_in_the_run_metadata(self):
+        port = lease_port(admission=decide_names(Unit_12="DROP|label", TenantCo="DROP|reference"))
+
+        _, metadata = run(make_operator(port), lease_row())
+
+        assert metadata["kg_extraction"]["rejected_names"] == 2
+        assert metadata["kg_extraction"]["name_rejection_reasons"] == {"label": 1, "reference": 1}
 
     def test_no_name_means_no_admission_call(self):
         port = lease_port(extraction=none_for_every_chunk)

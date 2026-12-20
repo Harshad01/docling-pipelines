@@ -35,7 +35,7 @@ from docpipe.core.operators.extract.kg.domain.models import (
     Mention,
     SourceProposals,
 )
-from docpipe.core.operators.extract.kg.domain.results import DocumentResult, chunk_outcome
+from docpipe.core.operators.extract.kg.domain.results import DocumentResult, chunk_outcome, grade_suffix
 from docpipe.core.operators.graph.domain.models import SourceChunk
 from docpipe.core.ports.document_class_provider import DocumentClassProvider
 
@@ -70,14 +70,13 @@ class DocumentExtractor:
 
     def extract(self, *, document: DocumentInput) -> DocumentResult:
         """Extract a document. A failure of any chunk or of the document is on the result, with its outputs."""
-        sequences = tuple(chunk.sequence for chunk in document.chunks)
         try:
             structure = DocumentStructure.load(document=document)
             fields = self._class_fields(document_type=document.document_type)
         except StructureError as error:
-            return DocumentResult.failed(reason=str(error), chunk_sequences=sequences)
+            return DocumentResult.failed(reason=str(error), chunks=document.chunks)
         except ClassSchemaError as error:
-            return DocumentResult.failed(reason=f"schema: {error}", chunk_sequences=sequences)
+            return DocumentResult.failed(reason=f"schema: {error}", chunks=document.chunks)
 
         result = DocumentResult()
         if not structure.structured:
@@ -132,6 +131,7 @@ class DocumentExtractor:
         result.facts = [fact.record for fact in facts.facts]
         result.warnings += index.warnings
         result.counts.update(index.counts)
+        result.rejection_reasons.update(index.rejection_reasons)
         result.counts.update(facts.counts)
         result.source_counts.update(source for fact in facts.facts for source in fact.record["sources"])
 
@@ -242,8 +242,7 @@ def _chunk_outcomes(
     outcomes = []
     for chunk in chunks:
         sequence = chunk.sequence
-        grade = (chunk.structure or {}).get("low_grade")
-        suffix = f"; low_grade {grade}" if grade else ""
+        suffix = grade_suffix(chunk=chunk)
         if sequence in failures:
             outcomes.append(chunk_outcome(sequence=sequence, status=STATUS_FAILED, reason=failures[sequence] + suffix))
         elif sequence in sources:

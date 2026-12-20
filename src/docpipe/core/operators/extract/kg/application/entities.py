@@ -38,6 +38,7 @@ class EntityIndex:
     surfaces: dict[str, list[str]] = field(default_factory=dict)
     skipped_names: dict[str, str] = field(default_factory=dict)
     counts: Counter[str] = field(default_factory=Counter)
+    rejection_reasons: Counter[str] = field(default_factory=Counter)
     warnings: list[str] = field(default_factory=list)
 
     def entity_of(self, *, ref: str) -> MentionGroup | None:
@@ -64,7 +65,9 @@ def build_entities(
             index.groups_by_ref[ref] = group
     admitted = [group for group in admission.groups if group.admitted]
     index.counts["admitted_names"] = len(admitted)
-    index.counts["rejected_names"] = sum(1 for group in admission.groups if group.admitted is False)
+    rejected = [group for group in admission.groups if group.admitted is False]
+    index.counts["rejected_names"] = len(rejected)
+    index.rejection_reasons.update(group.drop_reason or "unspecified" for group in rejected)
     roles = _party_roles(index=index, parties=parties)
     for group in admitted:
         index.surfaces[group.entity_id] = [group.name]

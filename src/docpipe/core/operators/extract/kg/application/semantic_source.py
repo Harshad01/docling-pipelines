@@ -148,7 +148,8 @@ class SemanticSource:
         """Retry a single chunk in two halves. Quotes are still checked against the whole chunk."""
         first, second = _halves(text=piece.text)
         halves = [_Piece(piece.chunk, first, piece.context), _Piece(piece.chunk, second, "")]
-        if any(self._call(pieces=[half]) for half in halves if half.text.strip()):
+        unanswered = [self._call(pieces=[half]) for half in halves if half.text.strip()]
+        if any(unanswered):
             self._fail(chunk=piece.chunk)
 
     def _fail(self, *, chunk: SourceChunk) -> None:

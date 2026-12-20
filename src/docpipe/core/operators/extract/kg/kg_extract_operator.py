@@ -278,7 +278,7 @@ class KGExtractOperator(AbstractOperator):
         )
         metadata[Metrics.External.NODE_STATUS] = status.value
         report = metadata["kg_extraction"]
-        for name in ("sources", "calls"):
+        for name in ("sources", "calls", "name_rejection_reasons"):
             report[name] = dict(report[name])
         report["timings_seconds"] = {name: round(seconds, 3) for name, seconds in report["timings_seconds"].items()}
         return [with_kg_columns(table=table, results=results)], metadata
@@ -290,6 +290,7 @@ class KGExtractOperator(AbstractOperator):
         metadata["kg_extraction"] = {
             **dict.fromkeys(_COUNTERS, 0),
             "sources": Counter(),
+            "name_rejection_reasons": Counter(),
             "warnings": [],
             "calls": Counter(),
             "timings_seconds": Counter(),
@@ -385,6 +386,7 @@ class KGExtractOperator(AbstractOperator):
         for name in _COUNTERS:
             report[name] += result.counts[name]
         report["sources"].update(result.source_counts)
+        report["name_rejection_reasons"].update(result.rejection_reasons)
         report["calls"].update(result.call_counts)
         for stage, seconds in result.timings.items():
             report["timings_seconds"][stage] += seconds

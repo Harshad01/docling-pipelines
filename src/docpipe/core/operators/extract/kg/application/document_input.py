@@ -4,7 +4,7 @@
 """Reads one input row into a validated `DocumentInput`, or says why the document cannot be extracted."""
 
 import json
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from typing import Any
 
 from docpipe.core.constants.constants import DocpipeConstants
@@ -49,7 +49,13 @@ def _read_chunks(*, chunked_content: Any) -> tuple[SourceChunk, ...]:
     if chunked_content is None:
         msg = "Document has no chunks"
         raise InvalidDocumentError(msg)
-    raw_chunks = _file_chunks(chunked_content) if isinstance(chunked_content, dict) else chunked_content
+    if isinstance(chunked_content, dict):
+        raw_chunks: Iterable[Any] = _file_chunks(chunked_content)
+    elif isinstance(chunked_content, list | tuple):
+        raw_chunks = chunked_content
+    else:
+        msg = "Chunks are not a list"
+        raise InvalidDocumentError(msg)
     chunks = tuple(_read_chunk(raw=raw) for raw in raw_chunks)
     if not chunks:
         msg = "Document has no chunks"
@@ -95,12 +101,15 @@ def _read_chunk(*, raw: Any) -> SourceChunk:
     sequence = _integer_field(raw=raw, key=OperatorConstants.Columns.CHUNK_SEQUENCE_NUMBER, label="sequence number")
     start_index = _integer_field(raw=raw, key="start_index", label="start index")
     structure = raw.get("structure")
+    if structure is not None and not isinstance(structure, dict):
+        msg = "Chunk structure is not a record"
+        raise InvalidDocumentError(msg)
+    headings = (structure or {}).get("headings") or ()
+    if not isinstance(headings, list | tuple):
+        msg = "Chunk headings are not a list"
+        raise InvalidDocumentError(msg)
     return SourceChunk(
-        sequence=sequence,
-        text=text,
-        start_index=start_index,
-        headings=tuple((structure or {}).get("headings") or ()),
-        structure=structure or None,
+        sequence=sequence, text=text, start_index=start_index, headings=tuple(headings), structure=structure or None
     )
 
 

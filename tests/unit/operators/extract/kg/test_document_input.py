@@ -36,6 +36,11 @@ def test_valid_row_keeps_chunk_text_order_and_structure_unchanged():
         lambda row: row["chunked_content"][0].pop("start_index"),
         lambda row: row["chunked_content"][1].update(chunk_sequence_number=0),
         lambda row: row.update(chunked_content=[{"chunk_sequence_number": 0, "start_index": 0}]),
+        lambda row: row.update(chunked_content=9),
+        lambda row: row.update(chunked_content="plain text"),
+        lambda row: row.update(chunked_content=[9]),
+        lambda row: row["chunked_content"][0].update(structure="not a record"),
+        lambda row: row["chunked_content"][0].update(structure={"headings": 3}),
     ],
 )
 def test_invalid_rows_fail_document_validation(mutate):
