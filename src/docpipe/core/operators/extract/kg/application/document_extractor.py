@@ -103,7 +103,7 @@ class DocumentExtractor:
         proposals = SourceProposals()
         proposals.extend(structured.proposals)
         proposals.extend(semantic.proposals)
-        proposals.mentions.extend(_hint_mentions(document=document))
+        proposals.mentions.extend(_hint_mentions(document=document, skipped=contents))
         located = [mention for mention in proposals.mentions if mention.evidence.located]
         skipped = {mention.ref: mention.name for mention in proposals.mentions if not mention.evidence.located}
         if skipped:
@@ -196,13 +196,18 @@ def _is_field(*, raw: Any) -> bool:
     return isinstance(raw, dict) and isinstance(raw.get("name"), str) and bool(raw["name"].strip())
 
 
-def _hint_mentions(*, document: DocumentInput) -> list[Mention]:
-    """Turn upstream entity values that occur in a chunk into name candidates. A value found nowhere is dropped."""
+def _hint_mentions(*, document: DocumentInput, skipped: set[int]) -> list[Mention]:
+    """Turn upstream entity values that occur in a chunk into name candidates. A value found nowhere is dropped.
+
+    A chunk in `skipped` (a table of contents) is not searched.
+    """
     mentions = []
     for number, hint in enumerate(dict.fromkeys(document.entity_hints), start=1):
         if not hint.strip() or len(hint) > _MAX_HINT_CHARS:
             continue
         for chunk in document.chunks:
+            if chunk.sequence in skipped:
+                continue
             span = locate_quote(chunk_text=chunk.text, quote=hint)
             if span is not None:
                 evidence = build_evidence(document_id=document.document_id, chunk=chunk, quote=hint)

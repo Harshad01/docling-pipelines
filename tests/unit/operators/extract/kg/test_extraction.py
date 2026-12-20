@@ -648,6 +648,21 @@ class TestFailureHandling:
         )
 
 
+class TestContentsChunks:
+    def test_a_contents_only_chunk_gives_no_hint_and_no_context_to_any_model_call(self):
+        row = recorded_row(name="invoice.pdf")
+        for element in row["chunked_content"][0]["structure"]["elements"]:
+            element["label"] = "document_index"
+        row["entities"] = json.dumps({"ORG": ["Acme Trading Ltd"]})
+        port = lease_port(extraction=none_for_every_chunk, admission=keep_every_name, table_shape=headed_tables)
+
+        rows, _ = run(make_operator(port), row)
+
+        assert port.of_kind("admission") == []
+        assert all("Acme Trading" not in call.user for call in port.of_kind("extraction"))
+        assert rows[0]["kg_chunk_status"][0]["reason"].startswith("table of contents")
+
+
 class TestAdmission:
     def test_a_failed_batch_leaves_its_names_unadmitted_and_fails_the_document(self):
         def admission(user):

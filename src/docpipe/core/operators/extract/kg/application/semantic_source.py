@@ -70,7 +70,7 @@ class SemanticSource:
         self._ask = ask
         self._source = SOURCE_SCHEMA if fields else SOURCE_OPEN
         self._system = extraction_system_prompt(with_fields=bool(fields))
-        self._chunks = {chunk.sequence: chunk for chunk in document.chunks}
+        self._chunks: dict[int, SourceChunk] = {}
         self._outcome = SemanticOutcome()
         self._calls = 0
         self._reason = ""
@@ -81,7 +81,11 @@ class SemanticSource:
         return self._source
 
     def extract(self, *, chunks: Sequence[SourceChunk], context_chars: int, batch_chars: int) -> SemanticOutcome:
-        """Extract the given chunks, batched by `batch_chars` of chunk text."""
+        """Extract the given chunks, batched by `batch_chars` of chunk text.
+
+        Only the given chunks are quoted and shown as context, so a chunk left out never reaches the model.
+        """
+        self._chunks = {chunk.sequence: chunk for chunk in chunks}
         for batch in _pack(chunks=chunks, batch_chars=batch_chars):
             pieces = [self._piece(chunk=chunk, context_chars=context_chars, in_batch=batch) for chunk in batch]
             unanswered = self._call(pieces=pieces)
