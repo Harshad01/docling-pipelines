@@ -123,7 +123,16 @@ class ReadSession:
             rows, complete = self.rows(query=cypher.CHUNK, document=document, sequence=sequence)
             if not complete:
                 return None
-            self._chunks[key] = self.prove(row=rows[0]) if len(rows) == 1 else None
+            if len(rows) == 1:
+                self._chunks[key] = self.prove(row=rows[0])
+            else:
+                # Scope query found nothing. Distinguish a stale grant (document exists but at a
+                # different revision than the grant says) from a truly missing sequence or document.
+                stored, _ = self.rows(query=cypher.DOCUMENT_STORED_REVISION, document=document)
+                grant_revisions = self._params.get("revisions", {}).get(document, [])
+                if stored and stored[0] not in grant_revisions:
+                    self.reasons.append("source_unavailable")
+                self._chunks[key] = None
         chunk = self._chunks[key]
         if revision is not None and (chunk is None or chunk.row["revision"] != revision):
             self.reasons.append("source_unavailable")

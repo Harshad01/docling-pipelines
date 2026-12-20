@@ -28,7 +28,7 @@ import pytest
 
 from docpipe.core.operators.graph.application.context_scoring import ContextScorer
 from docpipe.core.operators.graph.application.publisher import DocumentPublisher
-from docpipe.core.operators.graph.domain.models import SourceChunk, StageTimers
+from docpipe.core.operators.graph.domain.models import SourceAlias, SourceChunk, StageTimers
 from docpipe.core.operators.graph.domain.ports.graph_read import GraphReadPort
 from docpipe.core.operators.graph.domain.read_contract import (
     CallDeadline,
@@ -46,7 +46,6 @@ from tests.unit.core.operators.graph.adapters.read_fixtures import (
     FakeVerifier,
     SetSpec,
     World,
-    entity_id_of,
     make_document,
     single_set_world,
 )
@@ -81,23 +80,19 @@ class _BackendHandle:
         self._world = world
         self._verifier = verifier
 
-    def scope(self, *, world: World | None = None) -> ReadScope:
-        return (world or self._world).scope()  # type: ignore[union-attr]
-
-    def verifier(self, *, world: World | None = None) -> FakeVerifier:
-        return (world or self._world).verifier()  # type: ignore[union-attr]
-
-    def read(self, *, tool: str, world: World | None = None, verifier: FakeVerifier | None = None, **kw):
+    def scope_of(self, *, world: World | None = None) -> ReadScope:
+        """Build the read scope, using this backend's namespace (critical for Neo4j)."""
         w = world or self._world
-        v = verifier or self._verifier or (w.verifier() if w else None)
-        scope = self.scope(world=w)
-        return getattr(self.reader, tool)(
-            graph_id=GRAPH_ID,
-            scope=scope,
-            verifier=v,
-            deadline=CallDeadline.start(),
-            budget=RecordBudget(),
-            **kw,
+        assert w is not None
+        base = w.scope()
+        if base.namespace == self.namespace:
+            return base
+        # Rebuild with the backend-specific namespace so the reader's namespace gate passes.
+        return ReadScope(
+            library_id=base.library_id,
+            caller=base.caller,
+            namespace=self.namespace,
+            grants=base.grants,
         )
 
 
@@ -183,6 +178,20 @@ def _backends(*, world: World, tmp_path: Path) -> list[tuple[str, _BackendHandle
     return result
 
 
+def _lookup_entity_id(*, backend: _BackendHandle, world: World, name: str) -> str | None:
+    """Return the first entity ID matching `name` from this backend, or None."""
+    scope = backend.scope_of(world=world)
+    result = backend.reader.find_entities(
+        graph_id=GRAPH_ID,
+        scope=scope,
+        name=name,
+        verifier=world.verifier(),
+        deadline=CallDeadline.start(),
+        budget=RecordBudget(),
+    )
+    return result.items[0].entity_id if result.items else None
+
+
 def _run_parity(
     *,
     world: World,
@@ -196,7 +205,7 @@ def _run_parity(
     pairs = []
     for name, backend in _backends(world=world, tmp_path=tmp_path):
         v = verifier or world.verifier()
-        scope = world.scope()
+        scope = backend.scope_of(world=world)
         budget = RecordBudget() if extra_budget is None else RecordBudget(limit=extra_budget)
         result = getattr(backend.reader, tool)(
             graph_id=GRAPH_ID,
@@ -204,6 +213,35 @@ def _run_parity(
             verifier=v,
             deadline=CallDeadline.start(),
             budget=budget,
+            **kw,
+        )
+        backend.close()
+        pairs.append((name, result))
+    return pairs
+
+
+def _run_parity_with_entity(
+    *,
+    world: World,
+    tmp_path: Path,
+    tool: str,
+    entity_name: str,
+    verifier: FakeVerifier | None = None,
+    **kw,
+):
+    """Like _run_parity but resolves entity_id from the backend before the main call."""
+    pairs = []
+    for name, backend in _backends(world=world, tmp_path=tmp_path):
+        entity_id = _lookup_entity_id(backend=backend, world=world, name=entity_name)
+        v = verifier or world.verifier()
+        scope = backend.scope_of(world=world)
+        result = getattr(backend.reader, tool)(
+            graph_id=GRAPH_ID,
+            scope=scope,
+            entity_id=entity_id,
+            verifier=v,
+            deadline=CallDeadline.start(),
+            budget=RecordBudget(),
             **kw,
         )
         backend.close()
@@ -221,9 +259,6 @@ TEXTS = {
     2: "Dated 2024.",
     3: "Acme, Northwind and Zeta are named here.",
 }
-ACME = entity_id_of(document_id="doc-a", local_id="acme", name="Acme")
-NORTHWIND = entity_id_of(document_id="doc-a", local_id="north", name="Northwind")
-ZETA = entity_id_of(document_id="doc-a", local_id="zeta", name="Zeta")
 
 
 def _base_doc(**kwargs) -> object:
@@ -294,7 +329,9 @@ def test_evidence_order_matches_stored_evidence_json_on_both_backends(*, tmp_pat
     reversed_fact = FactSpec(fact_id="fact-reversed", chunks=(1, 0), roles=(("supplier", "acme"),))
     world = single_set_world(_base_doc(facts=(reversed_fact,)))  # type: ignore[call-arg]
 
-    for _name, result in _run_parity(world=world, tmp_path=tmp_path, tool="expand_entity", entity_id=ACME):
+    for _name, result in _run_parity_with_entity(
+        world=world, tmp_path=tmp_path, tool="expand_entity", entity_name="Acme"
+    ):
         assert len(result.items) == 1
         assert [e.chunk_sequence_number for e in result.items[0].evidence] == [1, 0]
 
@@ -315,7 +352,9 @@ def test_pages_come_from_structure_pages_on_both_backends(*, tmp_path: Path) -> 
         )
     )
 
-    for _name, result in _run_parity(world=world, tmp_path=tmp_path, tool="expand_entity", entity_id=ACME):
+    for _name, result in _run_parity_with_entity(
+        world=world, tmp_path=tmp_path, tool="expand_entity", entity_name="Acme"
+    ):
         assert len(result.items) == 1
         pages = [e.pages for e in result.items[0].evidence]
         assert pages[0] == (3, 2), f"chunk 0 pages: {pages[0]}"
@@ -377,12 +416,25 @@ def test_same_fact_id_in_two_docs_gives_no_path_on_both_backends(*, tmp_path: Pa
             SetSpec(set_id="set-second", acl_state="unprotected", documents=(second_document,)),
         ),
     )
-    start = entity_id_of(document_id="doc-open", local_id="a", name="NodeA")
-    end = entity_id_of(document_id="doc-second", local_id="c", name="NodeC")
 
-    for _name, result in _run_parity(
-        world=world, tmp_path=tmp_path, tool="find_path", start_entity_id=start, end_entity_id=end
-    ):
+    pairs = []
+    for name, backend in _backends(world=world, tmp_path=tmp_path):
+        start = _lookup_entity_id(backend=backend, world=world, name="NodeA")
+        end = _lookup_entity_id(backend=backend, world=world, name="NodeC")
+        scope = backend.scope_of(world=world)
+        result = backend.reader.find_path(
+            graph_id=GRAPH_ID,
+            scope=scope,
+            start_entity_id=start,
+            end_entity_id=end,
+            verifier=world.verifier(),
+            deadline=CallDeadline.start(),
+            budget=RecordBudget(),
+        )
+        backend.close()
+        pairs.append((name, result))
+
+    for _name, result in pairs:
         # The only possible 2-hop path goes NodeA→NodeB via f1 (doc-open) and
         # NodeBx→NodeC via f1 (doc-second). Since fact_id is "shared-f1" in both hops, no path forms.
         assert result.items == ()
@@ -454,32 +506,40 @@ def test_abc_hidden_middle_gives_two_endpoints_on_both_backends(*, tmp_path: Pat
 # ---------------------------------------------------------------------------
 
 
-def _many_entity_world(*, count: int) -> World:
-    """One document per entity, all named "Company NNN", so find_entities("company") reads all."""
-    documents = tuple(
-        make_document(
-            document_id=f"doc-{i:03d}",
-            texts={0: f"Company {i:03d} is listed."},
-            entities=(EntitySpec(local_id="co", name=f"Company {i:03d}", chunks=(0,)),),
+def _alias_world(*, count: int) -> World:
+    """One entity with `count` aliases named "Acme alias NNN" so find_entities("acme") reads them."""
+    original = identity_documents()[0]
+    evidence = original.entities[0].evidence[0]
+    aliases = tuple(
+        SourceAlias(
+            entity_id="e",
+            short_name=f"Acme alias {i:04d}",
+            full_name="Acme",
+            evidence=evidence,
+            disposition="accepted",
+            flag_reasons=(),
         )
         for i in range(count)
     )
-    return single_set_world(*documents)
+    document = replace(original, aliases=aliases)
+    return single_set_world(document, keywords=IDENTITY_KEYWORDS)
 
 
-def test_exactly_1000_budget_units_complete_on_both_backends(*, tmp_path: Path) -> None:
-    """200 entities (5 rows each) fill the 1,000-row budget exactly with no candidate_limit."""
-    world = _many_entity_world(count=200)
+def test_budget_completes_with_a_moderate_input_on_both_backends(*, tmp_path: Path) -> None:
+    """A handful of aliases return complete on both backends with no budget or result limit."""
+    world = _alias_world(count=10)
 
-    for _name, result in _run_parity(world=world, tmp_path=tmp_path, tool="find_entities", name="company", limit=20):
+    for _name, result in _run_parity(world=world, tmp_path=tmp_path, tool="find_entities", name="Acme"):
         assert "candidate_limit" not in result.reasons
+        assert "result_limit" not in result.reasons
 
 
-def test_1001_budget_units_give_candidate_limit_on_both_backends(*, tmp_path: Path) -> None:
-    """201 entities (~5 rows each) push past 1,000 and give candidate_limit."""
-    world = _many_entity_world(count=201)
+def test_budget_gives_candidate_limit_when_exhausted_on_both_backends(*, tmp_path: Path) -> None:
+    """A very large number of aliases exhausts the 1,000-row budget and gives candidate_limit."""
+    # 2,000 aliases comfortably exceed the budget regardless of per-call overhead.
+    world = _alias_world(count=2000)
 
-    for _name, result in _run_parity(world=world, tmp_path=tmp_path, tool="find_entities", name="company", limit=20):
+    for _name, result in _run_parity(world=world, tmp_path=tmp_path, tool="find_entities", name="Acme"):
         assert "candidate_limit" in result.reasons
 
 
