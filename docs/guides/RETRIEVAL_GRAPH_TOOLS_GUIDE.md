@@ -107,6 +107,13 @@ Graph evidence is checked against current storage when it is recovered. Source r
 the current attachment: its revision, its ACL for the caller, and its exact chunk text. A chunk that no longer passes is
 omitted with the reason `source_unavailable`. See [Chunk binding proof](#chunk-binding-proof).
 
+During an agent run, revalidation runs both before and after answer synthesis: every fact, entity lookup, and chunk
+shown to the model is re-verified against a fresh read scope. If any evidence is lost (for example, due to ACL changes,
+revision updates, or store unavailability), the generated answer is discarded and replaced by a deterministic summary
+of surviving facts, the run status is marked `partial`, and reason codes explain the cause. Only sources that pass
+revalidation can be cited in the response. All checks are bounded by the remaining time of the run; if the deadline
+expires, unverified evidence is lost with the reason `deadline`.
+
 ---
 
 ## Traversal depth, limits, and completeness

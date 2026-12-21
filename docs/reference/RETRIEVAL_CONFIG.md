@@ -88,6 +88,7 @@ retrieval:
 
   agent:
     enabled: true
+    graph_tools: false
     max_concurrent_runs: 4
     max_llm_calls: 8
     max_tool_calls: 12
@@ -237,6 +238,7 @@ Configured under `retrieval.agent` and `retrieval.async_queue`.
 | Key | Type | Default | Description |
 | --- | --- | ---: | --- |
 | `enabled` | boolean | `false` | Enables agent search endpoints. Both `retrieval.enabled` and `retrieval.agent.enabled` must be `true`. |
+| `graph_tools` | boolean | `false` | Enables graph retrieval tools for the agent; only the exact value `true` turns it on. See the [Graph Retrieval Tools Guide](../guides/RETRIEVAL_GRAPH_TOOLS_GUIDE.md). |
 | `max_concurrent_runs` | integer | `4` | Maximum number of concurrent agent queries executing across the server. |
 
 ### Run budget parameters
