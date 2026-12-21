@@ -5,6 +5,8 @@ import { routes as flowRoutes } from './controllers/flow-controller';
 import { routes as jobRunRoutes } from './controllers/job-run-controller';
 import { routes as projectsRoutes } from './controllers/projects-controller';
 import { routes as documentClassRoutes } from './controllers/document-class-controller';
+import { routes as documentLibraryRoutes } from './controllers/document-library-controller';
+import { routes as documentSetRoutes } from './controllers/document-set-controller';
 import { routes as validationRoutes } from './controllers/validation-controller';
 import { log4js, logUtil } from '../src/utils/logger';
 import { resolveBffHost } from './bind-host';
@@ -36,6 +38,8 @@ flowRoutes(router);
 jobRunRoutes(router);
 projectsRoutes(router);
 documentClassRoutes(router);
+documentLibraryRoutes(router);
+documentSetRoutes(router);
 validationRoutes(router);
 app.use('/api', router);
 

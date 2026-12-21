@@ -8,6 +8,8 @@ import { routes as projectsRoutes } from '../../../server/controllers/projects-c
 import { routes as validationRoutes } from '../../../server/controllers/validation-controller';
 import { routes as operatorRoutes } from '../../../server/controllers/operator-controller';
 import { routes as documentClassRoutes } from '../../../server/controllers/document-class-controller';
+import { routes as documentLibraryRoutes } from '../../../server/controllers/document-library-controller';
+import { routes as documentSetRoutes } from '../../../server/controllers/document-set-controller';
 
 
 type Handler = (req: unknown, res: unknown) => Promise<unknown> | unknown;
@@ -58,8 +60,8 @@ const BROWSER_HEADERS = {
 
 const makeReq = (overrides: Record<string, unknown> = {}) => ({
   headers: BROWSER_HEADERS,
-  params: { flowId: 'f1', projectId: 'p1', jobRunId: 'r1', provider: 'ollama' },
-  query: { flow_ids: 'f1,f2', name: 'x' },
+  params: { flowId: 'f1', projectId: 'p1', jobRunId: 'r1', provider: 'ollama', libraryId: 'lib-1', documentSetId: 'set-1' },
+  query: { flow_ids: 'f1,f2', name: 'x', document_sets_ids: 'set-1,set-2' },
   body: { name: 'new-name' },
   ...overrides,
 });
@@ -106,6 +108,16 @@ const CASES: Array<{ name: string; register: (router: never) => void; key: strin
   { name: 'operator enrich', register: operatorRoutes, key: 'POST /enrichFlowFeatures', method: 'post' },
   { name: 'provider models (inline Accept)', register: operatorRoutes, key: 'GET /providers/:provider/models', method: 'get' },
   { name: 'document classes (inline Accept)', register: documentClassRoutes, key: 'GET /documentClasses', method: 'get' },
+  { name: 'document libraries list', register: documentLibraryRoutes, key: 'GET /document-libraries', method: 'get' },
+  { name: 'document libraries get', register: documentLibraryRoutes, key: 'GET /document-libraries/:libraryId', method: 'get' },
+  { name: 'document library sets list', register: documentLibraryRoutes, key: 'GET /document-libraries/:libraryId/document-sets', method: 'get' },
+  { name: 'document library sets put', register: documentLibraryRoutes, key: 'PUT /document-libraries/:libraryId/document-sets', method: 'put' },
+  { name: 'document library sets delete', register: documentLibraryRoutes, key: 'DELETE /document-libraries/:libraryId/document-sets', method: 'delete' },
+  { name: 'document sets list', register: documentSetRoutes, key: 'GET /document-sets', method: 'get' },
+  { name: 'document sets get', register: documentSetRoutes, key: 'GET /document-sets/:documentSetId', method: 'get' },
+  { name: 'document sets data card', register: documentSetRoutes, key: 'GET /document-sets/:documentSetId/data-card', method: 'get' },
+  { name: 'document sets derivatives', register: documentSetRoutes, key: 'GET /document-sets/:documentSetId/derivatives', method: 'get' },
+  { name: 'document sets libraries', register: documentSetRoutes, key: 'GET /document-sets/:documentSetId/document-libraries', method: 'get' },
 ];
 
 describe('BFF header forwarding', () => {
