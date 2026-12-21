@@ -60,6 +60,14 @@ class TestPromptFragment:
         assert "[chunk:<document_id>:<chunk_sequence_number>]" in text
         assert "incomplete" in text
 
+    def test_the_vector_hit_line_requires_verified_sequence_provenance(self):
+        text = PromptHost.graph_fragment()
+        (line,) = [line for line in text.splitlines() if "vector" in line and "get_chunk_context" in line]
+
+        assert "verified" in line
+        assert "index mapping" in line
+        assert "chunk_sequence_number" in line
+
     def test_the_base_prompt_is_unchanged_without_a_fragment(self):
         assert "graph" not in PromptHost.system_prompt().lower()
 
