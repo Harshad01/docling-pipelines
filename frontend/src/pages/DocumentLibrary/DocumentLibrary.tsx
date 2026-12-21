@@ -2,26 +2,12 @@ import type React from 'react';
 import { useCallback, useEffect, useState } from 'react';
 import { useIntl } from 'react-intl';
 import { useParams, useSearchParams } from 'react-router-dom';
-import {
-  InlineLoading,
-  InlineNotification,
-  Tab,
-  TabList,
-  TabPanel,
-  TabPanels,
-  Tabs,
-  Tag,
-} from '@carbon/react';
-import { Renew } from '@carbon/icons-react';
-import { ErrorEmptyState, NotFoundEmptyState } from '@carbon/ibm-products';
+import { InlineNotification, Tab, TabList, TabPanel, TabPanels, Tabs, Tag } from '@carbon/react';
 import { PageLayout } from '@/components';
+import { AssetErrorPage, AssetLoadingPage, AssetNotFoundPage } from '@/components/DocumentAssets';
 import { LibraryChat, LibraryOverview } from '@/components/DocumentLibrary';
-import { useAppDispatch, useAppSelector, useTheme } from '@/hooks';
-import { makeSelectProject } from '@/selectors';
-import { getProject } from '@/services/api';
-import * as projectMapper from '@/services/api/mappers/project-mapper';
+import { useAppDispatch, useAppSelector, useEnsureProjectLoaded } from '@/hooks';
 import { fetchLibrary, fetchLibrarySets } from '@/slices/documentAssetsSlice';
-import { setProject } from '@/slices/projectsSlice';
 import type { LibraryMembersState } from '@/types';
 import { classifyAssetError } from '@/utils/documentAssetHelpers';
 import { messages } from './DocumentLibrary.messages';
@@ -38,7 +24,6 @@ const EMPTY_MEMBERS: LibraryMembersState = {
 
 export function DocumentLibrary(): React.JSX.Element {
   const intl = useIntl();
-  const { isDarkMode } = useTheme();
   const dispatch = useAppDispatch();
   const { library_id: libraryId = '' } = useParams<{ library_id: string }>();
   const [searchParams] = useSearchParams();
@@ -50,7 +35,7 @@ export function DocumentLibrary(): React.JSX.Element {
   const [selectedTabIndex, setSelectedTabIndex] = useState(0);
 
   const effectiveProjectId = projectIdParam ?? library?.project_id ?? null;
-  const project = useAppSelector(makeSelectProject(effectiveProjectId));
+  const isProjectMismatch = Boolean(projectIdParam && library && library.project_id !== projectIdParam);
 
   const loadLibrary = useCallback(() => {
     if (!libraryId) { return undefined; }
@@ -77,103 +62,47 @@ export function DocumentLibrary(): React.JSX.Element {
     return () => { request?.abort(); };
   }, [loadMembers, loadedLibraryId, loadedLibraryProjectId, projectIdParam]);
 
-  useEffect(() => {
-    if (!effectiveProjectId || project) { return; }
-    if (projectIdParam && library && library.project_id !== projectIdParam) { return; }
-    let cancelled = false;
-    void getProject(effectiveProjectId)
-      .then((res) => {
-        if (cancelled) { return; }
-        const domain = projectMapper.fromResponse(res.data);
-        dispatch(setProject({ projectId: domain.id, project: domain }));
-      })
-      .catch(() => {
-        // Breadcrumb falls back gracefully if project metadata cannot be loaded.
-      });
-    return () => { cancelled = true; };
-  }, [dispatch, effectiveProjectId, library, project, projectIdParam]);
+  useEnsureProjectLoaded(effectiveProjectId, !isProjectMismatch);
 
   if (!libraryId) {
     return (
-      <PageLayout fullBleed>
-        <div className={styles.centeredState}>
-          <NotFoundEmptyState
-            illustrationTheme={isDarkMode ? 'dark' : 'light'}
-            title={intl.formatMessage(messages.notFoundTitle)}
-            subtitle={intl.formatMessage(messages.notFoundSubtitle)}
-          />
-        </div>
-      </PageLayout>
+      <AssetNotFoundPage
+        title={intl.formatMessage(messages.notFoundTitle)}
+        subtitle={intl.formatMessage(messages.notFoundSubtitle)}
+      />
     );
   }
 
   if (detailState?.status === 'error') {
-    const kind = classifyAssetError(detailState.error);
-    if (kind === 'not_found') {
+    if (classifyAssetError(detailState.error) === 'not_found') {
       return (
-        <PageLayout fullBleed>
-          <div className={styles.centeredState}>
-            <NotFoundEmptyState
-              illustrationTheme={isDarkMode ? 'dark' : 'light'}
-              title={intl.formatMessage(messages.notFoundTitle)}
-              subtitle={intl.formatMessage(messages.notFoundSubtitle)}
-            />
-          </div>
-        </PageLayout>
+        <AssetNotFoundPage
+          title={intl.formatMessage(messages.notFoundTitle)}
+          subtitle={intl.formatMessage(messages.notFoundSubtitle)}
+        />
       );
     }
-
-    const title = kind === 'unauthorized'
-      ? intl.formatMessage(messages.unauthorizedTitle)
-      : kind === 'forbidden'
-        ? intl.formatMessage(messages.forbiddenTitle)
-        : intl.formatMessage(messages.loadErrorTitle);
-    const subtitle = kind === 'unauthorized'
-      ? intl.formatMessage(messages.unauthorizedSubtitle)
-      : kind === 'forbidden'
-        ? intl.formatMessage(messages.forbiddenSubtitle)
-        : detailState.error?.message;
-
     return (
-      <PageLayout fullBleed>
-        <div className={styles.centeredState}>
-          <ErrorEmptyState
-            illustrationTheme={isDarkMode ? 'dark' : 'light'}
-            title={title}
-            subtitle={subtitle}
-            action={kind === 'error' ? {
-              text: intl.formatMessage(messages.retry),
-              onClick: () => { void loadLibrary(); },
-              renderIcon: Renew,
-              kind: 'tertiary',
-            } : undefined}
-          />
-        </div>
-      </PageLayout>
+      <AssetErrorPage
+        error={detailState.error}
+        errorTitle={intl.formatMessage(messages.loadErrorTitle)}
+        unauthorizedSubtitle={intl.formatMessage(messages.unauthorizedSubtitle)}
+        forbiddenSubtitle={intl.formatMessage(messages.forbiddenSubtitle)}
+        onRetry={() => { void loadLibrary(); }}
+      />
     );
   }
 
-  if (!library || detailState?.status === 'loading' || !detailState || detailState.status === 'idle') {
-    return (
-      <PageLayout fullBleed>
-        <div className={styles.centeredState}>
-          <InlineLoading description={intl.formatMessage(messages.loading)} />
-        </div>
-      </PageLayout>
-    );
+  if (!library || !detailState || detailState.status === 'idle' || detailState.status === 'loading') {
+    return <AssetLoadingPage description={intl.formatMessage(messages.loading)} />;
   }
 
-  if (projectIdParam && library.project_id !== projectIdParam) {
+  if (isProjectMismatch) {
     return (
-      <PageLayout fullBleed>
-        <div className={styles.centeredState}>
-          <NotFoundEmptyState
-            illustrationTheme={isDarkMode ? 'dark' : 'light'}
-            title={intl.formatMessage(messages.notFoundTitle)}
-            subtitle={intl.formatMessage(messages.notFoundSubtitle)}
-          />
-        </div>
-      </PageLayout>
+      <AssetNotFoundPage
+        title={intl.formatMessage(messages.notFoundTitle)}
+        subtitle={intl.formatMessage(messages.notFoundSubtitle)}
+      />
     );
   }
 

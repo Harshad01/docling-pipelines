@@ -17,16 +17,4 @@ export const messages = defineMessages({
     id: 'src.components.DocumentSet.ContainingLibrariesSection.errorTitle',
     defaultMessage: 'Failed to load containing libraries',
   },
-  unauthorizedTitle: {
-    id: 'src.components.DocumentSet.ContainingLibrariesSection.unauthorizedTitle',
-    defaultMessage: 'Sign in required',
-  },
-  forbiddenTitle: {
-    id: 'src.components.DocumentSet.ContainingLibrariesSection.forbiddenTitle',
-    defaultMessage: 'Access denied',
-  },
-  retry: {
-    id: 'src.components.DocumentSet.ContainingLibrariesSection.retry',
-    defaultMessage: 'Retry',
-  },
 });

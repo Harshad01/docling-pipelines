@@ -1,26 +1,23 @@
 @use '@carbon/react/scss/spacing' as *;
 @use '@carbon/react/scss/type' as *;
 @use '@carbon/react/scss/theme' as *;
+@use '../../DocumentAssets/section' as *;
 
 .section {
-  background-color: $layer-01;
-  border: 1px solid $border-subtle-01;
-  padding: $spacing-05;
+  @include asset-section;
 }
 
 .heading {
-  @include type-style('heading-03');
-  color: $text-primary;
-  margin: 0 0 $spacing-04;
+  @include asset-heading;
 }
 
 .notice {
-  margin-bottom: $spacing-04;
+  @include asset-notice;
 }
 
 .muted {
+  @include asset-muted;
   @include type-style('body-01');
-  color: $text-secondary;
   margin: 0;
 }
 

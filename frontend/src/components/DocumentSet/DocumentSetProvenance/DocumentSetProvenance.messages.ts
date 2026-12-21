@@ -61,6 +61,10 @@ export const messages = defineMessages({
     id: 'src.components.DocumentSet.DocumentSetProvenance.tagFlowUnavailable',
     defaultMessage: 'Flow unavailable',
   },
+  flowErrorTitle: {
+    id: 'src.components.DocumentSet.DocumentSetProvenance.flowErrorTitle',
+    defaultMessage: 'Unable to load producing flow',
+  },
   noRuns: {
     id: 'src.components.DocumentSet.DocumentSetProvenance.noRuns',
     defaultMessage: 'No recorded runs.',

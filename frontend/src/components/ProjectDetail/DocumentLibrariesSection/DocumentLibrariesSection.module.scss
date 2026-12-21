@@ -1,6 +1,7 @@
 @use '@carbon/react/scss/spacing' as *;
 @use '@carbon/react/scss/type' as *;
 @use '@carbon/react/scss/theme' as *;
+@use '../../DocumentAssets/section' as *;
 
 .section {
   margin-top: $spacing-07;
@@ -22,25 +23,15 @@
 }
 
 .libraryLink {
-  color: $link-primary;
-  text-decoration: none;
-
-  &:hover {
-    text-decoration: underline;
-  }
-
-  &:focus-visible {
-    outline: $spacing-01 solid $focus;
-    outline-offset: $spacing-01;
-  }
+  @include asset-link;
 }
 
 .mutedText {
-  color: $text-secondary;
+  @include asset-muted;
 }
 
-.errorNotice {
-  margin-bottom: $spacing-04;
+.notice {
+  @include asset-notice;
 }
 
 .emptyState {
@@ -51,16 +42,8 @@
 
 .paginationBar {
   display: flex;
-  align-items: center;
   justify-content: flex-end;
-  flex-wrap: wrap;
-  gap: $spacing-03;
   padding: $spacing-03 $spacing-04;
   background-color: $layer-01;
   border-top: 1px solid $border-subtle-01;
-}
-
-.pageIndicator {
-  @include type-style('body-compact-01');
-  color: $text-secondary;
 }

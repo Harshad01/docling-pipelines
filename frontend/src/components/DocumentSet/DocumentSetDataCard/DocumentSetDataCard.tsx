@@ -1,9 +1,8 @@
 import type React from 'react';
 import { useIntl } from 'react-intl';
-import { Button, InlineLoading, InlineNotification, Tag } from '@carbon/react';
-import { Renew } from '@carbon/icons-react';
-import type { DataCardResponse, NormalizedApiError } from '@/types';
-import { classifyAssetError } from '@/utils/documentAssetHelpers';
+import { InlineLoading, InlineNotification, Tag } from '@carbon/react';
+import { AssetErrorNotice, DefinitionItem } from '@/components/DocumentAssets';
+import type { DataCardCurator, DataCardResponse, NormalizedApiError } from '@/types';
 import { messages } from './DocumentSetDataCard.messages';
 import styles from './DocumentSetDataCard.module.scss';
 
@@ -13,6 +12,27 @@ interface DocumentSetDataCardProps {
   readonly absent: boolean;
   readonly error: NormalizedApiError | null;
   readonly onRetry: () => void;
+}
+
+function formatCurator(curator: DataCardCurator | null): string | null {
+  if (!curator?.id) { return null; }
+  return curator.type ? `${curator.id} (${curator.type})` : curator.id;
+}
+
+function AclValue({ propagated }: { readonly propagated: boolean | null }): React.JSX.Element {
+  const intl = useIntl();
+  if (propagated === true) {
+    return <Tag type="green" size="sm">{intl.formatMessage(messages.aclPropagated)}</Tag>;
+  }
+  if (propagated === false) {
+    return <Tag type="gray" size="sm">{intl.formatMessage(messages.aclNotPropagated)}</Tag>;
+  }
+  return (
+    <div>
+      <Tag type="warm-gray" size="sm">{intl.formatMessage(messages.aclUnknown)}</Tag>
+      <p className={styles.aclHint}>{intl.formatMessage(messages.aclUnknownHint)}</p>
+    </div>
+  );
 }
 
 export function DocumentSetDataCard({
@@ -25,34 +45,23 @@ export function DocumentSetDataCard({
   const intl = useIntl();
   const notProvided = intl.formatMessage(messages.notProvided);
 
+  const renderFieldValue = (value: string | null): React.JSX.Element | string => (
+    value ?? <span className={styles.muted}>{notProvided}</span>
+  );
+
   const renderBody = (): React.JSX.Element => {
     if (loading) {
       return <InlineLoading description={intl.formatMessage(messages.loading)} />;
     }
 
     if (error) {
-      const kind = classifyAssetError(error);
-      const title = kind === 'unauthorized'
-        ? intl.formatMessage(messages.unauthorizedTitle)
-        : kind === 'forbidden'
-          ? intl.formatMessage(messages.forbiddenTitle)
-          : intl.formatMessage(messages.errorTitle);
       return (
-        <div>
-          <InlineNotification
-            kind="error"
-            lowContrast
-            hideCloseButton
-            className={styles.notice}
-            title={title}
-            subtitle={error.message}
-          />
-          {kind === 'error' && (
-            <Button kind="tertiary" size="sm" renderIcon={Renew} onClick={onRetry}>
-              {intl.formatMessage(messages.retry)}
-            </Button>
-          )}
-        </div>
+        <AssetErrorNotice
+          error={error}
+          errorTitle={intl.formatMessage(messages.errorTitle)}
+          onRetry={onRetry}
+          className={styles.notice}
+        />
       );
     }
 
@@ -68,63 +77,64 @@ export function DocumentSetDataCard({
       );
     }
 
-    const curatorText = card.curator?.id
-      ? card.curator.type
-        ? `${card.curator.id} (${card.curator.type})`
-        : card.curator.id
-      : null;
+    const curatorText = formatCurator(card.curator);
 
-    const renderAcl = (): React.JSX.Element => {
-      if (card.propagate_source_acls === true) {
-        return <Tag type="green" size="sm">{intl.formatMessage(messages.aclPropagated)}</Tag>;
-      }
-      if (card.propagate_source_acls === false) {
-        return <Tag type="gray" size="sm">{intl.formatMessage(messages.aclNotPropagated)}</Tag>;
-      }
-      return (
-        <div>
-          <Tag type="warm-gray" size="sm">{intl.formatMessage(messages.aclUnknown)}</Tag>
-          <p className={styles.aclHint}>{intl.formatMessage(messages.aclUnknownHint)}</p>
-        </div>
-      );
+    const itemProps = {
+      className: styles.item,
+      termClassName: styles.term,
+      valueClassName: styles.value,
     };
 
     return (
       <dl className={styles.grid}>
-        <div className={styles.item}>
-          <dt className={styles.term}>{intl.formatMessage(messages.labelCurator)}</dt>
-          <dd className={styles.value}>
-            {curatorText ?? <span className={styles.muted}>{notProvided}</span>}
-          </dd>
-        </div>
-        <div className={styles.item}>
-          <dt className={styles.term}>{intl.formatMessage(messages.labelPurpose)}</dt>
-          <dd className={styles.value}>
-            {card.purpose ?? <span className={styles.muted}>{notProvided}</span>}
-          </dd>
-        </div>
-        <div className={styles.item}>
-          <dt className={styles.term}>{intl.formatMessage(messages.labelSummary)}</dt>
-          <dd className={styles.value}>
-            {card.summary ?? <span className={styles.muted}>{notProvided}</span>}
-          </dd>
-        </div>
-        <div className={styles.item}>
-          <dt className={styles.term}>{intl.formatMessage(messages.labelLanguage)}</dt>
-          <dd className={styles.value}>
-            {card.language ?? <span className={styles.muted}>{notProvided}</span>}
-          </dd>
-        </div>
-        <div className={styles.item}>
-          <dt className={styles.term}>{intl.formatMessage(messages.labelCriteria)}</dt>
-          <dd className={styles.value}>
-            {card.collection_criteria ?? <span className={styles.muted}>{notProvided}</span>}
-          </dd>
-        </div>
-        <div className={styles.item}>
-          <dt className={styles.term}>{intl.formatMessage(messages.labelAcl)}</dt>
-          <dd className={styles.value}>{renderAcl()}</dd>
-        </div>
+        <DefinitionItem
+          term={intl.formatMessage(messages.labelCurator)}
+          className={itemProps.className}
+          termClassName={itemProps.termClassName}
+          valueClassName={itemProps.valueClassName}
+        >
+          {renderFieldValue(curatorText)}
+        </DefinitionItem>
+        <DefinitionItem
+          term={intl.formatMessage(messages.labelPurpose)}
+          className={itemProps.className}
+          termClassName={itemProps.termClassName}
+          valueClassName={itemProps.valueClassName}
+        >
+          {renderFieldValue(card.purpose)}
+        </DefinitionItem>
+        <DefinitionItem
+          term={intl.formatMessage(messages.labelSummary)}
+          className={itemProps.className}
+          termClassName={itemProps.termClassName}
+          valueClassName={itemProps.valueClassName}
+        >
+          {renderFieldValue(card.summary)}
+        </DefinitionItem>
+        <DefinitionItem
+          term={intl.formatMessage(messages.labelLanguage)}
+          className={itemProps.className}
+          termClassName={itemProps.termClassName}
+          valueClassName={itemProps.valueClassName}
+        >
+          {renderFieldValue(card.language)}
+        </DefinitionItem>
+        <DefinitionItem
+          term={intl.formatMessage(messages.labelCriteria)}
+          className={itemProps.className}
+          termClassName={itemProps.termClassName}
+          valueClassName={itemProps.valueClassName}
+        >
+          {renderFieldValue(card.collection_criteria)}
+        </DefinitionItem>
+        <DefinitionItem
+          term={intl.formatMessage(messages.labelAcl)}
+          className={itemProps.className}
+          termClassName={itemProps.termClassName}
+          valueClassName={itemProps.valueClassName}
+        >
+          <AclValue propagated={card.propagate_source_acls} />
+        </DefinitionItem>
       </dl>
     );
   };

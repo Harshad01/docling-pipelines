@@ -17,17 +17,9 @@ export const messages = defineMessages({
     id: 'src.pages.DocumentSet.notFoundInProjectSubtitle',
     defaultMessage: 'This document set is not associated with this project.',
   },
-  unauthorizedTitle: {
-    id: 'src.pages.DocumentSet.unauthorizedTitle',
-    defaultMessage: 'Sign in required',
-  },
   unauthorizedSubtitle: {
     id: 'src.pages.DocumentSet.unauthorizedSubtitle',
     defaultMessage: 'Sign in to view this document set.',
-  },
-  forbiddenTitle: {
-    id: 'src.pages.DocumentSet.forbiddenTitle',
-    defaultMessage: 'Access denied',
   },
   forbiddenSubtitle: {
     id: 'src.pages.DocumentSet.forbiddenSubtitle',
@@ -40,10 +32,6 @@ export const messages = defineMessages({
   associationErrorTitle: {
     id: 'src.pages.DocumentSet.associationErrorTitle',
     defaultMessage: 'Unable to verify project association',
-  },
-  retry: {
-    id: 'src.pages.DocumentSet.retry',
-    defaultMessage: 'Retry',
   },
   unassignedLabel: {
     id: 'src.pages.DocumentSet.unassignedLabel',

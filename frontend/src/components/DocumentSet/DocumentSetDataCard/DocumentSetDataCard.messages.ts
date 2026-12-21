@@ -61,18 +61,6 @@ export const messages = defineMessages({
     id: 'src.components.DocumentSet.DocumentSetDataCard.errorTitle',
     defaultMessage: 'Failed to load data card',
   },
-  unauthorizedTitle: {
-    id: 'src.components.DocumentSet.DocumentSetDataCard.unauthorizedTitle',
-    defaultMessage: 'Sign in required',
-  },
-  forbiddenTitle: {
-    id: 'src.components.DocumentSet.DocumentSetDataCard.forbiddenTitle',
-    defaultMessage: 'Access denied',
-  },
-  retry: {
-    id: 'src.components.DocumentSet.DocumentSetDataCard.retry',
-    defaultMessage: 'Retry',
-  },
   loading: {
     id: 'src.components.DocumentSet.DocumentSetDataCard.loading',
     defaultMessage: 'Loading data card...',

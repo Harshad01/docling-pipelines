@@ -1,11 +1,14 @@
 import type React from 'react';
 import { useMemo } from 'react';
 import { useIntl } from 'react-intl';
-import { Button, InlineNotification, Tag } from '@carbon/react';
-import { Renew } from '@carbon/icons-react';
+import { InlineNotification, Tag } from '@carbon/react';
 import { SharedDataTable, type SharedDataTableHeader, type SharedDataTableRow } from '@/components/common';
-import type { DocumentSetDerivativesResponse, NormalizedApiError } from '@/types';
-import { classifyAssetError } from '@/utils/documentAssetHelpers';
+import { AssetErrorNotice } from '@/components/DocumentAssets';
+import type {
+  DerivativeConflictResponse,
+  DocumentSetDerivativesResponse,
+  NormalizedApiError,
+} from '@/types';
 import { messages } from './DocumentSetOutputs.messages';
 import styles from './DocumentSetOutputs.module.scss';
 
@@ -13,19 +16,32 @@ interface DocumentSetOutputsProps {
   readonly derivatives: DocumentSetDerivativesResponse | null;
   readonly loading: boolean;
   readonly error: NormalizedApiError | null;
-  readonly queryUnavailable?: boolean;
   readonly onRetry: () => void;
+}
+
+interface KeyedConflict {
+  key: string;
+  conflict: DerivativeConflictResponse;
 }
 
 function formatConnection(providerOrBackend: string, connection: string | null): string {
   return connection ? `${providerOrBackend} / ${connection}` : providerOrBackend;
 }
 
+function keyConflicts(conflicts: DerivativeConflictResponse[]): KeyedConflict[] {
+  const seen = new Map<string, number>();
+  return conflicts.map((conflict) => {
+    const base = `${conflict.provider}:${conflict.kind}`;
+    const count = (seen.get(base) ?? 0) + 1;
+    seen.set(base, count);
+    return { key: count === 1 ? base : `${base}:${count}`, conflict };
+  });
+}
+
 export function DocumentSetOutputs({
   derivatives,
   loading,
   error,
-  queryUnavailable = false,
   onRetry,
 }: DocumentSetOutputsProps): React.JSX.Element {
   const intl = useIntl();
@@ -86,30 +102,20 @@ export function DocumentSetOutputs({
     return [...vectorRows, ...graphRows];
   }, [derivatives, intl, unavailable]);
 
+  const keyedConflicts = useMemo(
+    () => keyConflicts(derivatives?.conflicts ?? []),
+    [derivatives?.conflicts]
+  );
+
   const renderContent = (): React.JSX.Element => {
     if (error) {
-      const kind = classifyAssetError(error);
-      const title = kind === 'unauthorized'
-        ? intl.formatMessage(messages.unauthorizedTitle)
-        : kind === 'forbidden'
-          ? intl.formatMessage(messages.forbiddenTitle)
-          : intl.formatMessage(messages.errorTitle);
       return (
-        <div>
-          <InlineNotification
-            kind="error"
-            lowContrast
-            hideCloseButton
-            className={styles.notice}
-            title={title}
-            subtitle={error.message}
-          />
-          {kind === 'error' && (
-            <Button kind="tertiary" size="sm" renderIcon={Renew} onClick={onRetry}>
-              {intl.formatMessage(messages.retry)}
-            </Button>
-          )}
-        </div>
+        <AssetErrorNotice
+          error={error}
+          errorTitle={intl.formatMessage(messages.errorTitle)}
+          onRetry={onRetry}
+          className={styles.notice}
+        />
       );
     }
 
@@ -119,9 +125,9 @@ export function DocumentSetOutputs({
 
     return (
       <>
-        {derivatives?.conflicts.map((conflict, index) => (
+        {keyedConflicts.map(({ key, conflict }) => (
           <InlineNotification
-            key={`${conflict.provider}-${conflict.kind}-${index}`}
+            key={key}
             kind="warning"
             lowContrast
             hideCloseButton
@@ -130,16 +136,6 @@ export function DocumentSetOutputs({
             subtitle={intl.formatMessage(messages.conflictSubtitle, { kind: conflict.kind })}
           />
         ))}
-        {queryUnavailable && (
-          <InlineNotification
-            kind="warning"
-            lowContrast
-            hideCloseButton
-            className={styles.notice}
-            title={intl.formatMessage(messages.queryUnavailableTitle)}
-            subtitle={intl.formatMessage(messages.queryUnavailableSubtitle)}
-          />
-        )}
         <SharedDataTable
           headers={headers}
           rows={rows}

@@ -29,17 +29,9 @@ export const messages = defineMessages({
     id: 'src.components.ProjectDetail.DocumentLibrariesSection.notProvided',
     defaultMessage: 'Not provided',
   },
-  unauthorizedTitle: {
-    id: 'src.components.ProjectDetail.DocumentLibrariesSection.unauthorizedTitle',
-    defaultMessage: 'Sign in required',
-  },
   unauthorizedSubtitle: {
     id: 'src.components.ProjectDetail.DocumentLibrariesSection.unauthorizedSubtitle',
     defaultMessage: 'Sign in to view document libraries for this project.',
-  },
-  forbiddenTitle: {
-    id: 'src.components.ProjectDetail.DocumentLibrariesSection.forbiddenTitle',
-    defaultMessage: 'Access denied',
   },
   forbiddenSubtitle: {
     id: 'src.components.ProjectDetail.DocumentLibrariesSection.forbiddenSubtitle',
@@ -48,21 +40,5 @@ export const messages = defineMessages({
   errorTitle: {
     id: 'src.components.ProjectDetail.DocumentLibrariesSection.errorTitle',
     defaultMessage: 'Failed to load document libraries',
-  },
-  retry: {
-    id: 'src.components.ProjectDetail.DocumentLibrariesSection.retry',
-    defaultMessage: 'Retry',
-  },
-  previousPage: {
-    id: 'src.components.ProjectDetail.DocumentLibrariesSection.previousPage',
-    defaultMessage: 'Previous page',
-  },
-  nextPage: {
-    id: 'src.components.ProjectDetail.DocumentLibrariesSection.nextPage',
-    defaultMessage: 'Next page',
-  },
-  pageLabel: {
-    id: 'src.components.ProjectDetail.DocumentLibrariesSection.pageLabel',
-    defaultMessage: 'Page {page}',
   },
 });

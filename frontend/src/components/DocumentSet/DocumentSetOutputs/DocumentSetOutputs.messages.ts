@@ -57,14 +57,6 @@ export const messages = defineMessages({
     id: 'src.components.DocumentSet.DocumentSetOutputs.graphNotRetrievable',
     defaultMessage: 'Unavailable — not recorded as a persistent retrievable sink',
   },
-  queryUnavailableTitle: {
-    id: 'src.components.DocumentSet.DocumentSetOutputs.queryUnavailableTitle',
-    defaultMessage: 'Graph output currently unavailable',
-  },
-  queryUnavailableSubtitle: {
-    id: 'src.components.DocumentSet.DocumentSetOutputs.queryUnavailableSubtitle',
-    defaultMessage: 'A query reported this graph store as unavailable. Recorded metadata is unchanged.',
-  },
   conflictTitle: {
     id: 'src.components.DocumentSet.DocumentSetOutputs.conflictTitle',
     defaultMessage: 'Derivative conflict ({provider})',
@@ -80,17 +72,5 @@ export const messages = defineMessages({
   errorTitle: {
     id: 'src.components.DocumentSet.DocumentSetOutputs.errorTitle',
     defaultMessage: 'Failed to load outputs',
-  },
-  unauthorizedTitle: {
-    id: 'src.components.DocumentSet.DocumentSetOutputs.unauthorizedTitle',
-    defaultMessage: 'Sign in required',
-  },
-  forbiddenTitle: {
-    id: 'src.components.DocumentSet.DocumentSetOutputs.forbiddenTitle',
-    defaultMessage: 'Access denied',
-  },
-  retry: {
-    id: 'src.components.DocumentSet.DocumentSetOutputs.retry',
-    defaultMessage: 'Retry',
   },
 });

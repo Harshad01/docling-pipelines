@@ -2,28 +2,23 @@ import type React from 'react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useIntl } from 'react-intl';
 import { Link } from 'react-router-dom';
-import { Button, InlineNotification } from '@carbon/react';
-import { ChevronLeft, ChevronRight, Renew } from '@carbon/icons-react';
+import { Button } from '@carbon/react';
+import { ChevronLeft, Renew } from '@carbon/icons-react';
 import { NoDataEmptyState } from '@carbon/ibm-products';
 import { SharedDataTable, type SharedDataTableHeader, type SharedDataTableRow } from '@/components/common';
+import {
+  AssetErrorNotice,
+  AssetPaginationBar,
+  DOCUMENT_ASSET_PAGE_SIZE,
+  documentAssetMessages,
+  EMPTY_PAGED_LIST,
+} from '@/components/DocumentAssets';
 import { generateRoute } from '@/config';
 import { useAppDispatch, useAppSelector, useTheme } from '@/hooks';
 import { fetchProjectLibraries } from '@/slices/documentAssetsSlice';
-import type { DocumentLibraryResponse, PagedIdListState } from '@/types';
-import { classifyAssetError } from '@/utils/documentAssetHelpers';
+import type { DocumentLibraryResponse } from '@/types';
 import { messages } from './DocumentLibrariesSection.messages';
 import styles from './DocumentLibrariesSection.module.scss';
-
-const PAGE_SIZE = 20;
-const EMPTY_PAGED_LIST: PagedIdListState = {
-  status: 'idle',
-  ids: [],
-  limit: PAGE_SIZE,
-  offset: 0,
-  total: null,
-  error: null,
-  requestId: null,
-};
 
 interface DocumentLibrariesSectionProps {
   readonly projectId: string;
@@ -44,7 +39,7 @@ export function DocumentLibrariesSection({ projectId }: DocumentLibrariesSection
   const librariesById = useAppSelector((state) => state.documentAssets.libraries);
 
   const loadLibraries = useCallback((targetProjectId: string, targetOffset: number) => (
-    dispatch(fetchProjectLibraries({ projectId: targetProjectId, limit: PAGE_SIZE, offset: targetOffset }))
+    dispatch(fetchProjectLibraries({ projectId: targetProjectId, limit: DOCUMENT_ASSET_PAGE_SIZE, offset: targetOffset }))
   ), [dispatch]);
 
   useEffect(() => {
@@ -74,9 +69,9 @@ export function DocumentLibrariesSection({ projectId }: DocumentLibrariesSection
     new Map(libraries.map((lib) => [lib.library_id ?? '', lib]))
   ), [libraries]);
 
-  const currentPage = Math.floor(offset / PAGE_SIZE) + 1;
+  const currentPage = Math.floor(offset / DOCUMENT_ASSET_PAGE_SIZE) + 1;
   const hasPrevious = offset > 0;
-  const hasNext = listState.status === 'loaded' && libraries.length === PAGE_SIZE;
+  const hasNext = listState.status === 'loaded' && libraries.length === DOCUMENT_ASSET_PAGE_SIZE;
 
   const handleRefresh = (): void => {
     void loadLibraries(projectId, offset);
@@ -84,34 +79,15 @@ export function DocumentLibrariesSection({ projectId }: DocumentLibrariesSection
 
   const renderContent = (): React.JSX.Element => {
     if (listState.status === 'error') {
-      const kind = classifyAssetError(listState.error);
-      const title = kind === 'unauthorized'
-        ? intl.formatMessage(messages.unauthorizedTitle)
-        : kind === 'forbidden'
-          ? intl.formatMessage(messages.forbiddenTitle)
-          : intl.formatMessage(messages.errorTitle);
-      const subtitle = kind === 'unauthorized'
-        ? intl.formatMessage(messages.unauthorizedSubtitle)
-        : kind === 'forbidden'
-          ? intl.formatMessage(messages.forbiddenSubtitle)
-          : listState.error?.message;
-
       return (
-        <div>
-          <InlineNotification
-            kind="error"
-            lowContrast
-            hideCloseButton
-            className={styles.errorNotice}
-            title={title}
-            subtitle={subtitle}
-          />
-          {kind === 'error' && (
-            <Button kind="tertiary" size="sm" renderIcon={Renew} onClick={handleRefresh}>
-              {intl.formatMessage(messages.retry)}
-            </Button>
-          )}
-        </div>
+        <AssetErrorNotice
+          error={listState.error}
+          errorTitle={intl.formatMessage(messages.errorTitle)}
+          unauthorizedSubtitle={intl.formatMessage(messages.unauthorizedSubtitle)}
+          forbiddenSubtitle={intl.formatMessage(messages.forbiddenSubtitle)}
+          onRetry={handleRefresh}
+          className={styles.notice}
+        />
       );
     }
 
@@ -132,9 +108,9 @@ export function DocumentLibrariesSection({ projectId }: DocumentLibrariesSection
                 kind="ghost"
                 size="sm"
                 renderIcon={ChevronLeft}
-                onClick={() => { setPagination({ projectId, offset: Math.max(0, offset - PAGE_SIZE) }); }}
+                onClick={() => { setPagination({ projectId, offset: Math.max(0, offset - DOCUMENT_ASSET_PAGE_SIZE) }); }}
               >
-                {intl.formatMessage(messages.previousPage)}
+                {intl.formatMessage(documentAssetMessages.previousPage)}
               </Button>
             </div>
           )}
@@ -170,29 +146,13 @@ export function DocumentLibrariesSection({ projectId }: DocumentLibrariesSection
           }}
         />
         {!isLoading && (
-          <div className={styles.paginationBar}>
-            <span className={styles.pageIndicator}>
-              {intl.formatMessage(messages.pageLabel, { page: currentPage })}
-            </span>
-            <Button
-              kind="ghost"
-              size="sm"
-              hasIconOnly
-              renderIcon={ChevronLeft}
-              iconDescription={intl.formatMessage(messages.previousPage)}
-              disabled={!hasPrevious}
-              onClick={() => { setPagination({ projectId, offset: Math.max(0, offset - PAGE_SIZE) }); }}
-            />
-            <Button
-              kind="ghost"
-              size="sm"
-              hasIconOnly
-              renderIcon={ChevronRight}
-              iconDescription={intl.formatMessage(messages.nextPage)}
-              disabled={!hasNext}
-              onClick={() => { setPagination({ projectId, offset: offset + PAGE_SIZE }); }}
-            />
-          </div>
+          <AssetPaginationBar
+            currentPage={currentPage}
+            hasPrevious={hasPrevious}
+            hasNext={hasNext}
+            onPrevious={() => { setPagination({ projectId, offset: Math.max(0, offset - DOCUMENT_ASSET_PAGE_SIZE) }); }}
+            onNext={() => { setPagination({ projectId, offset: offset + DOCUMENT_ASSET_PAGE_SIZE }); }}
+          />
         )}
       </>
     );

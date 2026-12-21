@@ -2,45 +2,96 @@ import type React from 'react';
 import { useIntl } from 'react-intl';
 import { Link } from 'react-router-dom';
 import { Tag } from '@carbon/react';
+import { AssetErrorNotice, DefinitionItem } from '@/components/DocumentAssets';
 import { generateRoute } from '@/config';
-import type { DataCardFlow, DataCardResponse, DataCardSource, NormalizedApiError } from '@/types';
-import { selectLatestRunsForFlow, type RunTimingState } from '@/utils/documentAssetHelpers';
+import type { DataCardFlow, DataCardResponse } from '@/types';
+import { selectLatestRunsForFlow, type FlowResolution } from '@/utils/documentAssetHelpers';
+import { ProvenanceRunCard } from './ProvenanceRunCard';
 import { messages } from './DocumentSetProvenance.messages';
 import styles from './DocumentSetProvenance.module.scss';
 
-export type ProducerFlowResolution =
-  | { status: 'found'; projectId: string | null }
-  | { status: 'missing' }
-  | { status: 'error'; error: NormalizedApiError };
-
 interface DocumentSetProvenanceProps {
   readonly card: DataCardResponse | null;
-  readonly flowResolutions: Record<string, ProducerFlowResolution>;
+  readonly flowResolutions: Record<string, FlowResolution>;
+  readonly onRetryFlow?: () => void;
 }
 
-function collectSources(operators: DataCardFlow['details']['jobs'][number]['runs'][number]['operators']): DataCardSource[] {
-  return operators.flatMap((op) => op.sources);
+interface FlowCardProps {
+  readonly flow: DataCardFlow;
+  readonly resolution: FlowResolution | undefined;
+  readonly onRetryFlow?: () => void;
+}
+
+function FlowCard({ flow, resolution, onRetryFlow }: FlowCardProps): React.JSX.Element {
+  const intl = useIntl();
+  const unavailable = intl.formatMessage(messages.unavailable);
+  const flowId = flow.details.id;
+  const flowLabel = flow.details.name ?? flowId ?? unavailable;
+  const liveProjectId = resolution?.status === 'found' ? resolution.projectId : null;
+  const canLink = Boolean(flowId && liveProjectId);
+  const isLookupError = resolution?.status === 'error';
+  const selection = selectLatestRunsForFlow(flow);
+
+  const headingContent = canLink && flowId && liveProjectId ? (
+    <Link to={generateRoute.flowDetail(flowId, liveProjectId)} className={styles.link}>
+      {flowLabel}
+    </Link>
+  ) : flowLabel;
+
+  return (
+    <article className={styles.flowCard}>
+      <div className={styles.flowHeader}>
+        <h3 className={styles.flowTitle}>{headingContent}</h3>
+        {!canLink && !isLookupError && (
+          <Tag type="gray" size="sm">{intl.formatMessage(messages.tagFlowUnavailable)}</Tag>
+        )}
+      </div>
+
+      {isLookupError && (
+        <AssetErrorNotice
+          error={resolution.error}
+          errorTitle={intl.formatMessage(messages.flowErrorTitle)}
+          onRetry={onRetryFlow}
+        />
+      )}
+
+      <dl className={styles.metaRow}>
+        <DefinitionItem
+          term={intl.formatMessage(messages.labelFlowId)}
+          className={styles.metaItem}
+          termClassName={styles.term}
+          valueClassName={styles.value}
+        >
+          {flowId ?? unavailable}
+        </DefinitionItem>
+      </dl>
+
+      {selection.runs.length === 0 ? (
+        <p className={styles.muted}>{intl.formatMessage(messages.noRuns)}</p>
+      ) : (
+        <div className={styles.runList}>
+          {selection.runs.map((selected, runIndex) => (
+            <ProvenanceRunCard
+              key={`${selected.jobId ?? 'job'}:${selected.run.id ?? runIndex}`}
+              flowId={flowId}
+              liveProjectId={liveProjectId}
+              canLink={canLink}
+              timingState={selection.timingState}
+              selected={selected}
+            />
+          ))}
+        </div>
+      )}
+    </article>
+  );
 }
 
 export function DocumentSetProvenance({
   card,
   flowResolutions,
+  onRetryFlow,
 }: DocumentSetProvenanceProps): React.JSX.Element {
   const intl = useIntl();
-  const unavailable = intl.formatMessage(messages.unavailable);
-
-  const renderTimingTag = (timingState: RunTimingState): React.JSX.Element | null => {
-    if (timingState === 'latest') {
-      return <Tag type="blue" size="sm">{intl.formatMessage(messages.tagLatest)}</Tag>;
-    }
-    if (timingState === 'tied_latest') {
-      return <Tag type="purple" size="sm">{intl.formatMessage(messages.tagTiedLatest)}</Tag>;
-    }
-    if (timingState === 'time_unavailable') {
-      return <Tag type="warm-gray" size="sm">{intl.formatMessage(messages.tagTimeUnavailable)}</Tag>;
-    }
-    return null;
-  };
 
   if (!card || card.flows.length === 0) {
     return (
@@ -61,123 +112,13 @@ export function DocumentSetProvenance({
       <div className={styles.flowList}>
         {card.flows.map((flow, flowIndex) => {
           const flowId = flow.details.id;
-          const flowLabel = flow.details.name ?? flowId ?? unavailable;
-          const resolution = flowId ? flowResolutions[flowId] : undefined;
-          const liveProjectId = resolution?.status === 'found' ? resolution.projectId : null;
-          const canLink = Boolean(flowId && liveProjectId);
-          const selection = selectLatestRunsForFlow(flow);
-          const flowKey = flowId ?? `flow-${flowIndex}`;
-
           return (
-            <article key={flowKey} className={styles.flowCard}>
-              <div className={styles.flowHeader}>
-                <h3 className={styles.flowTitle}>
-                  {canLink && flowId && liveProjectId ? (
-                    <Link
-                      to={generateRoute.flowDetail(flowId, liveProjectId)}
-                      className={styles.link}
-                    >
-                      {flowLabel}
-                    </Link>
-                  ) : (
-                    flowLabel
-                  )}
-                </h3>
-                {!canLink && (
-                  <Tag type="gray" size="sm">{intl.formatMessage(messages.tagFlowUnavailable)}</Tag>
-                )}
-              </div>
-
-              <dl className={styles.metaRow}>
-                <div className={styles.metaItem}>
-                  <dt className={styles.term}>{intl.formatMessage(messages.labelFlowId)}</dt>
-                  <dd className={styles.value}>{flowId ?? unavailable}</dd>
-                </div>
-              </dl>
-
-              {selection.runs.length === 0 ? (
-                <p className={styles.muted}>{intl.formatMessage(messages.noRuns)}</p>
-              ) : (
-                <div className={styles.runList}>
-                  {selection.runs.map(({ jobId, run }, runIndex) => {
-                    const sources = collectSources(run.operators);
-                    const runKey = `${jobId ?? 'job'}:${run.id ?? runIndex}`;
-                    return (
-                      <div key={runKey} className={styles.runCard}>
-                        <div className={styles.runHeader}>
-                          {renderTimingTag(selection.timingState)}
-                        </div>
-                        <dl className={styles.metaRow}>
-                          <div className={styles.metaItem}>
-                            <dt className={styles.term}>{intl.formatMessage(messages.labelJobId)}</dt>
-                            <dd className={styles.value}>{jobId ?? unavailable}</dd>
-                          </div>
-                          <div className={styles.metaItem}>
-                            <dt className={styles.term}>{intl.formatMessage(messages.labelRunId)}</dt>
-                            <dd className={styles.value}>
-                              {canLink && flowId && liveProjectId && run.id ? (
-                                <Link
-                                  to={generateRoute.runDetails(flowId, run.id, liveProjectId)}
-                                  className={styles.link}
-                                >
-                                  {run.id}
-                                </Link>
-                              ) : (
-                                run.id ?? unavailable
-                              )}
-                            </dd>
-                          </div>
-                          <div className={styles.metaItem}>
-                            <dt className={styles.term}>{intl.formatMessage(messages.labelExecutedAt)}</dt>
-                            <dd className={styles.value}>{run.executed_at ?? unavailable}</dd>
-                          </div>
-                          <div className={styles.metaItem}>
-                            <dt className={styles.term}>{intl.formatMessage(messages.labelDuration)}</dt>
-                            <dd className={styles.value}>
-                              {run.duration !== null
-                                ? intl.formatMessage(messages.durationSeconds, { seconds: run.duration })
-                                : unavailable}
-                            </dd>
-                          </div>
-                        </dl>
-
-                        <h4 className={styles.subHeading}>{intl.formatMessage(messages.labelSources)}</h4>
-                        {sources.length === 0 ? (
-                          <p className={styles.muted}>{intl.formatMessage(messages.noSources)}</p>
-                        ) : (
-                          <ul className={styles.plainList} aria-label={intl.formatMessage(messages.labelSources)}>
-                            {sources.map((src, srcIndex) => (
-                              <li key={`${src.input ?? 'src'}-${src.name ?? srcIndex}`} className={styles.listItem}>
-                                {src.input ?? unavailable}
-                                {' / '}
-                                {src.name ?? unavailable}
-                                {src.paths.length > 0 ? ` — ${src.paths.join(', ')}` : ''}
-                              </li>
-                            ))}
-                          </ul>
-                        )}
-
-                        <h4 className={styles.subHeading}>{intl.formatMessage(messages.labelOperators)}</h4>
-                        {run.operators.length === 0 ? (
-                          <p className={styles.muted}>{intl.formatMessage(messages.noOperators)}</p>
-                        ) : (
-                          <ol className={styles.plainList} aria-label={intl.formatMessage(messages.labelOperators)}>
-                            {run.operators.map((op, opIndex) => (
-                              <li key={op.node_id ?? `${op.type ?? 'op'}-${opIndex}`} className={styles.listItem}>
-                                {op.name ?? unavailable}
-                                {' ('}
-                                {op.type ?? unavailable}
-                                )
-                              </li>
-                            ))}
-                          </ol>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </article>
+            <FlowCard
+              key={flowId ?? `flow-${flowIndex}`}
+              flow={flow}
+              resolution={flowId ? flowResolutions[flowId] : undefined}
+              onRetryFlow={onRetryFlow}
+            />
           );
         })}
       </div>

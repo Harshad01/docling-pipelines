@@ -2,21 +2,16 @@ import type React from 'react';
 import { useCallback, useEffect, useState } from 'react';
 import { useIntl } from 'react-intl';
 import { useParams, useSearchParams } from 'react-router-dom';
-import { InlineLoading, InlineNotification, Tag } from '@carbon/react';
-import { Renew } from '@carbon/icons-react';
-import { ErrorEmptyState, NotFoundEmptyState } from '@carbon/ibm-products';
+import { InlineNotification, Tag } from '@carbon/react';
 import { PageLayout } from '@/components';
+import { AssetErrorPage, AssetLoadingPage, AssetNotFoundPage } from '@/components/DocumentAssets';
 import {
   ContainingLibrariesSection,
   DocumentSetDataCard,
   DocumentSetOutputs,
   DocumentSetProvenance,
 } from '@/components/DocumentSet';
-import { useAppDispatch, useAppSelector, useTheme } from '@/hooks';
-import { makeSelectProject } from '@/selectors';
-import { getFlow, getProject } from '@/services/api';
-import { normalizeApiError } from '@/services/api/errors';
-import * as projectMapper from '@/services/api/mappers/project-mapper';
+import { useAppDispatch, useAppSelector, useEnsureProjectLoaded } from '@/hooks';
 import {
   containingLibrariesCacheKey,
   fetchContainingLibraries,
@@ -24,34 +19,14 @@ import {
   fetchDocumentSet,
   fetchSetDerivatives,
 } from '@/slices/documentAssetsSlice';
-import { setProject } from '@/slices/projectsSlice';
-import type { DocumentLibraryResponse, NormalizedApiError } from '@/types';
-import { classifyAssetError, extractRecordedFlowIds } from '@/utils/documentAssetHelpers';
+import type { DocumentLibraryResponse } from '@/types';
+import { classifyAssetError } from '@/utils/documentAssetHelpers';
+import { useProducerResolutions } from './useProducerResolutions';
 import { messages } from './DocumentSet.messages';
 import styles from './DocumentSet.module.scss';
 
-export type FlowResolution =
-  | { status: 'found'; projectId: string | null }
-  | { status: 'missing' }
-  | { status: 'error'; error: NormalizedApiError };
-
-interface ProducerResolutionState {
-  forCardKey: string;
-  loading: boolean;
-  flows: Record<string, FlowResolution>;
-  firstError: NormalizedApiError | null;
-}
-
-const emptyResolution = (key = ''): ProducerResolutionState => ({
-  forCardKey: key,
-  loading: false,
-  flows: {},
-  firstError: null,
-});
-
 export function DocumentSet(): React.JSX.Element {
   const intl = useIntl();
-  const { isDarkMode } = useTheme();
   const dispatch = useAppDispatch();
   const { document_set_id: documentSetId = '' } = useParams<{ document_set_id: string }>();
   const [searchParams] = useSearchParams();
@@ -64,10 +39,8 @@ export function DocumentSet(): React.JSX.Element {
   const containingKey = containingLibrariesCacheKey(documentSetId, projectIdParam);
   const containingState = useAppSelector((state) => state.documentAssets.containingLibraries[containingKey]);
   const librariesById = useAppSelector((state) => state.documentAssets.libraries);
-  const project = useAppSelector(makeSelectProject(projectIdParam));
 
   const [resolutionAttempt, setResolutionAttempt] = useState(0);
-  const [producerResolution, setProducerResolution] = useState<ProducerResolutionState>(emptyResolution);
 
   const loadSetAndCard = useCallback(() => {
     if (!documentSetId) { return undefined; }
@@ -87,69 +60,11 @@ export function DocumentSet(): React.JSX.Element {
   }, [dispatch, documentSetId, projectIdParam]);
 
   useEffect(() => loadSetAndCard(), [loadSetAndCard]);
-
-  useEffect(() => {
-    if (!projectIdParam || project) { return; }
-    let cancelled = false;
-    void getProject(projectIdParam)
-      .then((res) => {
-        if (cancelled) { return; }
-        const domain = projectMapper.fromResponse(res.data);
-        dispatch(setProject({ projectId: domain.id, project: domain }));
-      })
-      .catch(() => {
-        // Breadcrumb falls back gracefully if project metadata cannot be loaded.
-      });
-    return () => { cancelled = true; };
-  }, [dispatch, project, projectIdParam]);
+  useEnsureProjectLoaded(projectIdParam);
 
   const cardLoaded = dataCardState?.status === 'loaded';
   const cardData = cardLoaded ? dataCardState.data : null;
-  const cardKey = `${documentSetId}:${dataCardState?.requestId ?? ''}:${resolutionAttempt}`;
-
-  useEffect(() => {
-    if (!cardLoaded || !cardData) {
-      setProducerResolution(emptyResolution(cardKey));
-      return;
-    }
-    const flowIds = extractRecordedFlowIds(cardData);
-    if (flowIds.length === 0) {
-      setProducerResolution({ forCardKey: cardKey, loading: false, flows: {}, firstError: null });
-      return;
-    }
-
-    let cancelled = false;
-    setProducerResolution({ forCardKey: cardKey, loading: true, flows: {}, firstError: null });
-
-    void Promise.allSettled(
-      flowIds.map(async (flowId) => {
-        const res = await getFlow(flowId);
-        return { flowId, projectId: res.data.container_id ?? null };
-      })
-    ).then((results) => {
-      if (cancelled) { return; }
-      const flows: Record<string, FlowResolution> = {};
-      let firstError: NormalizedApiError | null = null;
-      results.forEach((result, index) => {
-        const flowId = flowIds[index];
-        if (!flowId) { return; }
-        if (result.status === 'fulfilled') {
-          flows[flowId] = { status: 'found', projectId: result.value.projectId };
-          return;
-        }
-        const normalized = normalizeApiError(result.reason);
-        if (normalized.status === 404) {
-          flows[flowId] = { status: 'missing' };
-          return;
-        }
-        flows[flowId] = { status: 'error', error: normalized };
-        firstError ??= normalized;
-      });
-      setProducerResolution({ forCardKey: cardKey, loading: false, flows, firstError });
-    });
-
-    return () => { cancelled = true; };
-  }, [cardData, cardKey, cardLoaded]);
+  const producers = useProducerResolutions(documentSetId, cardLoaded, cardData, dataCardState?.requestId, resolutionAttempt);
 
   const handleRetryAssociation = (): void => {
     if (dataCardState?.status === 'error') {
@@ -159,151 +74,63 @@ export function DocumentSet(): React.JSX.Element {
   };
 
   if (!documentSetId) {
-    return (
-      <PageLayout fullBleed>
-        <div className={styles.centeredState}>
-          <NotFoundEmptyState
-            illustrationTheme={isDarkMode ? 'dark' : 'light'}
-            title={intl.formatMessage(messages.notFoundTitle)}
-            subtitle={intl.formatMessage(messages.notFoundSubtitle)}
-          />
-        </div>
-      </PageLayout>
-    );
+    return <AssetNotFoundPage title={intl.formatMessage(messages.notFoundTitle)} subtitle={intl.formatMessage(messages.notFoundSubtitle)} />;
   }
 
   if (setDetailState?.status === 'error') {
-    const kind = classifyAssetError(setDetailState.error);
-    if (kind === 'not_found') {
-      return (
-        <PageLayout fullBleed>
-          <div className={styles.centeredState}>
-            <NotFoundEmptyState
-              illustrationTheme={isDarkMode ? 'dark' : 'light'}
-              title={intl.formatMessage(messages.notFoundTitle)}
-              subtitle={intl.formatMessage(messages.notFoundSubtitle)}
-            />
-          </div>
-        </PageLayout>
-      );
+    if (classifyAssetError(setDetailState.error) === 'not_found') {
+      return <AssetNotFoundPage title={intl.formatMessage(messages.notFoundTitle)} subtitle={intl.formatMessage(messages.notFoundSubtitle)} />;
     }
-
-    const title = kind === 'unauthorized'
-      ? intl.formatMessage(messages.unauthorizedTitle)
-      : kind === 'forbidden'
-        ? intl.formatMessage(messages.forbiddenTitle)
-        : intl.formatMessage(messages.loadErrorTitle);
-    const subtitle = kind === 'unauthorized'
-      ? intl.formatMessage(messages.unauthorizedSubtitle)
-      : kind === 'forbidden'
-        ? intl.formatMessage(messages.forbiddenSubtitle)
-        : setDetailState.error?.message;
-
     return (
-      <PageLayout fullBleed>
-        <div className={styles.centeredState}>
-          <ErrorEmptyState
-            illustrationTheme={isDarkMode ? 'dark' : 'light'}
-            title={title}
-            subtitle={subtitle}
-            action={kind === 'error' ? {
-              text: intl.formatMessage(messages.retry),
-              onClick: () => { void dispatch(fetchDocumentSet({ documentSetId })); },
-              renderIcon: Renew,
-              kind: 'tertiary',
-            } : undefined}
-          />
-        </div>
-      </PageLayout>
+      <AssetErrorPage
+        error={setDetailState.error}
+        errorTitle={intl.formatMessage(messages.loadErrorTitle)}
+        unauthorizedSubtitle={intl.formatMessage(messages.unauthorizedSubtitle)}
+        forbiddenSubtitle={intl.formatMessage(messages.forbiddenSubtitle)}
+        onRetry={() => { void dispatch(fetchDocumentSet({ documentSetId })); }}
+      />
     );
   }
 
   const cardErrorKind = dataCardState?.status === 'error' ? classifyAssetError(dataCardState.error) : null;
   const isCardAbsent = cardErrorKind === 'not_found';
   const hasCardAssociationError = dataCardState?.status === 'error' && !isCardAbsent;
-  const isResolvingProducers = cardLoaded && (producerResolution.forCardKey !== cardKey || producerResolution.loading);
+  const isCardLoading = !dataCardState || dataCardState.status === 'idle' || dataCardState.status === 'loading';
+  const isSetLoading = !setRecord || !setDetailState || setDetailState.status === 'idle' || setDetailState.status === 'loading';
 
-  if (
-    !setRecord ||
-    !setDetailState ||
-    setDetailState.status === 'idle' ||
-    setDetailState.status === 'loading' ||
-    (projectIdParam && (!dataCardState || dataCardState.status === 'idle' || dataCardState.status === 'loading')) ||
-    (projectIdParam && isResolvingProducers)
-  ) {
+  // Wait for association data on both project-scoped and context-free routes so
+  // failing card or producer lookups surface as retryable errors rather than
+  // flashing empty provenance or an unassigned label.
+  if (isSetLoading || isCardLoading || producers.loading) {
+    return <AssetLoadingPage description={intl.formatMessage(messages.loading)} />;
+  }
+
+  const associationError = hasCardAssociationError ? dataCardState.error : producers.firstError;
+  if (associationError) {
     return (
-      <PageLayout fullBleed>
-        <div className={styles.centeredState}>
-          <InlineLoading description={intl.formatMessage(messages.loading)} />
-        </div>
-      </PageLayout>
+      <AssetErrorPage
+        error={associationError}
+        errorTitle={intl.formatMessage(messages.associationErrorTitle)}
+        unauthorizedSubtitle={intl.formatMessage(messages.unauthorizedSubtitle)}
+        forbiddenSubtitle={intl.formatMessage(messages.forbiddenSubtitle)}
+        onRetry={handleRetryAssociation}
+      />
     );
   }
 
-  const associationError = hasCardAssociationError
-    ? dataCardState.error
-    : producerResolution.forCardKey === cardKey
-      ? producerResolution.firstError
-      : null;
-
-  if (projectIdParam && associationError) {
-    const kind = classifyAssetError(associationError);
-    const title = kind === 'unauthorized'
-      ? intl.formatMessage(messages.unauthorizedTitle)
-      : kind === 'forbidden'
-        ? intl.formatMessage(messages.forbiddenTitle)
-        : intl.formatMessage(messages.associationErrorTitle);
-    const subtitle = kind === 'unauthorized'
-      ? intl.formatMessage(messages.unauthorizedSubtitle)
-      : kind === 'forbidden'
-        ? intl.formatMessage(messages.forbiddenSubtitle)
-        : associationError.message;
-
+  if (projectIdParam && !producers.liveProjectIds.has(projectIdParam)) {
     return (
-      <PageLayout fullBleed>
-        <div className={styles.centeredState}>
-          <ErrorEmptyState
-            illustrationTheme={isDarkMode ? 'dark' : 'light'}
-            title={title}
-            subtitle={subtitle}
-            action={kind === 'error' ? {
-              text: intl.formatMessage(messages.retry),
-              onClick: handleRetryAssociation,
-              renderIcon: Renew,
-              kind: 'tertiary',
-            } : undefined}
-          />
-        </div>
-      </PageLayout>
+      <AssetNotFoundPage
+        title={intl.formatMessage(messages.notFoundTitle)}
+        subtitle={intl.formatMessage(messages.notFoundInProjectSubtitle)}
+      />
     );
   }
 
-  const liveProjectIds = new Set<string>();
-  Object.values(producerResolution.flows).forEach((entry) => {
-    if (entry.status === 'found' && entry.projectId) {
-      liveProjectIds.add(entry.projectId);
-    }
-  });
-
-  if (projectIdParam && !liveProjectIds.has(projectIdParam)) {
-    return (
-      <PageLayout fullBleed>
-        <div className={styles.centeredState}>
-          <NotFoundEmptyState
-            illustrationTheme={isDarkMode ? 'dark' : 'light'}
-            title={intl.formatMessage(messages.notFoundTitle)}
-            subtitle={intl.formatMessage(messages.notFoundInProjectSubtitle)}
-          />
-        </div>
-      </PageLayout>
-    );
-  }
-
-  const isUnassigned = !projectIdParam &&
-    !hasCardAssociationError &&
-    !isResolvingProducers &&
-    liveProjectIds.size === 0 &&
-    !producerResolution.firstError;
+  const isUnassigned = !projectIdParam && producers.liveProjectIds.size === 0;
+  const containingLibraries = (containingState?.ids ?? [])
+    .map((id) => librariesById[id])
+    .filter((lib): lib is DocumentLibraryResponse => Boolean(lib));
 
   return (
     <PageLayout fullBleed>
@@ -332,11 +159,12 @@ export function DocumentSet(): React.JSX.Element {
         <div className={styles.contentZone}>
           <DocumentSetProvenance
             card={cardData}
-            flowResolutions={producerResolution.forCardKey === cardKey ? producerResolution.flows : {}}
+            flowResolutions={producers.flows}
+            onRetryFlow={() => { setResolutionAttempt((prev) => prev + 1); }}
           />
           <DocumentSetDataCard
             card={cardData}
-            loading={!dataCardState || dataCardState.status === 'idle' || dataCardState.status === 'loading'}
+            loading={isCardLoading}
             absent={isCardAbsent}
             error={hasCardAssociationError ? dataCardState.error : null}
             onRetry={() => { void dispatch(fetchDataCard({ documentSetId })); }}
@@ -348,9 +176,7 @@ export function DocumentSet(): React.JSX.Element {
             onRetry={() => { void dispatch(fetchSetDerivatives({ documentSetId })); }}
           />
           <ContainingLibrariesSection
-            libraries={(containingState?.ids ?? [])
-              .map((id) => librariesById[id])
-              .filter((lib): lib is DocumentLibraryResponse => Boolean(lib))}
+            libraries={containingLibraries}
             loading={!containingState || containingState.status === 'idle' || containingState.status === 'loading'}
             error={containingState?.status === 'error' ? containingState.error : null}
             onRetry={() => {

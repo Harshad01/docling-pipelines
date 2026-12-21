@@ -1,11 +1,10 @@
 import type React from 'react';
 import { useIntl } from 'react-intl';
 import { Link } from 'react-router-dom';
-import { Button, InlineLoading, InlineNotification } from '@carbon/react';
-import { Renew } from '@carbon/icons-react';
+import { InlineLoading } from '@carbon/react';
+import { AssetErrorNotice } from '@/components/DocumentAssets';
 import { generateRoute } from '@/config';
 import type { DocumentLibraryResponse, NormalizedApiError } from '@/types';
-import { classifyAssetError } from '@/utils/documentAssetHelpers';
 import { messages } from './ContainingLibrariesSection.messages';
 import styles from './ContainingLibrariesSection.module.scss';
 
@@ -30,28 +29,13 @@ export function ContainingLibrariesSection({
     }
 
     if (error) {
-      const kind = classifyAssetError(error);
-      const title = kind === 'unauthorized'
-        ? intl.formatMessage(messages.unauthorizedTitle)
-        : kind === 'forbidden'
-          ? intl.formatMessage(messages.forbiddenTitle)
-          : intl.formatMessage(messages.errorTitle);
       return (
-        <div>
-          <InlineNotification
-            kind="error"
-            lowContrast
-            hideCloseButton
-            className={styles.notice}
-            title={title}
-            subtitle={error.message}
-          />
-          {kind === 'error' && (
-            <Button kind="tertiary" size="sm" renderIcon={Renew} onClick={onRetry}>
-              {intl.formatMessage(messages.retry)}
-            </Button>
-          )}
-        </div>
+        <AssetErrorNotice
+          error={error}
+          errorTitle={intl.formatMessage(messages.errorTitle)}
+          onRetry={onRetry}
+          className={styles.notice}
+        />
       );
     }
 

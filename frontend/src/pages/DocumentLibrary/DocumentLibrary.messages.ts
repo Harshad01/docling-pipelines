@@ -13,17 +13,9 @@ export const messages = defineMessages({
     id: 'src.pages.DocumentLibrary.notFoundSubtitle',
     defaultMessage: 'The requested document library does not exist in this project.',
   },
-  unauthorizedTitle: {
-    id: 'src.pages.DocumentLibrary.unauthorizedTitle',
-    defaultMessage: 'Sign in required',
-  },
   unauthorizedSubtitle: {
     id: 'src.pages.DocumentLibrary.unauthorizedSubtitle',
     defaultMessage: 'Sign in to view this document library.',
-  },
-  forbiddenTitle: {
-    id: 'src.pages.DocumentLibrary.forbiddenTitle',
-    defaultMessage: 'Access denied',
   },
   forbiddenSubtitle: {
     id: 'src.pages.DocumentLibrary.forbiddenSubtitle',
@@ -32,10 +24,6 @@ export const messages = defineMessages({
   loadErrorTitle: {
     id: 'src.pages.DocumentLibrary.loadErrorTitle',
     defaultMessage: 'Failed to load document library',
-  },
-  retry: {
-    id: 'src.pages.DocumentLibrary.retry',
-    defaultMessage: 'Retry',
   },
   unassignedTitle: {
     id: 'src.pages.DocumentLibrary.unassignedTitle',
