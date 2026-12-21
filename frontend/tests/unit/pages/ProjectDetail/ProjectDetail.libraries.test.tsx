@@ -35,17 +35,19 @@ function renderProject() {
 }
 
 describe('ProjectDetail Document libraries section', () => {
-  it('lists the project libraries next to the flows with project-scoped Overview links', async () => {
+  it('lists the project libraries with project-scoped Overview links', async () => {
+    let capturedProjectId: string | null = null;
     server.use(
       http.get('/api/projects/:id/flows', () => HttpResponse.json({ flows: [], count: 0 })),
       http.get('/api/document-libraries', ({ request }) => {
-        expect(new URL(request.url).searchParams.get('project_id')).toBe('proj-1');
+        capturedProjectId = new URL(request.url).searchParams.get('project_id');
         return HttpResponse.json([libraryFixture({ library_id: 'lib-1', name: 'Alpha Lib', project_id: 'proj-1' })]);
       })
     );
     renderProject();
 
     expect(await screen.findByRole('heading', { name: 'Document libraries' })).toBeInTheDocument();
+    expect(capturedProjectId).toBe('proj-1');
     expect(await screen.findByRole('link', { name: 'Alpha Lib' })).toHaveAttribute(
       'href',
       '/document-libraries/lib-1?project_id=proj-1'

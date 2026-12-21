@@ -40,11 +40,15 @@ describe('DocumentSet keyboard and semantic structure', () => {
     useSetHandlers(() => HttpResponse.json(setDerivativesFixture()));
     renderSet();
 
-    const outputs = await screen.findByRole('region', { name: 'Outputs' });
-    await within(outputs).findAllByRole('row');
-
+    expect(await screen.findByRole('heading', { level: 1, name: 'Support Set' })).toBeInTheDocument();
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
-    expect(screen.getByRole('heading', { level: 1, name: 'Support Set' })).toBeInTheDocument();
+
+    expect(screen.getByRole('region', { name: 'Provenance' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Data card' })).toBeInTheDocument();
+    const outputs = screen.getByRole('region', { name: 'Outputs' });
+    expect(screen.getByRole('region', { name: 'Containing libraries' })).toBeInTheDocument();
+
+    await within(outputs).findAllByRole('row');
 
     const headers = within(outputs).getAllByRole('columnheader');
     expect(headers.length).toBeGreaterThan(0);
@@ -62,16 +66,25 @@ describe('DocumentSet keyboard and semantic structure', () => {
     const user = userEvent.setup();
     useSetHandlers(() => HttpResponse.json(setDerivativesFixture()));
     renderSet();
-    await screen.findByRole('link', { name: 'Support Lib A' });
 
-    const visited: Element[] = [];
-    for (let step = 0; step < 12; step += 1) {
-      await user.tab();
-      visited.push(document.activeElement as Element);
-    }
+    const flowLink = await screen.findByRole('link', { name: 'support-ingest' });
+    const runLink = screen.getByRole('link', { name: 'run-1' });
+    const libLink = screen.getByRole('link', { name: 'Support Lib A' });
 
-    expect(new Set(visited).size).toBeGreaterThan(2);
-    expect(visited).toContain(screen.getByRole('link', { name: 'Support Lib A' }));
+    expect(flowLink.compareDocumentPosition(runLink) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(runLink.compareDocumentPosition(libLink) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    await user.tab();
+    expect(document.activeElement).toBe(flowLink);
+
+    await user.tab();
+    expect(document.activeElement).toBe(runLink);
+
+    await user.tab();
+    expect(document.activeElement).toBe(libLink);
+
+    await user.tab();
+    expect(document.activeElement).not.toBe(libLink);
   });
 
   it('reaches Retry by keyboard after an Outputs failure and recovers on Enter', async () => {

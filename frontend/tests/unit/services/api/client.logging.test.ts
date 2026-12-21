@@ -15,26 +15,39 @@ describe('API client logging and action error conventions', () => {
     const debugSpy = vi.spyOn(logUtil, 'debug').mockImplementation(() => undefined);
     server.use(http.get('http://localhost:3000/api/ping', () => HttpResponse.json({ ok: true })));
 
-    await apiClient.get('http://localhost:3000/api/ping');
+    await apiClient.get('/api/ping', { baseURL: 'http://localhost:3000' });
 
     expect(debugSpy).toHaveBeenCalledWith(
       expect.objectContaining({
         message: 'Outgoing request',
-        data: expect.objectContaining({ method: 'get', url: 'http://localhost:3000/api/ping' }),
+        data: expect.objectContaining({
+          method: 'get',
+          url: '/api/ping',
+          baseURL: 'http://localhost:3000',
+        }),
       })
     );
   });
 
   it('logs the method, URL, status, and status text of a response at debug level', async () => {
     const debugSpy = vi.spyOn(logUtil, 'debug').mockImplementation(() => undefined);
-    server.use(http.get('http://localhost:3000/api/ping', () => HttpResponse.json({ ok: true })));
+    server.use(
+      http.get('http://localhost:3000/api/ping', () =>
+        HttpResponse.json({ ok: true }, { status: 200, statusText: 'OK' })
+      )
+    );
 
     await apiClient.get('http://localhost:3000/api/ping');
 
     expect(debugSpy).toHaveBeenCalledWith(
       expect.objectContaining({
         message: 'Response received',
-        data: expect.objectContaining({ method: 'get', url: 'http://localhost:3000/api/ping', status: 200 }),
+        data: expect.objectContaining({
+          method: 'get',
+          url: 'http://localhost:3000/api/ping',
+          status: 200,
+          statusText: 'OK',
+        }),
       })
     );
   });
