@@ -17,6 +17,7 @@ import type {
   GraphCoverageReasonCode,
   NormalizedApiError,
 } from '@/types';
+import { EvidenceDisclosure } from '../EvidenceDisclosure';
 import { messages } from './LibraryChat.messages';
 import styles from './LibraryChat.module.scss';
 
@@ -244,6 +245,10 @@ export function LibraryChat({ libraryId, isEmptyLibrary }: LibraryChatProps): Re
         ) : (
           <p className={styles.mutedText}>{intl.formatMessage(messages.noAnswerState)}</p>
         )}
+        <EvidenceDisclosure
+          results={answer.results}
+          graphEvidence={answer.additional_info?.graph_evidence}
+        />
       </div>
     );
   };

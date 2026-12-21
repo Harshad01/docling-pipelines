@@ -107,7 +107,9 @@ describe('DocumentLibrary Chat', () => {
 
     await user.click(sendButton);
     expect(await screen.findByText('When does the agreement renew?')).toBeInTheDocument();
-    expect(await screen.findByText('The supplier agreement renews on 1 January 2027.')).toBeInTheDocument();
+    expect(
+      await screen.findByText('The supplier agreement renews on 1 January 2027.', { selector: 'p[class*="answerText"]' })
+    ).toBeInTheDocument();
 
     expect(capturedSubmitHeader).toBe('XMLHttpRequest');
     expect(capturedPollHeader).toBe('XMLHttpRequest');
