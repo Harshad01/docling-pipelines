@@ -7,6 +7,7 @@ import { routes as projectsRoutes } from './controllers/projects-controller';
 import { routes as documentClassRoutes } from './controllers/document-class-controller';
 import { routes as documentLibraryRoutes } from './controllers/document-library-controller';
 import { routes as documentSetRoutes } from './controllers/document-set-controller';
+import { routes as retrievalAgentRoutes } from './controllers/retrieval-agent-controller';
 import { routes as validationRoutes } from './controllers/validation-controller';
 import { log4js, logUtil } from '../src/utils/logger';
 import { resolveBffHost } from './bind-host';
@@ -40,6 +41,7 @@ projectsRoutes(router);
 documentClassRoutes(router);
 documentLibraryRoutes(router);
 documentSetRoutes(router);
+retrievalAgentRoutes(router);
 validationRoutes(router);
 app.use('/api', router);
 

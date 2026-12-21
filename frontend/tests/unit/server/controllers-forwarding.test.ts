@@ -10,6 +10,7 @@ import { routes as operatorRoutes } from '../../../server/controllers/operator-c
 import { routes as documentClassRoutes } from '../../../server/controllers/document-class-controller';
 import { routes as documentLibraryRoutes } from '../../../server/controllers/document-library-controller';
 import { routes as documentSetRoutes } from '../../../server/controllers/document-set-controller';
+import { routes as retrievalAgentRoutes } from '../../../server/controllers/retrieval-agent-controller';
 
 
 type Handler = (req: unknown, res: unknown) => Promise<unknown> | unknown;
@@ -60,7 +61,7 @@ const BROWSER_HEADERS = {
 
 const makeReq = (overrides: Record<string, unknown> = {}) => ({
   headers: BROWSER_HEADERS,
-  params: { flowId: 'f1', projectId: 'p1', jobRunId: 'r1', provider: 'ollama', libraryId: 'lib-1', documentSetId: 'set-1' },
+  params: { flowId: 'f1', projectId: 'p1', jobRunId: 'r1', provider: 'ollama', libraryId: 'lib-1', documentSetId: 'set-1', query_id: 'q-1' },
   query: { flow_ids: 'f1,f2', name: 'x', document_sets_ids: 'set-1,set-2' },
   body: { name: 'new-name' },
   ...overrides,
@@ -118,6 +119,8 @@ const CASES: Array<{ name: string; register: (router: never) => void; key: strin
   { name: 'document sets data card', register: documentSetRoutes, key: 'GET /document-sets/:documentSetId/data-card', method: 'get' },
   { name: 'document sets derivatives', register: documentSetRoutes, key: 'GET /document-sets/:documentSetId/derivatives', method: 'get' },
   { name: 'document sets libraries', register: documentSetRoutes, key: 'GET /document-sets/:documentSetId/document-libraries', method: 'get' },
+  { name: 'retrieval agent submit', register: retrievalAgentRoutes, key: 'POST /retrieval/agent/search', method: 'post' },
+  { name: 'retrieval agent poll', register: retrievalAgentRoutes, key: 'GET /retrieval/agent/search/result/:query_id', method: 'get' },
 ];
 
 describe('BFF header forwarding', () => {
