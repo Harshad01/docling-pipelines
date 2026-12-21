@@ -94,7 +94,9 @@ class BatchStrategyConstants:
     CONFIG_KEY_BATCH_STORAGE_BUCKET = "bucket"
     CONFIG_KEY_BATCH_STORAGE_PREFIX = "prefix"
     CONFIG_KEY_BATCH_STORAGE_ACCESS_KEY = "access_key"
-    CONFIG_KEY_BATCH_STORAGE_SECRET_KEY = "secret_key"  # pragma: allowlist secret  # nosec B105 — config key name string, not a real credential
+    CONFIG_KEY_BATCH_STORAGE_SECRET_KEY = (
+        "secret_key"  # pragma: allowlist secret  # nosec B105 — config key name string, not a real credential
+    )
     CONFIG_KEY_BATCH_STORAGE_ENDPOINT_URL = "endpoint_url"
     CONFIG_KEY_BATCH_STORAGE_REGION = "region"
 
