@@ -1,4 +1,4 @@
-import React from 'react';
+import type React from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { Breadcrumb as CarbonBreadcrumb, BreadcrumbItem } from '@carbon/react';
 import { buildBreadcrumbs, generateRoute, getRouteMetadata, ROUTES } from '@/config';
@@ -42,6 +42,19 @@ function safeDecodeSegment(value: string | null): string | null {
   }
 }
 
+function resolveEffectiveProjectId(
+  libraryId: string | null,
+  isLibraryProjectMismatch: boolean,
+  projectIdFromPath: string | null,
+  projectIdFromQuery: string | null,
+  libraryProjectId: string | null | undefined
+): string | null {
+  if (libraryId) {
+    return isLibraryProjectMismatch ? null : (projectIdFromQuery ?? libraryProjectId ?? null);
+  }
+  return projectIdFromPath ?? projectIdFromQuery;
+}
+
 /**
  * Breadcrumb bar rendered in the shared layout row below the app header.
  *
@@ -81,6 +94,7 @@ export function Breadcrumb(): React.JSX.Element | null {
     : null;
 
   const library = useAppSelector((state) => (libraryId ? state.documentAssets.libraries[libraryId] : undefined));
+  const documentSet = useAppSelector((state) => (documentSetId ? state.documentAssets.sets[documentSetId] : undefined));
 
   // Avoid showing a project breadcrumb that contradicts a loaded library's project.
   const isLibraryProjectMismatch = Boolean(
@@ -89,12 +103,13 @@ export function Breadcrumb(): React.JSX.Element | null {
 
   // The effective project ID — from path for project pages, from query for flow/set pages,
   // and from query or loaded library.project_id for library pages.
-  let effectiveProjectId: string | null;
-  if (libraryId) {
-    effectiveProjectId = isLibraryProjectMismatch ? null : (projectIdFromQuery ?? library?.project_id ?? null);
-  } else {
-    effectiveProjectId = projectIdFromPath ?? projectIdFromQuery;
-  }
+  const effectiveProjectId = resolveEffectiveProjectId(
+    libraryId,
+    isLibraryProjectMismatch,
+    projectIdFromPath,
+    projectIdFromQuery,
+    library?.project_id
+  );
 
   // ── Store lookups ─────────────────────────────────────────────────────────
   const project = useAppSelector(makeSelectProject(effectiveProjectId));
@@ -105,13 +120,14 @@ export function Breadcrumb(): React.JSX.Element | null {
   let breadcrumbs: Array<{ label: string; path: string }>;
 
   if (libraryId || documentSetId) {
+    const assetLabel = library?.name ?? documentSet?.name ?? libraryId ?? documentSetId ?? '';
     breadcrumbs = effectiveProjectId
       ? [
           { label: 'Projects', path: ROUTES.PROJECTS },
           ...(project?.name
             ? [{ label: project.name, path: generateRoute.projectDetail(effectiveProjectId) }]
             : []),
-          { label: library?.name ?? libraryId ?? documentSetId ?? '', path: location.pathname },
+          { label: assetLabel, path: location.pathname },
         ]
       : [];
   } else if (flowId) {

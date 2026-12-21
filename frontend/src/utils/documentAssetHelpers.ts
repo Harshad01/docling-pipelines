@@ -2,6 +2,11 @@ import type { DataCardFlow, DataCardResponse, DataCardRun, NormalizedApiError } 
 
 export type AssetErrorKind = 'unauthorized' | 'forbidden' | 'not_found' | 'error';
 
+export type FlowResolution =
+  | { status: 'found'; projectId: string | null }
+  | { status: 'missing' }
+  | { status: 'error'; error: NormalizedApiError };
+
 export type RunTimingState = 'latest' | 'tied_latest' | 'time_unavailable' | 'none';
 
 export interface SelectedProvenanceRun {
@@ -71,6 +76,16 @@ export function classifyAssetError(error: NormalizedApiError | null | undefined)
   if (error?.status === 403) { return 'forbidden'; }
   if (error?.status === 404) { return 'not_found'; }
   return 'error';
+}
+
+export function getErrorMessage(error: unknown, fallback: string): string {
+  if (typeof error === 'object' && error !== null && 'message' in error) {
+    const { message } = error;
+    if (typeof message === 'string' && message.length > 0) {
+      return message;
+    }
+  }
+  return fallback;
 }
 
 export function extractRecordedFlowIds(card: DataCardResponse | null | undefined): string[] {
