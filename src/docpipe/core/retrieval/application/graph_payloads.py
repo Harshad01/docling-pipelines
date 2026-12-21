@@ -52,6 +52,7 @@ def fit_whole_items(*, items: Sequence[dict[str, Any]], max_chars: int) -> tuple
 
 
 def _alias_to_dict(*, alias: EntityAlias) -> dict[str, Any]:
+    """One visible alias with its source position."""
     return {
         "short_name": alias.short_name,
         "full_name": alias.full_name,
@@ -65,6 +66,7 @@ def _alias_to_dict(*, alias: EntityAlias) -> dict[str, Any]:
 
 
 def _source_to_dict(*, source: EntitySourceRef) -> dict[str, Any]:
+    """One source reference of an entity."""
     return {
         "document_id": source.document_id,
         "chunk_sequence_number": source.chunk_sequence_number,

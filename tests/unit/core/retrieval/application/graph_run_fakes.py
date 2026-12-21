@@ -49,8 +49,8 @@ LIBRARY = "library-1"
 NAMESPACE_KB = "kb"
 SERVER_CONNECTIONS = {
     "neo4j": {
-        "default": {"uri": "bolt://private-host:7687", "username": "svc", "password": "secret-value"},
-        "lib-b": {"uri": "bolt://other-host:7687", "username": "svc", "password": "secret-two"},
+        "default": {"uri": "bolt://private-host:7687", "username": "svc", "password": "secret-value"},  # pragma: allowlist secret
+        "lib-b": {"uri": "bolt://other-host:7687", "username": "svc", "password": "secret-two"},  # pragma: allowlist secret
     },
     "file": {"default": {"storage_path": "/private/path/graph.duckdb"}},
 }

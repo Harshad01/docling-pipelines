@@ -48,6 +48,7 @@ class Revalidated:
 
     @property
     def has_losses(self) -> bool:
+        """True when any fact or entity lookup no longer holds."""
         return bool(self.lost) or self.lost_lookups
 
 
@@ -139,6 +140,7 @@ class GraphRevalidator:
 
     @staticmethod
     def _evidence_keys(*, fact: GraphFact) -> list[tuple[str, int, str, int | None, int | None]]:
+        """The identity of each evidence entry, in order."""
         return [
             (entry.document_id, entry.chunk_sequence_number, entry.quote, entry.quote_start, entry.quote_end)
             for entry in fact.evidence
@@ -167,6 +169,7 @@ class GraphRevalidator:
 
     @staticmethod
     def _entity_holds(*, delivered: EntityItem, fresh: EntityItem | None) -> bool:
+        """A delivered entity is still found with at least its aliases and sources."""
         return (
             fresh is not None
             and set(delivered.matched_aliases) <= set(fresh.matched_aliases)

@@ -34,6 +34,7 @@ class GraphInitialization:
 
     @property
     def incomplete(self) -> bool:
+        """True when some target got no handle."""
         return bool(self.reasons)
 
 
@@ -74,6 +75,7 @@ class GraphTargetInitializer:
 
     @staticmethod
     def _holds_readable_document(*, reader: GraphReadPort, target: ResolvedGraphTarget, deadline: CallDeadline) -> bool:
+        """The probe result: at least one completed document the caller may read."""
         try:
             probe = reader.has_authorized_completed_document(
                 scope=target.scope, deadline=deadline, budget=RecordBudget()

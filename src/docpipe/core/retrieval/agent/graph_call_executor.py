@@ -110,6 +110,7 @@ class GraphCallExecutor:
         )
 
         def target_for(graph_id: str) -> GraphToolTarget | None:
+            """The reader, scope and verifier of a handle as the library is now; None when the target is gone."""
             target = current.get(graph_id=graph_id)
             if target is None:
                 return None
@@ -154,6 +155,7 @@ class GraphCallExecutor:
     def _assemble(
         self, *, tool: GraphToolName, envelope: ReadEnvelope[Any], scope: ReadScope, deadline: CallDeadline
     ) -> _Read:
+        """Turn the raw read into public items, recovered facts and reasons for the called tool."""
         if tool == "find_entities":
             return self._entities(envelope=envelope)
         if tool == "find_path":
@@ -163,11 +165,13 @@ class GraphCallExecutor:
         return self._facts(facts=envelope.items, scope=scope, deadline=deadline)
 
     def _entities(self, *, envelope: ReadEnvelope[EntityItem]) -> _Read:
+        """Entity candidates, cut by whole items at the tool result cap."""
         payloads = [entity_item_to_dict(item=item) for item in envelope.items]
         kept, trimmed = fit_whole_items(items=payloads, max_chars=MAX_TOOL_RESULT_CHARS)
         return _Read(items=tuple(kept), reasons=(_OUTPUT_LIMIT,) if trimmed else ())
 
     def _facts(self, *, facts: tuple[GraphFact, ...], scope: ReadScope, deadline: CallDeadline) -> _Read:
+        """Facts whose evidence was proved against an authorized source chunk."""
         assembled = self._assembly.assemble_facts(facts=facts, scope=scope, deadline=deadline)
         kept = tuple(item.fact for item in assembled.facts)
         return _Read(
@@ -175,6 +179,7 @@ class GraphCallExecutor:
         )
 
     def _paths(self, *, paths: tuple[PathItem, ...], scope: ReadScope, deadline: CallDeadline) -> _Read:
+        """Paths whose steps all kept their proved facts."""
         assembled = self._assembly.assemble_paths(paths=paths, scope=scope, deadline=deadline)
         return _Read(
             items=tuple(path_item_to_public_dict(path=path) for path in assembled.paths),

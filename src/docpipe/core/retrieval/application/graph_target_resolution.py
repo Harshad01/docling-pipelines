@@ -43,6 +43,7 @@ class ResolvedGraphTarget:
 
     @property
     def key(self) -> GraphTargetKey:
+        """The backend, connection and namespace of this target."""
         return GraphTargetKey(self.connection.backend, self.connection.name, self.scope.namespace)
 
 
@@ -62,9 +63,11 @@ class _ListedDerivatives(DerivativeResolverPort):
         self._derivatives = list(derivatives)
 
     def get_for_document_set(self, *, document_set_id: str) -> DocumentSetDerivative:
+        """Not used: only the library listing is needed."""
         raise NotImplementedError
 
     def list_for_library(self, *, library_id: str) -> list[DocumentSetDerivative]:
+        """The library listing read once for this resolution."""
         return list(self._derivatives)
 
 

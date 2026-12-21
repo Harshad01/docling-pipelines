@@ -71,6 +71,7 @@ class GraphExtension:
         initializer = GraphTargetInitializer(resolver=resolver, open_reader=open_reader)
 
         def start_run(request: AgentRunRequest) -> ExtensionRun:
+            """Initialize the graph targets of one request and build its run state."""
             initialization = GraphExtension._initialize(initializer=initializer, request=request)
             ledger = GraphLedger()
             verifier = AttachmentChunkBinding(
@@ -176,6 +177,7 @@ class GraphRun(ExtensionRun):
         )
 
     def close(self) -> None:
+        """Stop accepting calls and close every open reader."""
         self._ledger.close()
         self._initialization.handles.close()
 
@@ -190,6 +192,7 @@ class GraphRun(ExtensionRun):
         initialization = self._initialization
 
         def run(*, raw_arguments: Any, deadline: CallDeadline) -> ToolOutcome:
+            """Run the tool and convert its result for the loop."""
             outcome = tool.run(raw_arguments=raw_arguments, deadline=deadline)
             if outcome.error is not None:
                 return outcome
@@ -203,6 +206,7 @@ class GraphRun(ExtensionRun):
         return AgentTool(name=tool.name, description=tool.description, parameters=tool.parameters, run=run)
 
     def _runner(self, *, tool: GraphToolName) -> ToolRunner:
+        """A tool runner that sends the call through the executor."""
         executor = self._executor
 
         def run(*, raw_arguments: Any, deadline: CallDeadline) -> ToolOutcome:
@@ -230,6 +234,7 @@ class GraphRun(ExtensionRun):
 
     @staticmethod
     def _reasons(*, record: ToolRecord) -> tuple[ReasonCode, ...]:
+        """The reason codes of a record, in the fixed contract order."""
         return tuple(reason for reason in REASON_CODES if reason in record.reasons)
 
     @staticmethod

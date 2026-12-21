@@ -35,6 +35,7 @@ class CitationGuard:
         rejected = 0
 
         def keep_or_drop(match: re.Match[str]) -> str:
+            """Keep a citation whose parts were all retrieved; drop it and count it otherwise."""
             nonlocal rejected
             parts = CitationGuard._split(cited=match.group(2))
             if all(
@@ -61,6 +62,7 @@ class CitationGuard:
     def _is_retrieved(
         *, part: tuple[str, str], document_ids: Collection[str], chunks: Collection[tuple[str, int]]
     ) -> bool:
+        """Whether one document or chunk part of a citation was delivered by a tool."""
         kind, value = part
         if kind == "doc":
             return value in document_ids

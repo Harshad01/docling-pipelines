@@ -21,6 +21,7 @@ class GraphCall:
 
     @property
     def incomplete(self) -> bool:
+        """True when the call reported at least one reason."""
         return bool(self.reasons)
 
 
@@ -67,6 +68,7 @@ class GraphLedger:
             self._closed = True
 
     def calls(self) -> tuple[GraphCall, ...]:
+        """The finished calls in order."""
         with self._lock:
             return tuple(self._calls)
 
@@ -76,5 +78,6 @@ class GraphLedger:
             return dict(self._facts)
 
     def lookups(self) -> tuple[EntityLookup, ...]:
+        """The delivered entity lookups in order."""
         with self._lock:
             return tuple(self._lookups)

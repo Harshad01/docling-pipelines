@@ -34,6 +34,7 @@ class GraphCitations:
         return citations
 
     def _walk(self, *, node: Any) -> None:
+        """Collect document IDs and chunk pairs from one nested node."""
         if isinstance(node, dict):
             document_id = node.get("document_id")
             if isinstance(document_id, str):
@@ -46,6 +47,7 @@ class GraphCitations:
             self._walk_all(nodes=node)
 
     def _walk_all(self, *, nodes: Iterable[Any]) -> None:
+        """Walk each node of a collection."""
         for child in nodes:
             self._walk(node=child)
 
@@ -55,6 +57,7 @@ def delivered_fact_keys(*, records: Sequence[ToolRecord]) -> list[tuple[str, str
     keys: dict[tuple[str, str], None] = {}
 
     def walk(node: Any) -> None:
+        """Collect fact keys from one nested node."""
         if isinstance(node, dict):
             graph_id, fact_id = node.get("graph_id"), node.get("fact_id")
             if isinstance(graph_id, str) and isinstance(fact_id, str):

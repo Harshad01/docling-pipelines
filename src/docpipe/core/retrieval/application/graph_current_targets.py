@@ -60,6 +60,7 @@ class CurrentTargets:
         return CurrentTarget(reader=binding.reader, scope=scope) if scope.active_grants else None
 
     def _resolve(self) -> TargetResolution:
+        """Resolve the library once for this object and cache the targets by their key."""
         if self._resolution is None:
             self._resolution = self._resolver.resolve(
                 library_id=self._library_id, caller=self._caller, deadline=self._deadline

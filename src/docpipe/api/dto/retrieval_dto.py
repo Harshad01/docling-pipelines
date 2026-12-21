@@ -241,6 +241,7 @@ class GraphCoverageResponse(BaseModel):
 
     @model_validator(mode="after")
     def _incomplete_means_reasons(self) -> "GraphCoverageResponse":
+        """Incomplete coverage and a non-empty reason list always go together."""
         if self.incomplete != bool(self.reasons):
             msg = "incomplete must be true exactly when reasons is not empty"
             raise ValueError(msg)
