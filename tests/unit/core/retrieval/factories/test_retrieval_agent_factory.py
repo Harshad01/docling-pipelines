@@ -62,7 +62,7 @@ def test_a_configured_agent_is_built_with_the_expanded_provider_config_and_the_c
 
 
 def test_the_extension_is_passed_to_the_runner(create_adapter):
-    extension = AgentExtension(start_run=lambda request: ExtensionRun())
+    extension = AgentExtension(start_run=lambda request, deadline: ExtensionRun())
 
     assert create(extension=extension)._extension is extension
 

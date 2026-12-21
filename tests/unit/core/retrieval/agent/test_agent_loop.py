@@ -25,7 +25,7 @@ from tests.unit.core.retrieval.fake_clock import FakeClock
 SYNTHESIS = "Answer now."
 
 
-def run_loop(llm, tools, *, clock=None, before_synthesis=None, **limit_overrides):
+def run_loop(llm, tools, *, clock=None, before_synthesis=None, started_at=None, **limit_overrides):
     loop = AgentLoop(llm=llm, limits=limits(**limit_overrides), clock=clock or FakeClock())
     return asyncio.run(
         loop.run(
@@ -34,6 +34,7 @@ def run_loop(llm, tools, *, clock=None, before_synthesis=None, **limit_overrides
             synthesis_prompt=SYNTHESIS,
             tools=[t.agent_tool for t in tools],
             before_synthesis=before_synthesis,
+            started_at=started_at,
         )
     )
 
@@ -326,7 +327,7 @@ class TestBeforeSynthesis:
     def test_the_hook_sees_what_the_tools_delivered_and_true_lets_the_answer_call_happen(self):
         seen = []
 
-        def hook(records):
+        def hook(records, deadline):
             seen.append(records)
             return True
 
@@ -340,14 +341,38 @@ class TestBeforeSynthesis:
     def test_false_skips_the_answer_call_and_ends_incomplete(self):
         llm = ScriptedLLM(asks(call("vector_search")), says(None), says("Never asked."))
 
-        result = run_loop(llm, [FakeTool()], before_synthesis=lambda records: False)
+        result = run_loop(llm, [FakeTool()], before_synthesis=lambda records, deadline: False)
 
         assert (result.answer, result.incomplete, llm.calls) == (None, True, 2)
+
+    def test_the_hook_gets_the_time_the_run_has_left_not_a_fresh_call_deadline(self):
+        clock = FakeClock()
+        deadlines = []
+        llm = ScriptedLLM(asks(call("vector_search")), says(None), says("Final."))
+        llm.on_call = lambda: clock.advance(seconds=119.5) if llm.calls == 2 else None
+
+        def hook(records, deadline):
+            deadlines.append(deadline)
+            return True
+
+        run_loop(llm, [FakeTool()], clock=clock, before_synthesis=hook)
+
+        (deadline,) = deadlines
+        assert 0 < deadline.remaining() <= 0.5
+
+    def test_a_run_that_started_before_the_loop_counts_that_time(self):
+        clock = FakeClock()
+        clock.advance(seconds=100)
+        llm = ScriptedLLM(says("Done."))
+
+        result = run_loop(llm, [FakeTool()], clock=clock, started_at=clock() - 10)
+
+        assert result.budget.elapsed_ms == 10_000
 
     def test_a_model_that_answers_during_exploration_never_reaches_the_hook(self):
         calls = []
 
-        def hook(records):
+        def hook(records, deadline):
             calls.append(1)
             return True
 

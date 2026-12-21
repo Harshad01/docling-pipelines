@@ -87,14 +87,16 @@ class AgentLoop:
         user_prompt: str,
         synthesis_prompt: str,
         tools: Sequence[AgentTool],
-        before_synthesis: Callable[[Sequence[ToolRecord]], bool] | None = None,
+        before_synthesis: Callable[[Sequence[ToolRecord], CallDeadline], bool] | None = None,
+        started_at: float | None = None,
     ) -> LoopResult:
         """Run the loop. Cancelling the task stops it at the next await, before any further call is made.
 
-        ``before_synthesis`` runs in a worker thread with what the tools delivered; False skips the final
-        answer call and ends the run incomplete.
+        ``before_synthesis`` runs in a worker thread with what the tools delivered and a deadline made from
+        the time left; False skips the final answer call and ends the run incomplete. ``started_at`` is the
+        reading of the loop's clock when the run began, for a caller that spent time before the loop started.
         """
-        state = _RunState(started_at=self._clock())
+        state = _RunState(started_at=self._clock() if started_at is None else started_at)
         tools_by_name = {tool.name: tool for tool in tools}
         schemas = [tool.as_schema() for tool in tools]
         messages: list[dict[str, Any]] = [
@@ -120,9 +122,11 @@ class AgentLoop:
         if not self._may_synthesize(state=state):
             state.incomplete = True
             return self._finish(state=state, answer=None)
-        if before_synthesis is not None and not await asyncio.to_thread(before_synthesis, tuple(state.records)):
-            state.incomplete = True
-            return self._finish(state=state, answer=None)
+        if before_synthesis is not None:
+            deadline = CallDeadline.start(remaining_seconds=self._remaining_seconds(state=state))
+            if not await asyncio.to_thread(before_synthesis, tuple(state.records), deadline):
+                state.incomplete = True
+                return self._finish(state=state, answer=None)
         messages.append({"role": "user", "content": synthesis_prompt})
         reply = await self._ask(
             state=state, messages=messages, schemas=[], seconds=self._remaining_seconds(state=state)

@@ -8,22 +8,25 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import time
 
 import pytest
 
 from docpipe.api.dto.retrieval_dto import GraphCoverageResponse, GraphFactResponse
-from docpipe.core.operators.graph.domain.read_contract import ReadEnvelope
+from docpipe.core.operators.graph.domain.read_contract import CallDeadline, ChunkItem, ReadEnvelope
 from docpipe.core.retrieval.agent.agent_runner import RetrievalAgentRunner
 from docpipe.core.retrieval.application.vector_retriever import VectorRetriever
 from docpipe.core.retrieval.domain.agent_run import AgentRunRequest, AgentRunStatus
-from tests.unit.core.retrieval.agent.fake_llm import ScriptedLLM, asks, call, limits, says
+from tests.unit.core.retrieval.agent.fake_llm import FakeTool, ScriptedLLM, asks, call, limits, says
 from tests.unit.core.retrieval.application.graph_run_fakes import (
     LIBRARY,
     FakeOpener,
     GraphWorld,
+    ScopeAwareChunkReader,
     graph_store,
 )
 from tests.unit.core.retrieval.application.graph_run_fakes import derivative as graph_derivative
+from tests.unit.core.retrieval.fake_clock import FakeClock
 from tests.unit.core.retrieval.vector_fakes import (
     FakeEmbedder,
     FakeResolver,
@@ -65,7 +68,7 @@ def derivative_with_graph(*, set_id: str, connection: str):
     return graph_derivative(set_id, graph_store(connection=connection))
 
 
-def runner(llm, *, extension=None) -> RetrievalAgentRunner:
+def runner(llm, *, extension=None, clock=time.monotonic) -> RetrievalAgentRunner:
     retriever = VectorRetriever(
         resolver=FakeResolver(derivative(vector_store(), set_id="set-open")),
         connections=connections(),
@@ -73,7 +76,7 @@ def runner(llm, *, extension=None) -> RetrievalAgentRunner:
         embedder=FakeEmbedder(),
         searchers={"opensearch": FakeSearcher(hits={"index-1": []})},
     )
-    return RetrievalAgentRunner(llm=llm, retriever=retriever, limits=limits(), extension=extension)
+    return RetrievalAgentRunner(llm=llm, retriever=retriever, limits=limits(), extension=extension, clock=clock)
 
 
 def run(subject):
@@ -258,6 +261,130 @@ class TestRevocationAfterDelivery:
         assert [fact["fact_id"] for fact in result.graph_evidence] == ["fact-open"]
         assert "[doc:doc-open]" in result.generated_text
         assert "doc-prot" not in result.generated_text
+
+    def test_the_summary_names_only_facts_that_are_also_in_the_delivered_evidence(self):
+        world = GraphWorld()
+        world.reader.responses["get_facts"] = ReadEnvelope(
+            items=(world.fact(fact_id="fact-open"), world.fact(fact_id="fact-prot", document_id="doc-prot")),
+            incomplete=False,
+        )
+        llm = HandleAwareLLM(
+            asks(call("describe_library", call_id="1")),
+            asks(call("get_facts", arguments={"graph_id": "GRAPH", "document_id": "x"}, call_id="2")),
+            says(None),
+            says("Both."),
+        )
+        llm.on_call = lambda: self._revoke(world) if llm.calls == 4 else None
+
+        result = run(runner(llm, extension=world.extension(max_evidence_chars=1)))
+
+        assert result.graph_evidence == []
+        assert "[doc:doc-open]" not in result.generated_text
+        assert "No graph fact remains verified." in result.generated_text
+
+
+CHUNK_ARGUMENTS = {"graph_id": "GRAPH", "chunks": [{"document_id": "doc-prot", "chunk_sequence_number": 0}]}
+PROTECTED_REVISION = "content:h2"
+
+
+def chunk_only_world() -> tuple[GraphWorld, ScopeAwareChunkReader]:
+    """A world whose only graph result is a chunk of the protected document, with no fact in it."""
+    reader = ScopeAwareChunkReader()
+    reader.store(
+        item=ChunkItem(document_id="doc-prot", chunk_sequence_number=0, seed=True, facts=(), entity_ids=("entity-1",)),
+        revision=PROTECTED_REVISION,
+    )
+    return GraphWorld(reader=reader), reader
+
+
+def chunk_script(*, answer: str) -> HandleAwareLLM:
+    return HandleAwareLLM(
+        asks(call("describe_library", call_id="1")),
+        asks(call("get_chunk_context", arguments=CHUNK_ARGUMENTS, call_id="2")),
+        says(None),
+        says(answer),
+    )
+
+
+class TestChunkOnlyEvidence:
+    """A chunk the model read without any fact is checked again like a fact, against the scope of that moment."""
+
+    def test_a_chunk_that_still_holds_is_citable(self):
+        world, _ = chunk_only_world()
+        llm = chunk_script(answer="Read [doc:doc-prot] [chunk:doc-prot:0].")
+
+        result = run(runner(llm, extension=world.extension()))
+
+        assert result.generated_text == "Read [doc:doc-prot] [chunk:doc-prot:0]."
+        assert result.status == AgentRunStatus.SUCCESS
+
+    def test_a_revocation_during_the_synthesis_call_discards_the_answer_and_cites_nothing_of_the_chunk(self):
+        world, _ = chunk_only_world()
+        llm = chunk_script(answer="Acme supplies Northwind [doc:doc-prot] [chunk:doc-prot:0].")
+        llm.on_call = lambda: TestRevocationAfterDelivery._revoke(world) if llm.calls == 4 else None
+
+        result = run(runner(llm, extension=world.extension()))
+
+        assert llm.calls == 4
+        assert result.status == AgentRunStatus.PARTIAL
+        assert "Acme supplies Northwind" not in result.generated_text
+        assert "[doc:doc-prot]" not in result.generated_text
+        assert "[chunk:doc-prot:0]" not in result.generated_text
+        assert "No graph fact remains verified." in result.generated_text
+        assert result.graph_evidence == []
+        assert "source_unavailable" in result.graph_coverage["reasons"]
+        GraphCoverageResponse.model_validate(result.graph_coverage)
+
+    def test_a_revocation_before_synthesis_skips_the_answer_call(self):
+        world, _ = chunk_only_world()
+        llm = chunk_script(answer="Never asked.")
+        llm.on_call = lambda: TestRevocationAfterDelivery._revoke(world) if llm.calls == 3 else None
+
+        result = run(runner(llm, extension=world.extension()))
+
+        assert llm.calls == 3
+        assert result.status == AgentRunStatus.PARTIAL
+        assert "Never asked" not in result.generated_text
+
+    def test_a_source_revision_that_changes_under_unchanged_text_is_a_loss(self):
+        world, reader = chunk_only_world()
+        llm = chunk_script(answer="Read [doc:doc-prot] [chunk:doc-prot:0].")
+
+        def change_revision() -> None:
+            world.store.sets["set-prot"]["doc-prot"].doc_hash = "h3"
+
+        llm.on_call = lambda: change_revision() if llm.calls == 4 else None
+
+        result = run(runner(llm, extension=world.extension()))
+
+        assert result.status == AgentRunStatus.PARTIAL
+        assert "Read [doc:doc-prot]" not in result.generated_text
+        assert "[chunk:doc-prot:0]" not in result.generated_text
+        last_scope = reader.reads(method="get_chunk_context")[-1]["scope"]
+        assert [grant.documents.get("doc-prot") for grant in last_scope.active_grants] == [None, "content:h3"]
+
+    def test_an_expired_run_budget_fails_the_final_check_closed_with_a_deadline_reason(self):
+        world, _ = chunk_only_world()
+        clock = FakeClock()
+        llm = chunk_script(answer="Read [doc:doc-prot] [chunk:doc-prot:0].")
+        llm.on_call = lambda: clock.advance(seconds=125) if llm.calls == 4 else None
+
+        result = run(runner(llm, extension=world.extension(), clock=clock))
+
+        assert result.status == AgentRunStatus.PARTIAL
+        assert "Read [doc:doc-prot]" not in result.generated_text
+        assert "deadline" in result.graph_coverage["reasons"]
+        assert result.budget.elapsed_ms >= 125_000
+
+    def test_a_run_with_no_time_left_at_start_gets_no_graph_handles(self):
+        world, _ = chunk_only_world()
+
+        started = world.extension().start_run(REQUEST, CallDeadline.start(remaining_seconds=0))
+
+        baseline = [FakeTool("describe_library").agent_tool]
+        assert [tool.name for tool in started.tools(baseline=baseline)] == ["describe_library"]
+        delivery = started.finish(answer="Plain.", records=[], incomplete=False, deadline=CallDeadline.start())
+        assert delivery.graph_coverage["reasons"] == ["deadline"]
 
 
 class TestBaselineArm:

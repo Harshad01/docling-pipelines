@@ -4,13 +4,16 @@
 """The real run callback of the interim agent host: one question over one library."""
 
 import asyncio
-from collections.abc import Sequence
+import time
+from collections.abc import Callable, Sequence
+from dataclasses import replace
 
+from docpipe.core.operators.graph.domain.read_contract import CallDeadline
 from docpipe.core.ports.llm_tool_calling_port import LLMToolCallingPort
 from docpipe.core.retrieval.agent.agent_loop import AgentLoop, LoopResult, ToolRecord
 from docpipe.core.retrieval.agent.baseline_tools import BaselineTools
 from docpipe.core.retrieval.agent.citation_guard import CitationGuard
-from docpipe.core.retrieval.agent.extension import AgentExtension, ExtensionDelivery
+from docpipe.core.retrieval.agent.extension import AgentExtension, ExtensionDelivery, ExtensionRun
 from docpipe.core.retrieval.agent.prompt_host import PromptHost
 from docpipe.core.retrieval.application.agent_host_settings import AgentLimits
 from docpipe.core.retrieval.application.vector_retriever import VectorRetriever
@@ -29,7 +32,7 @@ class RetrievalAgentRunner:
     """Answers a question with the baseline tools, plus the tools of an extension when one is wired.
 
     Both arms use this class with the same model, retriever and limits; the graph arm only passes an
-    ``extension``.
+    ``extension``. The time budget starts before the extension starts and ends after it has delivered.
     """
 
     def __init__(
@@ -39,36 +42,39 @@ class RetrievalAgentRunner:
         retriever: VectorRetriever,
         limits: AgentLimits,
         extension: AgentExtension | None = None,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._llm = llm
         self._retriever = retriever
         self._limits = limits
         self._extension = extension
+        self._clock = clock
 
     async def __call__(self, request: AgentRunRequest) -> AgentRunResult:
         """Run the loop, then keep only citations of documents and chunks the run retrieved."""
+        started_at = self._clock()
         tools = BaselineTools.build(retriever=self._retriever, request=request)
-        session = await asyncio.to_thread(self._extension.start_run, request) if self._extension else None
+        session = await self._start_session(request=request, started_at=started_at)
         try:
-            if session is not None:
-                tools = list(await asyncio.to_thread(session.tools, baseline=tools))
-            outcome = await AgentLoop(llm=self._llm, limits=self._limits).run(
-                system_prompt=PromptHost.system_prompt(fragment=session.prompt_fragment if session else None),
+            tools = list(await asyncio.to_thread(session.tools, baseline=tools))
+            outcome = await AgentLoop(llm=self._llm, limits=self._limits, clock=self._clock).run(
+                system_prompt=PromptHost.system_prompt(fragment=session.prompt_fragment),
                 user_prompt=request.query,
                 synthesis_prompt=PromptHost.synthesis_prompt(),
                 tools=tools,
-                before_synthesis=(lambda records: session.before_synthesis(records=records)) if session else None,
+                before_synthesis=lambda records, deadline: session.before_synthesis(records=records, deadline=deadline),
+                started_at=started_at,
             )
-            delivery = (
-                await asyncio.to_thread(
-                    session.finish, answer=outcome.answer, records=outcome.records, incomplete=outcome.incomplete
-                )
-                if session
-                else ExtensionDelivery(answer=outcome.answer, incomplete=outcome.incomplete)
+            delivery = await asyncio.to_thread(
+                session.finish,
+                answer=outcome.answer,
+                records=outcome.records,
+                incomplete=outcome.incomplete,
+                deadline=self._deadline(started_at=started_at),
             )
         finally:
-            if session is not None:
-                session.close()
+            session.close()
+        budget = replace(outcome.budget, elapsed_ms=self._elapsed_ms(started_at=started_at))
         results = self._vector_results(records=outcome.records, limit=request.limit)
         has_graph_evidence = bool(delivery.graph_evidence)
         generated_text, status = self._answer_and_status(
@@ -79,10 +85,24 @@ class RetrievalAgentRunner:
             results=results,
             status=status,
             trace=outcome.trace,
-            budget=outcome.budget,
+            budget=budget,
             graph_evidence=delivery.graph_evidence,
             graph_coverage=delivery.graph_coverage,
         )
+
+    async def _start_session(self, *, request: AgentRunRequest, started_at: float) -> ExtensionRun:
+        """The run state of the extension, or one that adds nothing when no extension is wired."""
+        if self._extension is None:
+            return ExtensionRun()
+        return await asyncio.to_thread(self._extension.start_run, request, self._deadline(started_at=started_at))
+
+    def _deadline(self, *, started_at: float) -> CallDeadline:
+        """What is left of the run's time budget, at most the per-call cap; already over when nothing is left."""
+        remaining_seconds = self._limits.max_elapsed_ms / 1000 - (self._clock() - started_at)
+        return CallDeadline.start(remaining_seconds=remaining_seconds)
+
+    def _elapsed_ms(self, *, started_at: float) -> int:
+        return int((self._clock() - started_at) * 1000)
 
     @staticmethod
     def _answer_and_status(
@@ -91,9 +111,11 @@ class RetrievalAgentRunner:
         """An answer is kept only with citations of retrieved documents; a lost answer is partial or an error."""
         if delivery.answer is None:
             return None, AgentRunStatus.PARTIAL if has_results else AgentRunStatus.ERROR
+        # Graph records are left out: an extension names the documents it has revalidated.
         retrieved = {
             item["document_id"]
             for record in outcome.records
+            if record.tool == _VECTOR_SEARCH
             for item in record.items
             if isinstance(item.get("document_id"), str)
         } | delivery.citable_document_ids
