@@ -1,55 +1,51 @@
 # SPDX-FileCopyrightText: The Docling-pipeline Contributors
 # SPDX-License-Identifier: MIT
 
-"""Collects the documents and chunks the graph results of a run make citable."""
+"""What revalidated graph evidence makes citable, and which facts and chunks the records delivered."""
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
 from docpipe.core.operators.graph.domain.read_contract import GRAPH_TOOL_NAMES
 from docpipe.core.retrieval.agent.agent_loop import ToolRecord
+from docpipe.core.retrieval.application.graph_revalidation import Revalidated
+
+_GET_CHUNK_CONTEXT = "get_chunk_context"
 
 
 @dataclass(frozen=True, kw_only=True)
 class GraphCitations:
-    """Document IDs and ``(document_id, chunk_sequence_number)`` pairs a graph tool delivered."""
+    """Document IDs and ``(document_id, chunk_sequence_number)`` pairs that revalidated evidence supports."""
 
     document_ids: set[str] = field(default_factory=set)
     chunks: set[tuple[str, int]] = field(default_factory=set)
 
     @classmethod
-    def collect(cls, *, records: Sequence[ToolRecord]) -> GraphCitations:
-        """Walk the graph records and read only the ``document_id`` and ``chunk_sequence_number`` fields.
+    def from_revalidated(cls, *, checked: Revalidated) -> GraphCitations:
+        """Take the sources of the facts, entity lookups and chunks that still hold.
 
-        Names, quotes and statements are never read, so text a source chunk contains cannot make
-        a forged ID citable.
+        Nothing is read from the tool records, so a graph record the checks did not cover cannot make
+        anything citable.
         """
         citations = cls()
-        for record in records:
-            if record.tool in GRAPH_TOOL_NAMES:
-                citations._walk(node=record.items)
+        for fact in checked.surviving.values():
+            for entry in fact.evidence:
+                citations._add(document_id=entry.document_id, sequence=entry.chunk_sequence_number)
+        for lookup in checked.held_lookups:
+            for entity in lookup.items:
+                for source in (*entity.sources, *entity.matched_aliases):
+                    citations._add(document_id=source.document_id, sequence=source.chunk_sequence_number)
+        for chunk in checked.surviving_chunks:
+            citations._add(document_id=chunk.document_id, sequence=chunk.chunk_sequence_number)
         return citations
 
-    def _walk(self, *, node: Any) -> None:
-        """Collect document IDs and chunk pairs from one nested node."""
-        if isinstance(node, dict):
-            document_id = node.get("document_id")
-            if isinstance(document_id, str):
-                self.document_ids.add(document_id)
-                sequence = node.get("chunk_sequence_number")
-                if isinstance(sequence, int) and not isinstance(sequence, bool):
-                    self.chunks.add((document_id, sequence))
-            self._walk_all(nodes=node.values())
-        elif isinstance(node, list | tuple):
-            self._walk_all(nodes=node)
-
-    def _walk_all(self, *, nodes: Iterable[Any]) -> None:
-        """Walk each node of a collection."""
-        for child in nodes:
-            self._walk(node=child)
+    def _add(self, *, document_id: str, sequence: int) -> None:
+        """Make one document and one of its chunks citable."""
+        self.document_ids.add(document_id)
+        self.chunks.add((document_id, sequence))
 
 
 def delivered_fact_keys(*, records: Sequence[ToolRecord]) -> list[tuple[str, str]]:
@@ -72,3 +68,13 @@ def delivered_fact_keys(*, records: Sequence[ToolRecord]) -> list[tuple[str, str
         if record.tool in GRAPH_TOOL_NAMES:
             walk(record.items)
     return list(keys)
+
+
+def delivered_chunk_pairs(*, records: Sequence[ToolRecord]) -> set[tuple[str, int]]:
+    """The ``(document_id, chunk_sequence_number)`` of every chunk item the model was shown."""
+    return {
+        (item["document_id"], item["chunk_sequence_number"])
+        for record in records
+        if record.tool == _GET_CHUNK_CONTEXT
+        for item in record.items
+    }

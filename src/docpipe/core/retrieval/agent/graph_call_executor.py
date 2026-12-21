@@ -14,6 +14,7 @@ from docpipe.core.operators.graph.domain.read_contract import (
     MAX_TOOL_RESULT_CHARS,
     CallDeadline,
     ChunkItem,
+    ChunkRef,
     EntityItem,
     GraphFact,
     GraphToolName,
@@ -32,9 +33,12 @@ from docpipe.core.retrieval.application.evidence_assembly import (
 )
 from docpipe.core.retrieval.application.graph_current_targets import CurrentTargets
 from docpipe.core.retrieval.application.graph_handles import GraphHandleTable
-from docpipe.core.retrieval.application.graph_ledger import EntityLookup, GraphCall, GraphLedger
+from docpipe.core.retrieval.application.graph_ledger import ChunkReference, EntityLookup, GraphCall, GraphLedger
 from docpipe.core.retrieval.application.graph_payloads import chunk_item_to_dict, entity_item_to_dict, fit_whole_items
 from docpipe.core.retrieval.application.graph_target_resolution import GraphTargetResolver
+from docpipe.utils.infrastructure.logging import get_logger
+
+logger = get_logger()
 
 _UNKNOWN_GRAPH = "unknown_graph"
 _OUTPUT_LIMIT: ReasonCode = "output_limit"
@@ -51,10 +55,11 @@ class GraphCallResult:
 
 @dataclass(frozen=True, kw_only=True)
 class _Read:
-    """A finished read after evidence assembly: the items, the facts they rest on and the reasons."""
+    """A finished read after evidence assembly: the items, the facts and chunks they rest on and the reasons."""
 
     items: tuple[dict[str, Any], ...]
     facts: tuple[GraphFact, ...] = ()
+    chunks: tuple[ChunkRef, ...] = ()
     reasons: tuple[ReasonCode, ...] = ()
     lookup: EntityLookup | None = None
 
@@ -117,8 +122,13 @@ class GraphCallExecutor:
             return GraphToolTarget(graph_port=target.reader, scope=target.scope, verifier=self._verifier)
 
         bundle = build_graph_tools(target_resolver=target_for, deadline=deadline, budget=RecordBudget())
-        outcome = bundle.dispatch(tool_name=tool, arguments=raw_arguments)
         graph_id = raw_arguments.get("graph_id")
+        try:
+            outcome = bundle.dispatch(tool_name=tool, arguments=raw_arguments)
+        except Exception as exc:
+            # Resolving the target is the one step the tool layer does not guard.
+            logger.warning("Graph tool %s could not resolve its target: %s", tool, type(exc).__name__)
+            return self._refused(error=None, tool=tool, graph_id=graph_id)
         if isinstance(outcome, GraphToolError):
             return self._refused(error=outcome, tool=tool, graph_id=graph_id)
         target = current.get(graph_id=str(graph_id))
@@ -135,7 +145,17 @@ class GraphCallExecutor:
             read = replace(read, lookup=lookup)
         reasons = merge_reasons(outcome.reasons, read.reasons)
         self._ledger.record(
-            call=GraphCall(graph_id=str(graph_id), tool=tool, reasons=reasons), facts=read.facts, lookup=read.lookup
+            call=GraphCall(graph_id=str(graph_id), tool=tool, reasons=reasons),
+            facts=read.facts,
+            chunks=tuple(
+                ChunkReference(
+                    graph_id=str(graph_id),
+                    document_id=chunk.document_id,
+                    chunk_sequence_number=chunk.chunk_sequence_number,
+                )
+                for chunk in read.chunks
+            ),
+            lookup=read.lookup,
         )
         return GraphCallResult(items=read.items, reasons=reasons)
 
@@ -209,5 +229,9 @@ class GraphCallExecutor:
         return _Read(
             items=tuple(kept),
             facts=tuple(fact for chunk in delivered for fact in chunk.facts),
+            chunks=tuple(
+                ChunkRef(document_id=chunk.document_id, chunk_sequence_number=chunk.chunk_sequence_number)
+                for chunk in delivered
+            ),
             reasons=merge_reasons(assembled.reasons, (_OUTPUT_LIMIT,) if trimmed else ()),
         )

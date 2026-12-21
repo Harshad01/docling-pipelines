@@ -336,3 +336,53 @@ def test_roles_and_evidence_order_of_a_fact_pass_through_unchanged():
     (item,) = world.run(tool="get_facts", fact_ids=["fact-1"]).items
 
     assert [role["role"] for role in item["roles"]] == ["buyer", "supplier"]
+
+
+class TestChunkLedger:
+    def test_the_chunks_a_call_delivered_are_kept_even_when_they_carry_no_fact(self):
+        world = GraphWorld()
+        chunk = ChunkItem(
+            document_id="doc-open", chunk_sequence_number=0, seed=True, facts=(), entity_ids=("entity-1",)
+        )
+        world.reader.responses["get_chunk_context"] = ReadEnvelope(items=(chunk,), incomplete=False)
+
+        world.run(tool="get_chunk_context", chunks=[{"document_id": "doc-open", "chunk_sequence_number": 0}])
+
+        (kept,) = world.ledger.chunks()
+        assert (kept.graph_id, kept.document_id, kept.chunk_sequence_number) == (world.handle, "doc-open", 0)
+
+    def test_a_chunk_dropped_from_the_result_is_not_kept(self):
+        world = GraphWorld()
+        world.store.sets["set-open"]["doc-open"].chunks = ("Another text.",)
+        chunk = ChunkItem(
+            document_id="doc-open",
+            chunk_sequence_number=0,
+            seed=True,
+            facts=(world.fact(fact_id="fact-1"),),
+            entity_ids=(),
+        )
+        world.reader.responses["get_chunk_context"] = ReadEnvelope(items=(chunk,), incomplete=False)
+
+        world.run(tool="get_chunk_context", chunks=[{"document_id": "doc-open", "chunk_sequence_number": 0}])
+
+        assert world.ledger.chunks() == ()
+
+
+class TestTargetResolutionFailure:
+    def test_a_resolution_that_raises_inside_the_call_is_an_unavailable_ledger_entry(self, caplog, monkeypatch):
+        world = GraphWorld()
+        _facts_answer(world)
+
+        def broken(*, library_id):
+            raise RuntimeError("bolt://private-host:7687 password=secret-value")
+
+        monkeypatch.setattr(world.resolver, "list_for_library", broken)
+
+        with caplog.at_level(logging.DEBUG, logger="docpipe"):
+            result = world.run(tool="get_facts", document_id="doc-open")
+
+        assert (result.error, result.reasons, result.items) == (None, ("unavailable",), ())
+        (call,) = world.ledger.calls()
+        assert (call.graph_id, call.tool, call.reasons) == (world.handle, "get_facts", ("unavailable",))
+        assert "private-host" not in caplog.text
+        assert "secret-value" not in caplog.text

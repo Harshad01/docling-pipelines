@@ -5,12 +5,14 @@
 
 The baseline arm runs with no extension. An extension starts one ``ExtensionRun`` per request. The run adds
 tools and a prompt fragment, may stop the final answer from being asked for, and has the last word on what is
-delivered. The model, embeddings, base prompts, budgets and sources stay the same in both arms.
+delivered. The model, embeddings, base prompts, budgets and sources stay the same in both arms. Every step
+that reads sources gets a deadline made from the time the run has left.
 """
 
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
+from docpipe.core.operators.graph.domain.read_contract import CallDeadline
 from docpipe.core.retrieval.agent.agent_loop import ToolRecord
 from docpipe.core.retrieval.agent.agent_tool import AgentTool
 from docpipe.core.retrieval.domain.agent_run import AgentRunRequest
@@ -45,11 +47,13 @@ class ExtensionRun:
         """The tools the model sees, given the baseline ones. An extension may wrap a baseline tool."""
         return baseline
 
-    def before_synthesis(self, *, records: Sequence[ToolRecord]) -> bool:
+    def before_synthesis(self, *, records: Sequence[ToolRecord], deadline: CallDeadline) -> bool:
         """False skips the final answer call, for example when delivered evidence is no longer valid."""
         return True
 
-    def finish(self, *, answer: str | None, records: Sequence[ToolRecord], incomplete: bool) -> ExtensionDelivery:
+    def finish(
+        self, *, answer: str | None, records: Sequence[ToolRecord], incomplete: bool, deadline: CallDeadline
+    ) -> ExtensionDelivery:
         """Check the finished loop and return what is delivered."""
         return ExtensionDelivery(answer=answer, incomplete=incomplete)
 
@@ -59,6 +63,6 @@ class ExtensionRun:
 
 @dataclass(frozen=True, kw_only=True)
 class AgentExtension:
-    """Starts the per-run state of an extension."""
+    """Starts the per-run state of an extension. The deadline bounds what the start may read."""
 
-    start_run: Callable[[AgentRunRequest], ExtensionRun]
+    start_run: Callable[[AgentRunRequest, CallDeadline], ExtensionRun]
