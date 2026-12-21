@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: The Docling-pipeline Contributors
 # SPDX-License-Identifier: MIT
 
-"""The graph prompt fragment and the retrieval guide agree with the generated tool schemas."""
+"""The graph prompt fragment and the graph tools guide agree with the generated tool schemas."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from docpipe.core.retrieval.agent.prompt_host import PromptHost
 from docpipe.core.retrieval.agent.tool_graph import build_graph_tools
 
 REPOSITORY = Path(__file__).resolve().parents[5]
-GUIDE = REPOSITORY / "docs" / "guides" / "RETRIEVAL_GUIDE.md"
+GUIDE = REPOSITORY / "docs" / "guides" / "RETRIEVAL_GRAPH_TOOLS_GUIDE.md"
 SCHEMAS = build_graph_tools(
     target_resolver=lambda graph_id: None, deadline=CallDeadline.start(), budget=RecordBudget()
 ).schemas

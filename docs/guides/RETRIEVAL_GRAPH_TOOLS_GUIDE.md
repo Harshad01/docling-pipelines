@@ -1,8 +1,6 @@
-# Retrieval Guide
+# Retrieval Graph Tools Guide
 
-This guide covers the interim retrieval agent. This version documents the graph tool contracts only.
-
-## Graph Tool Contracts
+## Tool contracts
 
 The graph arm of the agent adds five read-only tools to the baseline `describe_library` and `vector_search`. Each tool takes the arguments below, rejects any other key, and returns a list of items plus an `incomplete` flag with reason codes. Arguments and limits come from the generated tool schemas.
 
