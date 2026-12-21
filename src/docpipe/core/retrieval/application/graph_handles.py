@@ -15,10 +15,13 @@ from docpipe.core.retrieval.application.graph_target_resolution import GraphTarg
 
 @dataclass(frozen=True, kw_only=True)
 class GraphBinding:
-    """What a handle stands for: the target, the sets that contributed at issue time and the open reader."""
+    """What a handle stands for: the target, the sets that contributed at issue time and the open reader.
 
-    key: GraphTargetKey
-    member_set_ids: tuple[str, ...]
+    Nothing here is printed: a repr in a log line or an exception would carry connection and set names.
+    """
+
+    key: GraphTargetKey = field(repr=False)
+    member_set_ids: tuple[str, ...] = field(repr=False)
     reader: GraphReadPort = field(repr=False)
 
 
