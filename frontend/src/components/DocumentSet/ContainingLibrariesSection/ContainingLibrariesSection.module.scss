@@ -1,0 +1,52 @@
+@use '@carbon/react/scss/spacing' as *;
+@use '@carbon/react/scss/type' as *;
+@use '@carbon/react/scss/theme' as *;
+
+.section {
+  background-color: $layer-01;
+  border: 1px solid $border-subtle-01;
+  padding: $spacing-05;
+}
+
+.heading {
+  @include type-style('heading-03');
+  color: $text-primary;
+  margin: 0 0 $spacing-04;
+}
+
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-02;
+}
+
+.item {
+  @include type-style('body-01');
+}
+
+.link {
+  color: $link-primary;
+  text-decoration: none;
+
+  &:hover {
+    text-decoration: underline;
+  }
+
+  &:focus-visible {
+    outline: $spacing-01 solid $focus;
+    outline-offset: $spacing-01;
+  }
+}
+
+.muted {
+  @include type-style('body-01');
+  color: $text-secondary;
+  margin: 0;
+}
+
+.notice {
+  margin-bottom: $spacing-04;
+}

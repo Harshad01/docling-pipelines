@@ -5,15 +5,26 @@ import { InlineLoading, InlineNotification, Tag } from '@carbon/react';
 import { Renew } from '@carbon/icons-react';
 import { ErrorEmptyState, NotFoundEmptyState } from '@carbon/ibm-products';
 import { PageLayout } from '@/components';
-import { DocumentSetDataCard, DocumentSetProvenance } from '@/components/DocumentSet';
+import {
+  ContainingLibrariesSection,
+  DocumentSetDataCard,
+  DocumentSetOutputs,
+  DocumentSetProvenance,
+} from '@/components/DocumentSet';
 import { useAppDispatch, useAppSelector, useTheme } from '@/hooks';
 import { makeSelectProject } from '@/selectors';
 import { getFlow, getProject } from '@/services/api';
 import { normalizeApiError } from '@/services/api/errors';
 import * as projectMapper from '@/services/api/mappers/project-mapper';
-import { fetchDataCard, fetchDocumentSet } from '@/slices/documentAssetsSlice';
+import {
+  containingLibrariesCacheKey,
+  fetchContainingLibraries,
+  fetchDataCard,
+  fetchDocumentSet,
+  fetchSetDerivatives,
+} from '@/slices/documentAssetsSlice';
 import { setProject } from '@/slices/projectsSlice';
-import type { NormalizedApiError } from '@/types';
+import type { DocumentLibraryResponse, NormalizedApiError } from '@/types';
 import { classifyAssetError, extractRecordedFlowIds } from '@/utils/documentAssetHelpers';
 import { messages } from './DocumentSet.messages';
 import styles from './DocumentSet.module.scss';
@@ -48,6 +59,10 @@ export function DocumentSet(): React.JSX.Element {
   const setRecord = useAppSelector((state) => state.documentAssets.sets[documentSetId]);
   const setDetailState = useAppSelector((state) => state.documentAssets.setDetail[documentSetId]);
   const dataCardState = useAppSelector((state) => state.documentAssets.dataCards[documentSetId]);
+  const derivativesState = useAppSelector((state) => state.documentAssets.derivatives[documentSetId]);
+  const containingKey = containingLibrariesCacheKey(documentSetId, projectIdParam);
+  const containingState = useAppSelector((state) => state.documentAssets.containingLibraries[containingKey]);
+  const librariesById = useAppSelector((state) => state.documentAssets.libraries);
   const project = useAppSelector(makeSelectProject(projectIdParam));
 
   const [resolutionAttempt, setResolutionAttempt] = useState(0);
@@ -57,11 +72,18 @@ export function DocumentSet(): React.JSX.Element {
     if (!documentSetId) { return undefined; }
     const setReq = dispatch(fetchDocumentSet({ documentSetId }));
     const cardReq = dispatch(fetchDataCard({ documentSetId }));
+    const derivativesReq = dispatch(fetchSetDerivatives({ documentSetId }));
+    const containingReq = dispatch(fetchContainingLibraries({
+      documentSetId,
+      projectId: projectIdParam,
+    }));
     return () => {
       setReq.abort();
       cardReq.abort();
+      derivativesReq.abort();
+      containingReq.abort();
     };
-  }, [dispatch, documentSetId]);
+  }, [dispatch, documentSetId, projectIdParam]);
 
   useEffect(() => loadSetAndCard(), [loadSetAndCard]);
 
@@ -317,6 +339,25 @@ export function DocumentSet(): React.JSX.Element {
             absent={isCardAbsent}
             error={hasCardAssociationError ? dataCardState.error : null}
             onRetry={() => { void dispatch(fetchDataCard({ documentSetId })); }}
+          />
+          <DocumentSetOutputs
+            derivatives={derivativesState?.status === 'loaded' ? derivativesState.data : null}
+            loading={!derivativesState || derivativesState.status === 'idle' || derivativesState.status === 'loading'}
+            error={derivativesState?.status === 'error' ? derivativesState.error : null}
+            onRetry={() => { void dispatch(fetchSetDerivatives({ documentSetId })); }}
+          />
+          <ContainingLibrariesSection
+            libraries={(containingState?.ids ?? [])
+              .map((id) => librariesById[id])
+              .filter((lib): lib is DocumentLibraryResponse => Boolean(lib))}
+            loading={!containingState || containingState.status === 'idle' || containingState.status === 'loading'}
+            error={containingState?.status === 'error' ? containingState.error : null}
+            onRetry={() => {
+              void dispatch(fetchContainingLibraries({
+                documentSetId,
+                projectId: projectIdParam,
+              }));
+            }}
           />
         </div>
       </div>
