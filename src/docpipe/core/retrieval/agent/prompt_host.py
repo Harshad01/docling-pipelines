@@ -19,6 +19,11 @@ class PromptHost:
         return base if not fragment else f"{base}\n\n{fragment.strip()}"
 
     @staticmethod
+    def graph_fragment() -> str:
+        """Return the fragment that explains the graph tools; only the graph arm adds it."""
+        return PromptHost._read(name="graph")
+
+    @staticmethod
     def synthesis_prompt() -> str:
         """Return the instruction that ends exploration and asks for the final answer."""
         return PromptHost._read(name="synthesis")
