@@ -362,6 +362,34 @@ curl -X GET "http://localhost:8000/api/v1/document-sets/f824b653-45af-45a6-9336-
 To list the document sets of one project, call `GET /api/v1/document-sets?project_id=<project_id>`. The filter runs
 before `limit` and `offset`, and an unknown project returns 404.
 
+## BFF Proxy Mappings
+
+The frontend BFF exposes the document asset and interim retrieval-agent routes under `/api` and proxies them to the
+REST API without adding `/api/v1` to retrieval-agent paths:
+
+| BFF route | Backend route | Notes |
+|---|---|---|
+| `GET /api/document-libraries` | `GET /api/v1/document-libraries` | Preserves `project_id`, `document_set_id`, `limit`, `offset` |
+| `GET /api/document-libraries/:libraryId` | `GET /api/v1/document-libraries/:libraryId` | Library detail |
+| `GET /api/document-libraries/:libraryId/document-sets` | `GET /api/v1/document-libraries/:libraryId/document-sets` | Returns `{ document_sets }` |
+| `PUT /api/document-libraries/:libraryId/document-sets` | `PUT /api/v1/document-libraries/:libraryId/document-sets` | Preserves `document_sets_ids` and `204` with empty body |
+| `DELETE /api/document-libraries/:libraryId/document-sets` | `DELETE /api/v1/document-libraries/:libraryId/document-sets` | Preserves `document_sets_ids` and backend status with empty body |
+| `GET /api/document-sets` | `GET /api/v1/document-sets` | Preserves `project_id`, `limit`, `offset` |
+| `GET /api/document-sets/:documentSetId` | `GET /api/v1/document-sets/:documentSetId` | Set detail |
+| `GET /api/document-sets/:documentSetId/data-card` | `GET /api/v1/document-sets/:documentSetId/data-card` | Nested data card |
+| `GET /api/document-sets/:documentSetId/derivatives` | `GET /api/v1/document-sets/:documentSetId/derivatives` | Flat vector/graph derivatives |
+| `GET /api/document-sets/:documentSetId/document-libraries` | `GET /api/v1/document-sets/:documentSetId/document-libraries` | Preserves `project_id`, `limit`, `offset` |
+| `POST /api/retrieval/agent/search` | `POST /v2/retrieval/agent/search` | Preserves backend status including `202` |
+| `GET /api/retrieval/agent/search/result/:query_id` | `GET /v2/retrieval/agent/search/result/:query_id` | Preserves pending `202` and terminal responses |
+
+Every route reuses the shared request-based header allowlist in `frontend/server/constants/http-headers.ts`.
+When present on the incoming browser request, `Cookie`, `Authorization`, `X-Requested-With`, and
+`X-Transaction-ID` are forwarded per request without mutating shared default headers or substituting a service
+identity; `X-Forwarded-For` and `X-Forwarded-Proto` are excluded. Requests without session cookies or bearer tokens
+pass through without added credentials so local single-user mode and backend `401` enforcement both work unchanged.
+For retrieval-agent routes, proxy and API-client error logs record only the HTTP method, route template, status, and
+a fixed safe message, omitting request/response payloads, query or answer text, evidence, cookies, and tokens.
+
 ## Python Client Example
 
 ```python
