@@ -47,7 +47,14 @@
     {
       "type": "kg_extract",
       "name": "extract_knowledge",
-      "config": {},
+      "config": {
+        "provider": "litellm",
+        "model_name": "openai/granite4:latest",
+        "provider_config": {
+          "api_base": "${OLLAMA_API_BASE}",
+          "api_key": "${OLLAMA_API_KEY}"
+        }
+      },
       "depends_on": ["chunk_documents"]
     },
     {

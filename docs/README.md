@@ -57,6 +57,7 @@ Configuration examples and patterns for all operators:
 ### Core Pipeline Operators
 - **[IngestSource](operators/ingest/ingest_source_readme.md)** - Ingest documents from local filesystem or external sources (S3, SharePoint, etc.)
 - **[Extract](operators/extract/extract_operator_readme.md)** - Extract text and entities from documents
+- **[KGExtract](operators/extract/kg_extract_readme.md)** - Extract source-backed entities, facts and aliases from chunks for a knowledge graph
 - **[Chunker](operators/functional/chunker_readme.md)** - Split documents into chunks
 - **[Embeddings](operators/functional/embeddings_readme.md)** - Generate vector embeddings
 - **[VectorDB](operators/vectordb/)** - Store vectors in OpenSearch, Milvus, or Weaviate

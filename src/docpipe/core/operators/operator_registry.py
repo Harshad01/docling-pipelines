@@ -18,6 +18,7 @@ from docpipe.core.operators.document_sets.document_set_operator import DocumentS
 
 # Extract Operators
 from docpipe.core.operators.extract.extract_operator import ExtractOperator
+from docpipe.core.operators.extract.kg.kg_extract_operator import KGExtractOperator
 from docpipe.core.operators.functional import EntityCurationOperator
 
 # Functional Operators
@@ -57,6 +58,7 @@ DOCPIPE_OPERATORS = frozenset(
         ACLOperator,
         # Extract
         ExtractOperator,
+        KGExtractOperator,
         # Ingest
         IngestSourceOperator,
         # Functional

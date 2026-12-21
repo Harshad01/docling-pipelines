@@ -163,6 +163,7 @@ _GRAPH_KG_ROW = {
     ],
 }
 _GRAPH_FILE = {"provider": "file", "namespace": "ns", "provider_config": {"storage_path": "graph.duckdb"}}
+_KG_ROW = {"chunked_content": [{"chunk": "Acme Corp rents Unit 12.", "chunk_sequence_number": 0, "start_index": 0}]}
 _ACL_ROW = {"path": "a.txt", "source_id": "sid", "metadata": '{"provider": "sharepoint"}'}
 _MODE = {"mode": "processed_content"}
 
@@ -438,6 +439,27 @@ CASES: tuple[Case, ...] = (
             row=_CLASSIFIER_ROW if operator == "document_classifier" else {},
         )
         for operator in ("embeddings", "document_classifier")
+    ),
+    Case(
+        "kg_extract",
+        "provider",
+        "litellm",
+        _PC,
+        {"provider": "litellm", "model_name": "m"},
+        {"api_base": D, "api_key": S},
+        defaults=_LLM_DEFAULTS,
+        row=_KG_ROW,
+    ),
+    Case(
+        "kg_extract",
+        "provider",
+        "watsonx",
+        _PC,
+        {"provider": "watsonx", "model_name": "m"},
+        {"api_base": D, "api_key": S, "url": D},
+        defaults=_WX_DEFAULTS,
+        env=_WX_ENV,
+        row=_KG_ROW,
     ),
     Case(
         "chunker",
