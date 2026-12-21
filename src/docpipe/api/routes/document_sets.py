@@ -15,6 +15,7 @@ from docpipe.api.auth.roles import Role
 from docpipe.api.dependencies import (
     get_data_card_service,
     get_derivative_resolver,
+    get_document_set_project_service,
     get_document_set_service,
     get_flow_service,
 )
@@ -42,6 +43,9 @@ from docpipe.api.routes.document_set_utils import (
 )
 from docpipe.core.assets.derivatives.domain.ports.derivative_resolver import DerivativeResolverPort
 from docpipe.core.assets.document_sets.application.services.data_card_service import DataCardService
+from docpipe.core.assets.document_sets.application.services.document_set_project_service import (
+    DocumentSetProjectService,
+)
 from docpipe.core.assets.document_sets.application.services.document_set_service import (
     DocumentSetService,
 )
@@ -89,6 +93,20 @@ OffsetQuery = Annotated[
     ),
 ]
 
+ProjectIdQuery = Annotated[
+    str | None,
+    Query(
+        description=(
+            "Return only the document sets produced in this project, found through the projects of the "
+            "flows recorded in each data card. An unknown project returns 404."
+        ),
+        min_length=UUID_LENGTH,
+        max_length=UUID_LENGTH,
+        pattern=UUID_PATTERN,
+        examples=["550e8400-e29b-41d4-a716-446655440000"],
+    ),
+]
+
 DeleteDataQuery = Annotated[
     bool,
     Query(
@@ -109,6 +127,7 @@ def get_pagination_params(
 
 # Dependency injection now handled in api/dependencies.py
 DocumentSetServiceDep = Annotated[DocumentSetService, Depends(get_document_set_service)]
+DocumentSetProjectServiceDep = Annotated[DocumentSetProjectService, Depends(get_document_set_project_service)]
 PaginationDep = Annotated[tuple[int, int], Depends(get_pagination_params)]
 DataCardServiceDep = Annotated[DataCardService, Depends(get_data_card_service)]
 FlowServiceDep = Annotated[FlowService, Depends(get_flow_service)]
@@ -280,18 +299,28 @@ async def get_document_set(
             },
         },
         400: {"model": ErrorResponse, "description": "Validation error"},
+        404: {"model": ErrorResponse, "description": "Project not found"},
         500: {"model": ErrorResponse, "description": "Internal server error"},
     },
 )
 async def list_document_sets(
     request: Request,
     service: DocumentSetServiceDep,
+    project_service: DocumentSetProjectServiceDep,
     pagination: PaginationDep,
+    project_id: ProjectIdQuery = None,
 ) -> DocumentSetListResponse:
-    """List document sets with offset-based pagination."""
+    """List document sets with offset-based pagination.
+
+    With ``project_id``, only the sets produced in that project are listed. The filter runs before the
+    page is cut, so ``offset`` and ``limit`` count matching sets, and ``total`` is the size of the page.
+    """
     limit, offset = pagination
-    logger.debug("Listing document sets: offset=%s limit=%s", offset, limit)
-    items = service.list_document_sets(limit=limit, offset=offset)
+    logger.debug("Listing document sets: offset=%s limit=%s project=%s", offset, limit, project_id)
+    if project_id is None:
+        items = service.list_document_sets(limit=limit, offset=offset)
+    else:
+        items = project_service.list_document_sets(project_id=project_id, limit=limit, offset=offset)
     logger.info("Successfully retrieved %s document sets", len(items))
     return DocumentSetListResponse(
         items=[
