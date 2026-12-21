@@ -5,6 +5,7 @@
 
 import { createAsyncThunk, createSlice } from '@reduxjs/toolkit';
 import {
+  addLibraryDocumentSets,
   getDocumentLibraries,
   getDocumentLibrary,
   getDocumentSet,
@@ -13,6 +14,7 @@ import {
   getDocumentSetLibraries,
   getDocumentSets,
   getLibraryDocumentSets,
+  removeLibraryDocumentSets,
 } from '@/services/api/actions/document-assets-actions';
 import {
   isAbortError,
@@ -263,6 +265,61 @@ export const fetchContainingLibraries = createAsyncThunk<
       signal,
     });
     return response.data;
+  } catch (error) {
+    return rejectOrIgnoreAbort(error, rejectWithValue) as ReturnType<typeof rejectWithValue>;
+  }
+});
+
+const refreshAfterMembershipChange = async (
+  libraryId: string,
+  documentSetIds: readonly string[],
+  dispatch: (action: unknown) => unknown,
+  getState: () => { documentAssets: DocumentAssetsState }
+): Promise<void> => {
+  const affectedSetIds = new Set(documentSetIds);
+  const cachedContaining = Object.values(getState().documentAssets.containingLibraries).filter((entry) =>
+    affectedSetIds.has(entry.documentSetId)
+  );
+  const refreshes: Array<Promise<unknown>> = [
+    dispatch(fetchLibrarySets({ libraryId })) as Promise<unknown>,
+    ...cachedContaining.map(
+      (entry) =>
+        dispatch(
+          fetchContainingLibraries({
+            documentSetId: entry.documentSetId,
+            projectId: entry.projectId,
+            limit: entry.limit,
+            offset: entry.offset,
+          })
+        ) as Promise<unknown>
+    ),
+  ];
+  await Promise.allSettled(refreshes);
+};
+
+export const addLibrarySets = createAsyncThunk<
+  { libraryId: string; documentSetIds: string[] },
+  { libraryId: string; documentSetIds: string[] },
+  { state: { documentAssets: DocumentAssetsState }; rejectValue: NormalizedApiError }
+>('documentAssets/addLibrarySets', async ({ libraryId, documentSetIds }, { dispatch, getState, signal, rejectWithValue }) => {
+  try {
+    await addLibraryDocumentSets(libraryId, documentSetIds, { signal });
+    await refreshAfterMembershipChange(libraryId, documentSetIds, dispatch, getState);
+    return { libraryId, documentSetIds };
+  } catch (error) {
+    return rejectOrIgnoreAbort(error, rejectWithValue) as ReturnType<typeof rejectWithValue>;
+  }
+});
+
+export const removeLibrarySets = createAsyncThunk<
+  { libraryId: string; documentSetIds: string[] },
+  { libraryId: string; documentSetIds: string[] },
+  { state: { documentAssets: DocumentAssetsState }; rejectValue: NormalizedApiError }
+>('documentAssets/removeLibrarySets', async ({ libraryId, documentSetIds }, { dispatch, getState, signal, rejectWithValue }) => {
+  try {
+    await removeLibraryDocumentSets(libraryId, documentSetIds, { signal });
+    await refreshAfterMembershipChange(libraryId, documentSetIds, dispatch, getState);
+    return { libraryId, documentSetIds };
   } catch (error) {
     return rejectOrIgnoreAbort(error, rejectWithValue) as ReturnType<typeof rejectWithValue>;
   }
@@ -581,6 +638,72 @@ const documentAssetsSlice = createSlice({
         }
         entry.status = 'error';
         entry.error = action.payload ?? null;
+      })
+      .addCase(addLibrarySets.pending, (state, action) => {
+        state.membershipMutations[action.meta.arg.libraryId] = { loading: true, error: null };
+      })
+      .addCase(addLibrarySets.fulfilled, (state, action) => {
+        const { libraryId, documentSetIds } = action.payload;
+        state.membershipMutations[libraryId] = { loading: false, error: null };
+        const members = state.libraryMembers[libraryId];
+        if (members && members.status !== 'loaded') {
+          members.stale = true;
+        }
+        const affected = new Set(documentSetIds);
+        const library = state.libraries[libraryId];
+        if (library) {
+          for (const setId of documentSetIds) {
+            if (!library.document_set_ids.includes(setId)) {
+              library.document_set_ids.push(setId);
+            }
+          }
+        }
+        for (const entry of Object.values(state.containingLibraries)) {
+          if (affected.has(entry.documentSetId) && entry.status !== 'loaded') {
+            entry.stale = true;
+          }
+        }
+      })
+      .addCase(addLibrarySets.rejected, (state, action) => {
+        const { libraryId } = action.meta.arg;
+        state.membershipMutations[libraryId] = {
+          loading: false,
+          error: isAbortedMeta(action) ? null : (action.payload ?? null),
+        };
+      })
+      .addCase(removeLibrarySets.pending, (state, action) => {
+        state.membershipMutations[action.meta.arg.libraryId] = { loading: true, error: null };
+      })
+      .addCase(removeLibrarySets.fulfilled, (state, action) => {
+        const { libraryId, documentSetIds } = action.payload;
+        const removed = new Set(documentSetIds);
+        state.membershipMutations[libraryId] = { loading: false, error: null };
+        const members = state.libraryMembers[libraryId];
+        if (members) {
+          members.ids = members.ids.filter((id) => !removed.has(id));
+          for (const setId of documentSetIds) {
+            delete members.memberMetaBySetId[setId];
+          }
+          if (members.status !== 'loaded') {
+            members.stale = true;
+          }
+        }
+        const library = state.libraries[libraryId];
+        if (library) {
+          library.document_set_ids = library.document_set_ids.filter((id) => !removed.has(id));
+        }
+        for (const entry of Object.values(state.containingLibraries)) {
+          if (removed.has(entry.documentSetId) && entry.status !== 'loaded') {
+            entry.stale = true;
+          }
+        }
+      })
+      .addCase(removeLibrarySets.rejected, (state, action) => {
+        const { libraryId } = action.meta.arg;
+        state.membershipMutations[libraryId] = {
+          loading: false,
+          error: isAbortedMeta(action) ? null : (action.payload ?? null),
+        };
       });
   },
 });

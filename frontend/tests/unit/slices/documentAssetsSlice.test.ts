@@ -2,6 +2,7 @@ import { configureStore } from '@reduxjs/toolkit';
 import { http, HttpResponse } from 'msw';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import documentAssetsReducer, {
+  addLibrarySets,
   containingLibrariesCacheKey,
   fetchContainingLibraries,
   fetchDocumentSet,
@@ -9,6 +10,9 @@ import documentAssetsReducer, {
   fetchLibrarySets,
   fetchProjectLibraries,
   fetchProjectSets,
+  removeLibrarySets,
+  selectContainingLibraries,
+  selectLibraryMembers,
   selectProjectLibraries,
   selectProjectSets,
 } from '@/slices/documentAssetsSlice';
@@ -218,5 +222,180 @@ describe('documentAssetsSlice normalization and request scoping (3.1)', () => {
     expect(state.sets['set-9']?.total_documents).toBe(3);
     expect(state.containingLibraries[containingLibrariesCacheKey('set-9', 'proj-1')]?.ids).toEqual(['lib-proj']);
     expect(state.containingLibraries[containingLibrariesCacheKey('set-9', null)]?.ids).toEqual(['lib-all']);
+  });
+});
+
+describe('documentAssetsSlice membership mutations and invalidation (3.2)', () => {
+  it('invalidates and refreshes library members (including is_derivative_available) and containing libraries after add', async () => {
+    const store = createSliceStore();
+    let memberCalls = 0;
+    let containingCalls = 0;
+
+    server.use(
+      http.get('http://localhost:3000/api/document-libraries/lib-1', () =>
+        HttpResponse.json(makeLibrary({ library_id: 'lib-1', document_set_ids: ['set-1'] }))
+      ),
+      http.get('http://localhost:3000/api/document-libraries/lib-1/document-sets', () => {
+        memberCalls += 1;
+        if (memberCalls === 1) {
+          return HttpResponse.json({
+            document_sets: [
+              {
+                id: 'set-1',
+                name: 'Set 1',
+                container_id: null,
+                container_type: null,
+                description: null,
+                documents: null,
+                tags: [],
+                propagate_source_acls: false,
+                is_derivative_available: false,
+              },
+            ],
+          });
+        }
+        return HttpResponse.json({
+          document_sets: [
+            {
+              id: 'set-1',
+              name: 'Set 1',
+              container_id: null,
+              container_type: null,
+              description: null,
+              documents: null,
+              tags: [],
+              propagate_source_acls: false,
+              is_derivative_available: true,
+            },
+            {
+              id: 'set-2',
+              name: 'Set 2',
+              container_id: null,
+              container_type: null,
+              description: null,
+              documents: null,
+              tags: [],
+              propagate_source_acls: true,
+              is_derivative_available: true,
+            },
+          ],
+        });
+      }),
+      http.get('http://localhost:3000/api/document-sets/set-2/document-libraries', () => {
+        containingCalls += 1;
+        return HttpResponse.json(
+          containingCalls === 1 ? [] : [makeLibrary({ library_id: 'lib-1', document_set_ids: ['set-1', 'set-2'] })]
+        );
+      }),
+      http.put('http://localhost:3000/api/document-libraries/lib-1/document-sets', () =>
+        new HttpResponse(null, { status: 204 })
+      )
+    );
+
+    await store.dispatch(fetchLibrary({ libraryId: 'lib-1' }));
+    await store.dispatch(fetchLibrarySets({ libraryId: 'lib-1' }));
+    await store.dispatch(fetchContainingLibraries({ documentSetId: 'set-2', projectId: 'proj-1' }));
+
+    await store.dispatch(addLibrarySets({ libraryId: 'lib-1', documentSetIds: ['set-2'] }));
+
+    expect(memberCalls).toBe(2);
+    expect(containingCalls).toBe(2);
+    expect(selectLibraryMembers(store.getState(), 'lib-1').ids).toEqual(['set-1', 'set-2']);
+    expect(selectLibraryMembers(store.getState(), 'lib-1').memberMetaBySetId['set-1']?.is_derivative_available).toBe(true);
+    expect(selectLibraryMembers(store.getState(), 'lib-1').stale).toBe(false);
+    expect(selectContainingLibraries(store.getState(), 'set-2', 'proj-1').ids).toEqual(['lib-1']);
+    expect(selectContainingLibraries(store.getState(), 'set-2', 'proj-1').stale).toBe(false);
+  });
+
+  it('invalidates and refreshes affected views after remove without deleting the canonical set', async () => {
+    const store = createSliceStore();
+    let memberCalls = 0;
+    let containingCalls = 0;
+
+    server.use(
+      http.get('http://localhost:3000/api/document-libraries/lib-1/document-sets', () => {
+        memberCalls += 1;
+        return HttpResponse.json({
+          document_sets:
+            memberCalls === 1
+              ? [
+                  {
+                    id: 'set-1',
+                    name: 'Set 1',
+                    container_id: null,
+                    container_type: null,
+                    description: null,
+                    documents: null,
+                    tags: [],
+                    propagate_source_acls: true,
+                    is_derivative_available: true,
+                  },
+                ]
+              : [],
+        });
+      }),
+      http.get('http://localhost:3000/api/document-sets/set-1/document-libraries', () => {
+        containingCalls += 1;
+        return HttpResponse.json(containingCalls === 1 ? [makeLibrary({ library_id: 'lib-1' })] : []);
+      }),
+      http.delete('http://localhost:3000/api/document-libraries/lib-1/document-sets', () =>
+        new HttpResponse(null, { status: 204 })
+      )
+    );
+
+    await store.dispatch(fetchLibrarySets({ libraryId: 'lib-1' }));
+    await store.dispatch(fetchContainingLibraries({ documentSetId: 'set-1' }));
+
+    await store.dispatch(removeLibrarySets({ libraryId: 'lib-1', documentSetIds: ['set-1'] }));
+
+    expect(memberCalls).toBe(2);
+    expect(containingCalls).toBe(2);
+    expect(selectLibraryMembers(store.getState(), 'lib-1').ids).toEqual([]);
+    expect(selectContainingLibraries(store.getState(), 'set-1').ids).toEqual([]);
+    expect(store.getState().documentAssets.sets['set-1']?.name).toBe('Set 1');
+  });
+
+  it('preserves confirmed rows and records mutation error when add or remove fails', async () => {
+    const store = createSliceStore();
+    server.use(
+      http.get('http://localhost:3000/api/document-libraries/lib-1/document-sets', () =>
+        HttpResponse.json({
+          document_sets: [
+            {
+              id: 'set-1',
+              name: 'Set 1',
+              container_id: null,
+              container_type: null,
+              description: null,
+              documents: null,
+              tags: [],
+              propagate_source_acls: true,
+              is_derivative_available: true,
+            },
+          ],
+        })
+      ),
+      http.put('http://localhost:3000/api/document-libraries/lib-1/document-sets', () =>
+        HttpResponse.json({ errors: [{ code: 'document_library_invalid_data', message: 'Wrong project' }] }, { status: 400 })
+      ),
+      http.delete('http://localhost:3000/api/document-libraries/lib-1/document-sets', () =>
+        HttpResponse.json({ errors: [{ code: 'internal_error', message: 'Delete failed' }] }, { status: 500 })
+      )
+    );
+
+    await store.dispatch(fetchLibrarySets({ libraryId: 'lib-1' }));
+    await store.dispatch(addLibrarySets({ libraryId: 'lib-1', documentSetIds: ['set-wrong'] }));
+    expect(selectLibraryMembers(store.getState(), 'lib-1').ids).toEqual(['set-1']);
+    expect(store.getState().documentAssets.membershipMutations['lib-1']?.error).toMatchObject({
+      status: 400,
+      code: 'document_library_invalid_data',
+    });
+
+    await store.dispatch(removeLibrarySets({ libraryId: 'lib-1', documentSetIds: ['set-1'] }));
+    expect(selectLibraryMembers(store.getState(), 'lib-1').ids).toEqual(['set-1']);
+    expect(store.getState().documentAssets.membershipMutations['lib-1']?.error).toMatchObject({
+      status: 500,
+      code: 'internal_error',
+    });
   });
 });
