@@ -13,7 +13,7 @@ import type {
   DocumentSetsRetrievedResponse,
 } from '@/types';
 import { apiClient } from '../client';
-import { isAbortError } from '../mappers/document-assets-mapper';
+import { isAbortError } from '../errors';
 
 const logger = log4js.getLogger('document-assets.actions');
 

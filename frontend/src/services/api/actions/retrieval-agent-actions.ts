@@ -5,14 +5,12 @@
 
 import axios, { type AxiosResponse } from 'axios';
 import { log4js, logUtil } from '@/utils/logger';
+import { RETRIEVAL_AGENT_ROUTES } from '@/utils/retrievalAgentRoute';
 import type { AgentJobResponse, AgentSearchRequest, AgentSearchResponse } from '@/types';
 import { apiClient } from '../client';
-import { isAbortError } from '../mappers/document-assets-mapper';
+import { isAbortError } from '../errors';
 
 const logger = log4js.getLogger('retrieval-agent.actions');
-
-const SUBMIT_ROUTE = '/api/retrieval/agent/search';
-const POLL_ROUTE_TEMPLATE = '/api/retrieval/agent/search/result/:query_id';
 
 const BFF_HEADERS = {
   Accept: 'application/json',
@@ -41,12 +39,12 @@ export const submitAgentQuestion = async (
   options?: AgentRequestOptions
 ): Promise<AxiosResponse<AgentJobResponse>> => {
   try {
-    return await apiClient.post<AgentJobResponse>(SUBMIT_ROUTE, body, {
+    return await apiClient.post<AgentJobResponse>(RETRIEVAL_AGENT_ROUTES.bffSubmit, body, {
       headers: BFF_HEADERS,
       signal: options?.signal,
     });
   } catch (error) {
-    logSafeChatError('Retrieval agent submit failed', 'POST', SUBMIT_ROUTE, error);
+    logSafeChatError('Retrieval agent submit failed', 'POST', RETRIEVAL_AGENT_ROUTES.bffSubmit, error);
     throw error;
   }
 };
@@ -55,14 +53,14 @@ export const pollAgentResult = async (
   queryId: string,
   options?: AgentRequestOptions
 ): Promise<AxiosResponse<AgentJobResponse | AgentSearchResponse>> => {
-  const url = `${SUBMIT_ROUTE}/result/${encodeURIComponent(queryId)}`;
+  const url = `${RETRIEVAL_AGENT_ROUTES.bffSubmit}/result/${encodeURIComponent(queryId)}`;
   try {
     return await apiClient.get<AgentJobResponse | AgentSearchResponse>(url, {
       headers: BFF_HEADERS,
       signal: options?.signal,
     });
   } catch (error) {
-    logSafeChatError('Retrieval agent poll failed', 'GET', POLL_ROUTE_TEMPLATE, error);
+    logSafeChatError('Retrieval agent poll failed', 'GET', RETRIEVAL_AGENT_ROUTES.bffPoll, error);
     throw error;
   }
 };

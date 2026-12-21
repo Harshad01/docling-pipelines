@@ -3,10 +3,19 @@
  * layers can redact payloads before any error or request metadata is written.
  */
 
-const BFF_SUBMIT_PATTERN = /(?:^|\/)api\/retrieval\/agent\/search\/?$/;
-const BFF_POLL_PATTERN = /(?:^|\/)api\/retrieval\/agent\/search\/result\/[^/]+\/?$/;
-const BACKEND_SUBMIT_PATTERN = /(?:^|\/)v2\/retrieval\/agent\/search\/?$/;
-const BACKEND_POLL_PATTERN = /(?:^|\/)v2\/retrieval\/agent\/search\/result\/[^/]+\/?$/;
+export const RETRIEVAL_AGENT_ROUTES = {
+  bffSubmit: '/api/retrieval/agent/search',
+  bffPoll: '/api/retrieval/agent/search/result/:query_id',
+  backendSubmit: '/v2/retrieval/agent/search',
+  backendPoll: '/v2/retrieval/agent/search/result/:query_id',
+} as const;
+
+const AGENT_ROUTE_PATTERNS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/(?:^|\/)api\/retrieval\/agent\/search\/result\/[^/]+\/?$/, RETRIEVAL_AGENT_ROUTES.bffPoll],
+  [/(?:^|\/)api\/retrieval\/agent\/search\/?$/, RETRIEVAL_AGENT_ROUTES.bffSubmit],
+  [/(?:^|\/)v2\/retrieval\/agent\/search\/result\/[^/]+\/?$/, RETRIEVAL_AGENT_ROUTES.backendPoll],
+  [/(?:^|\/)v2\/retrieval\/agent\/search\/?$/, RETRIEVAL_AGENT_ROUTES.backendSubmit],
+];
 
 const extractPathname = (rawUrl: string): string => {
   const withoutQueryOrHash = rawUrl.split(/[?#]/)[0] ?? '';
@@ -22,17 +31,10 @@ export function getRetrievalAgentRouteTemplate(rawUrl: string | undefined): stri
     return null;
   }
   const pathname = extractPathname(rawUrl);
-  if (BFF_POLL_PATTERN.test(pathname)) {
-    return '/api/retrieval/agent/search/result/:query_id';
-  }
-  if (BFF_SUBMIT_PATTERN.test(pathname)) {
-    return '/api/retrieval/agent/search';
-  }
-  if (BACKEND_POLL_PATTERN.test(pathname)) {
-    return '/v2/retrieval/agent/search/result/:query_id';
-  }
-  if (BACKEND_SUBMIT_PATTERN.test(pathname)) {
-    return '/v2/retrieval/agent/search';
+  for (const [pattern, template] of AGENT_ROUTE_PATTERNS) {
+    if (pattern.test(pathname)) {
+      return template;
+    }
   }
   return null;
 }

@@ -416,7 +416,7 @@ export type AsyncResourceStatus = 'idle' | 'loading' | 'loaded' | 'error';
  */
 export interface CanonicalDocumentSet {
   id: string;
-  name: string;
+  name: string | null;
   description: string | null;
   storage_backend?: string;
   database_path?: string | null;
@@ -489,7 +489,7 @@ export interface MembershipMutationState {
   error: NormalizedApiError | null;
 }
 
-export type ChatTurnStatus = 'submitting' | 'pending' | 'completed' | 'failed';
+export type ChatTurnStatus = 'submitting' | 'pending' | 'completed' | 'failed' | 'cancelled';
 
 export interface ChatTurn {
   turnId: string;

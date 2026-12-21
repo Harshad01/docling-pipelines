@@ -1,38 +1,21 @@
 /**
  * Normalized Redux state for document libraries, document sets, data cards,
- * derivatives, containing-library lookups, and ephemeral retrieval-agent chat.
+ * derivatives, containing-library lookups, and membership mutations.
+ * Thunks live in `./documentAssetsThunks`; ephemeral chat state lives in `./documentAssetsChat`.
  */
 
-import { createAsyncThunk, createSlice, type PayloadAction } from '@reduxjs/toolkit';
 import {
-  addLibraryDocumentSets,
-  getDocumentLibraries,
-  getDocumentLibrary,
-  getDocumentSet,
-  getDocumentSetDataCard,
-  getDocumentSetDerivatives,
-  getDocumentSetLibraries,
-  getDocumentSets,
-  getLibraryDocumentSets,
-  removeLibraryDocumentSets,
-} from '@/services/api/actions/document-assets-actions';
-import { pollAgentResult, submitAgentQuestion } from '@/services/api/actions/retrieval-agent-actions';
-import {
-  isAbortError,
-  normalizeApiError,
-  toCanonicalDocumentSet,
-  toCanonicalSetFromSummary,
-  toLibraryMemberMeta,
-} from '@/services/api/mappers/document-assets-mapper';
+  createSlice,
+  type ActionReducerMapBuilder,
+  type AsyncThunk,
+  type Draft,
+  type UnknownAction,
+} from '@reduxjs/toolkit';
 import type {
-  AgentSearchResponse,
   CanonicalDocumentSet,
-  ChatSessionState,
   ContainingLibrariesState,
-  DataCardResponse,
   DocumentAssetsState,
   DocumentLibraryResponse,
-  DocumentSetDerivativesResponse,
   LibraryMemberMeta,
   LibraryMembersState,
   NormalizedApiError,
@@ -40,40 +23,40 @@ import type {
   ResourceRequestState,
   ResourceValueState,
 } from '@/types';
+import { chatReducer, initialChatSession } from './documentAssetsChat';
+import {
+  addLibrarySets,
+  fetchContainingLibraries,
+  fetchDataCard,
+  fetchDocumentSet,
+  fetchLibrary,
+  fetchLibrarySets,
+  fetchProjectLibraries,
+  fetchProjectSets,
+  fetchSetDerivatives,
+  removeLibrarySets,
+  type DocumentAssetsSliceState,
+  type MembershipThunk,
+} from './documentAssetsThunks';
 
 const DEFAULT_PAGE_LIMIT = 100;
-const DEFAULT_POLL_INTERVAL_MS = 1000;
+
+type RequestMetaAction = { meta: { aborted?: boolean }; payload?: NormalizedApiError };
 
 const emptyPagedList = (limit = DEFAULT_PAGE_LIMIT, offset = 0): PagedIdListState => ({
-  status: 'idle',
-  ids: [],
-  limit,
-  offset,
-  total: null,
-  error: null,
-  requestId: null,
+  status: 'idle', ids: [], limit, offset, total: null, error: null, requestId: null,
 });
 
 const emptyRequestState = (): ResourceRequestState => ({
-  status: 'idle',
-  error: null,
-  requestId: null,
+  status: 'idle', error: null, requestId: null,
 });
 
 const emptyValueState = <T>(): ResourceValueState<T> => ({
-  status: 'idle',
-  data: null,
-  error: null,
-  requestId: null,
+  status: 'idle', data: null, error: null, requestId: null,
 });
 
 const emptyLibraryMembers = (): LibraryMembersState => ({
-  status: 'idle',
-  ids: [],
-  memberMetaBySetId: {},
-  stale: false,
-  error: null,
-  requestId: null,
+  status: 'idle', ids: [], memberMetaBySetId: {}, stale: false, error: null, requestId: null,
 });
 
 const emptyContainingLibraries = (
@@ -82,57 +65,13 @@ const emptyContainingLibraries = (
   limit = DEFAULT_PAGE_LIMIT,
   offset = 0
 ): ContainingLibrariesState => ({
-  status: 'idle',
-  documentSetId,
-  projectId,
-  ids: [],
-  limit,
-  offset,
-  stale: false,
-  error: null,
-  requestId: null,
-});
-
-export const initialChatSession = (generation = 0): ChatSessionState => ({
-  sessionKey: null,
-  principalKey: null,
-  libraryId: null,
-  generation,
-  turns: [],
-  pendingTurnId: null,
-  isPolling: false,
+  status: 'idle', documentSetId, projectId, ids: [], limit, offset, stale: false, error: null, requestId: null,
 });
 
 export const containingLibrariesCacheKey = (
   documentSetId: string,
   projectId?: string | null
 ): string => `${encodeURIComponent(documentSetId)}::${projectId ? encodeURIComponent(projectId) : '__all__'}`;
-
-export const buildChatSessionKey = (principalKey: string, libraryId: string): string =>
-  `${encodeURIComponent(principalKey)}::${encodeURIComponent(libraryId)}`;
-
-const delayWithAbort = (ms: number, signal: AbortSignal): Promise<void> =>
-  new Promise((resolve, reject) => {
-    if (signal.aborted) {
-      reject(new DOMException('Aborted', 'AbortError'));
-      return;
-    }
-    const timer = setTimeout(() => {
-      signal.removeEventListener('abort', onAbort);
-      resolve();
-    }, ms);
-    const onAbort = (): void => {
-      clearTimeout(timer);
-      reject(new DOMException('Aborted', 'AbortError'));
-    };
-    signal.addEventListener('abort', onAbort, { once: true });
-  });
-
-const isActiveChatGeneration = (
-  chat: ChatSessionState,
-  sessionKey: string,
-  generation: number
-): boolean => chat.sessionKey === sessionKey && chat.generation === generation;
 
 export const initialDocumentAssetsState: DocumentAssetsState = {
   libraries: {},
@@ -152,803 +91,305 @@ export const initialDocumentAssetsState: DocumentAssetsState = {
 const mergeCanonicalSet = (
   existing: CanonicalDocumentSet | undefined,
   incoming: CanonicalDocumentSet
-): CanonicalDocumentSet => {
-  if (!existing) {
-    return incoming;
+): CanonicalDocumentSet => (existing ? { ...existing, ...incoming } : incoming);
+
+const indexLibraries = (
+  libraries: readonly DocumentLibraryResponse[]
+): { ids: string[]; byId: Record<string, DocumentLibraryResponse> } => {
+  const ids: string[] = [];
+  const byId: Record<string, DocumentLibraryResponse> = {};
+  for (const library of libraries) {
+    if (library.library_id === null) {
+      continue;
+    }
+    byId[library.library_id] = library;
+    ids.push(library.library_id);
   }
-  return { ...existing, ...incoming };
+  return { ids, byId };
 };
 
-const rejectOrIgnoreAbort = (
-  error: unknown,
-  rejectWithValue: (value: NormalizedApiError) => unknown
-): unknown => {
-  if (isAbortError(error)) {
-    return rejectWithValue({
-      status: null,
-      code: 'aborted',
-      message: 'Request cancelled',
-      retriable: false,
+const isAbortedAction = (action: RequestMetaAction): boolean =>
+  Boolean(action.meta.aborted) || action.payload?.code === 'aborted';
+
+const isCurrentRequest = <T extends ResourceRequestState>(
+  entry: T | undefined,
+  requestId: string
+): entry is T => entry?.requestId === requestId;
+
+const withPending = <T extends ResourceRequestState>(entry: T, requestId: string): T => ({
+  ...entry,
+  status: 'loading',
+  error: null,
+  requestId,
+});
+
+const withLoaded = <T extends ResourceRequestState>(entry: T): T => ({
+  ...entry,
+  status: 'loaded',
+  error: null,
+});
+
+const withFailed = <T extends ResourceRequestState>(
+  entry: T,
+  action: RequestMetaAction,
+  hasData: boolean
+): T => {
+  if (isAbortedAction(action)) {
+    return { ...entry, status: hasData ? 'loaded' : 'idle', error: null };
+  }
+  return { ...entry, status: 'error', error: action.payload ?? null };
+};
+
+const withStaleContaining = (
+  containing: Record<string, ContainingLibrariesState>,
+  affectedIds: ReadonlySet<string>
+): Record<string, ContainingLibrariesState> => {
+  const next: Record<string, ContainingLibrariesState> = {};
+  for (const [key, entry] of Object.entries(containing)) {
+    next[key] = affectedIds.has(entry.documentSetId) && entry.status !== 'loaded'
+      ? { ...entry, stale: true }
+      : entry;
+  }
+  return next;
+};
+
+const addResourceCases = <Returned, Arg, Entry extends ResourceRequestState>(
+  builder: ActionReducerMapBuilder<DocumentAssetsState>,
+  thunk: AsyncThunk<Returned, Arg, { rejectValue: NormalizedApiError }>,
+  opts: {
+    getMap: (state: Draft<DocumentAssetsState>) => Record<string, Draft<Entry>>;
+    getKey: (arg: Arg) => string;
+    createEmpty: (arg: Arg) => Draft<Entry>;
+    pendingPatch?: (entry: Draft<Entry>, arg: Arg) => Partial<Draft<Entry>>;
+    applyFulfilled: (
+      state: Draft<DocumentAssetsState>,
+      entry: Draft<Entry>,
+      payload: Returned,
+      arg: Arg
+    ) => Partial<Draft<Entry>>;
+    hasData: (state: Draft<DocumentAssetsState>, entry: Draft<Entry>, arg: Arg) => boolean;
+  }
+): void => {
+  builder
+    .addCase(thunk.pending, (state, { meta }) => {
+      const map = opts.getMap(state);
+      const key = opts.getKey(meta.arg);
+      const base = map[key] ?? opts.createEmpty(meta.arg);
+      const patch = opts.pendingPatch?.(base, meta.arg);
+      map[key] = withPending(patch ? { ...base, ...patch } : base, meta.requestId);
+    })
+    .addCase(thunk.fulfilled, (state, { meta, payload }) => {
+      const map = opts.getMap(state);
+      const key = opts.getKey(meta.arg);
+      const entry = map[key];
+      if (!isCurrentRequest(entry, meta.requestId)) {
+        return;
+      }
+      const patch = opts.applyFulfilled(state, entry, payload, meta.arg);
+      map[key] = withLoaded({ ...entry, ...patch });
+    })
+    .addCase(thunk.rejected, (state, action) => {
+      const map = opts.getMap(state);
+      const key = opts.getKey(action.meta.arg);
+      const entry = map[key];
+      if (isCurrentRequest(entry, action.meta.requestId)) {
+        map[key] = withFailed(entry, action, opts.hasData(state, entry, action.meta.arg));
+      }
     });
-  }
-  return rejectWithValue(normalizeApiError(error));
 };
 
-const isAbortedMeta = (action: { meta: { aborted?: boolean; requestStatus?: string }; payload?: unknown }): boolean =>
-  Boolean(action.meta.aborted) || (action.payload as NormalizedApiError | undefined)?.code === 'aborted';
-
-export const fetchProjectLibraries = createAsyncThunk<
-  DocumentLibraryResponse[],
-  { projectId: string; limit?: number; offset?: number },
-  { rejectValue: NormalizedApiError }
->('documentAssets/fetchProjectLibraries', async ({ projectId, limit, offset }, { signal, rejectWithValue }) => {
-  try {
-    const response = await getDocumentLibraries({ projectId, limit, offset, signal });
-    return response.data;
-  } catch (error) {
-    return rejectOrIgnoreAbort(error, rejectWithValue) as ReturnType<typeof rejectWithValue>;
-  }
-});
-
-export const fetchProjectSets = createAsyncThunk<
-  { items: CanonicalDocumentSet[]; total: number; limit: number; offset: number },
-  { projectId: string; limit?: number; offset?: number },
-  { rejectValue: NormalizedApiError }
->('documentAssets/fetchProjectSets', async ({ projectId, limit, offset }, { signal, rejectWithValue }) => {
-  try {
-    const response = await getDocumentSets({ projectId, limit, offset, signal });
-    return {
-      items: response.data.items.map(toCanonicalDocumentSet),
-      total: response.data.total,
-      limit: response.data.limit,
-      offset: response.data.offset,
-    };
-  } catch (error) {
-    return rejectOrIgnoreAbort(error, rejectWithValue) as ReturnType<typeof rejectWithValue>;
-  }
-});
-
-export const fetchLibrary = createAsyncThunk<
-  DocumentLibraryResponse,
-  { libraryId: string },
-  { rejectValue: NormalizedApiError }
->('documentAssets/fetchLibrary', async ({ libraryId }, { signal, rejectWithValue }) => {
-  try {
-    const response = await getDocumentLibrary(libraryId, { signal });
-    return response.data;
-  } catch (error) {
-    return rejectOrIgnoreAbort(error, rejectWithValue) as ReturnType<typeof rejectWithValue>;
-  }
-});
-
-export const fetchLibrarySets = createAsyncThunk<
-  {
-    libraryId: string;
-    canonicalSets: CanonicalDocumentSet[];
-    members: LibraryMemberMeta[];
-  },
-  { libraryId: string },
-  { rejectValue: NormalizedApiError }
->('documentAssets/fetchLibrarySets', async ({ libraryId }, { signal, rejectWithValue }) => {
-  try {
-    const response = await getLibraryDocumentSets(libraryId, { signal });
-    const valid = response.data.document_sets.filter((item) => item.id !== null);
-    return {
-      libraryId,
-      canonicalSets: valid.map(toCanonicalSetFromSummary),
-      members: valid.map(toLibraryMemberMeta),
-    };
-  } catch (error) {
-    return rejectOrIgnoreAbort(error, rejectWithValue) as ReturnType<typeof rejectWithValue>;
-  }
-});
-
-export const fetchDocumentSet = createAsyncThunk<
-  CanonicalDocumentSet,
-  { documentSetId: string },
-  { rejectValue: NormalizedApiError }
->('documentAssets/fetchDocumentSet', async ({ documentSetId }, { signal, rejectWithValue }) => {
-  try {
-    const response = await getDocumentSet(documentSetId, { signal });
-    return toCanonicalDocumentSet(response.data);
-  } catch (error) {
-    return rejectOrIgnoreAbort(error, rejectWithValue) as ReturnType<typeof rejectWithValue>;
-  }
-});
-
-export const fetchDataCard = createAsyncThunk<
-  DataCardResponse,
-  { documentSetId: string },
-  { rejectValue: NormalizedApiError }
->('documentAssets/fetchDataCard', async ({ documentSetId }, { signal, rejectWithValue }) => {
-  try {
-    const response = await getDocumentSetDataCard(documentSetId, { signal });
-    return response.data;
-  } catch (error) {
-    return rejectOrIgnoreAbort(error, rejectWithValue) as ReturnType<typeof rejectWithValue>;
-  }
-});
-
-export const fetchSetDerivatives = createAsyncThunk<
-  DocumentSetDerivativesResponse,
-  { documentSetId: string },
-  { rejectValue: NormalizedApiError }
->('documentAssets/fetchSetDerivatives', async ({ documentSetId }, { signal, rejectWithValue }) => {
-  try {
-    const response = await getDocumentSetDerivatives(documentSetId, { signal });
-    return response.data;
-  } catch (error) {
-    return rejectOrIgnoreAbort(error, rejectWithValue) as ReturnType<typeof rejectWithValue>;
-  }
-});
-
-export const fetchContainingLibraries = createAsyncThunk<
-  DocumentLibraryResponse[],
-  { documentSetId: string; projectId?: string | null; limit?: number; offset?: number },
-  { rejectValue: NormalizedApiError }
->('documentAssets/fetchContainingLibraries', async ({ documentSetId, projectId, limit, offset }, { signal, rejectWithValue }) => {
-  try {
-    const response = await getDocumentSetLibraries(documentSetId, {
-      projectId: projectId ?? undefined,
-      limit,
-      offset,
-      signal,
+const addMembershipCases = (
+  builder: ActionReducerMapBuilder<DocumentAssetsState>,
+  thunk: MembershipThunk,
+  onFulfilled: (state: Draft<DocumentAssetsState>, libraryId: string, documentSetIds: string[]) => void
+): void => {
+  builder
+    .addCase(thunk.pending, (state, { meta }) => {
+      state.membershipMutations[meta.arg.libraryId] = { loading: true, error: null };
+    })
+    .addCase(thunk.fulfilled, (state, { payload }) => {
+      state.membershipMutations[payload.libraryId] = { loading: false, error: null };
+      onFulfilled(state, payload.libraryId, payload.documentSetIds);
+      state.containingLibraries = withStaleContaining(state.containingLibraries, new Set(payload.documentSetIds));
+    })
+    .addCase(thunk.rejected, (state, action) => {
+      state.membershipMutations[action.meta.arg.libraryId] = {
+        loading: false,
+        error: isAbortedAction(action) ? null : (action.payload ?? null),
+      };
     });
-    return response.data;
-  } catch (error) {
-    return rejectOrIgnoreAbort(error, rejectWithValue) as ReturnType<typeof rejectWithValue>;
-  }
-});
-
-const refreshAfterMembershipChange = async (
-  libraryId: string,
-  documentSetIds: readonly string[],
-  dispatch: (action: unknown) => unknown,
-  getState: () => { documentAssets: DocumentAssetsState }
-): Promise<void> => {
-  const affectedSetIds = new Set(documentSetIds);
-  const cachedContaining = Object.values(getState().documentAssets.containingLibraries).filter((entry) =>
-    affectedSetIds.has(entry.documentSetId)
-  );
-  const refreshes: Array<Promise<unknown>> = [
-    dispatch(fetchLibrarySets({ libraryId })) as Promise<unknown>,
-    ...cachedContaining.map(
-      (entry) =>
-        dispatch(
-          fetchContainingLibraries({
-            documentSetId: entry.documentSetId,
-            projectId: entry.projectId,
-            limit: entry.limit,
-            offset: entry.offset,
-          })
-        ) as Promise<unknown>
-    ),
-  ];
-  await Promise.allSettled(refreshes);
 };
 
-export const addLibrarySets = createAsyncThunk<
-  { libraryId: string; documentSetIds: string[] },
-  { libraryId: string; documentSetIds: string[] },
-  { state: { documentAssets: DocumentAssetsState }; rejectValue: NormalizedApiError }
->('documentAssets/addLibrarySets', async ({ libraryId, documentSetIds }, { dispatch, getState, signal, rejectWithValue }) => {
-  try {
-    await addLibraryDocumentSets(libraryId, documentSetIds, { signal });
-    await refreshAfterMembershipChange(libraryId, documentSetIds, dispatch, getState);
-    return { libraryId, documentSetIds };
-  } catch (error) {
-    return rejectOrIgnoreAbort(error, rejectWithValue) as ReturnType<typeof rejectWithValue>;
-  }
-});
-
-export const removeLibrarySets = createAsyncThunk<
-  { libraryId: string; documentSetIds: string[] },
-  { libraryId: string; documentSetIds: string[] },
-  { state: { documentAssets: DocumentAssetsState }; rejectValue: NormalizedApiError }
->('documentAssets/removeLibrarySets', async ({ libraryId, documentSetIds }, { dispatch, getState, signal, rejectWithValue }) => {
-  try {
-    await removeLibraryDocumentSets(libraryId, documentSetIds, { signal });
-    await refreshAfterMembershipChange(libraryId, documentSetIds, dispatch, getState);
-    return { libraryId, documentSetIds };
-  } catch (error) {
-    return rejectOrIgnoreAbort(error, rejectWithValue) as ReturnType<typeof rejectWithValue>;
-  }
-});
-
-interface ChatTurnRef {
-  sessionKey: string;
-  generation: number;
-  turnId: string;
-}
-
-const documentAssetsSlice = createSlice({
+const assetSlice = createSlice({
   name: 'documentAssets',
   initialState: initialDocumentAssetsState,
-  reducers: {
-    activateChatSession: (
-      state,
-      action: PayloadAction<{ principalKey: string; libraryId: string }>
-    ) => {
-      const { principalKey, libraryId } = action.payload;
-      const nextKey = buildChatSessionKey(principalKey, libraryId);
-      if (state.chat.sessionKey === nextKey) {
-        return;
-      }
-      state.chat = {
-        sessionKey: nextKey,
-        principalKey,
-        libraryId,
-        generation: state.chat.generation + 1,
-        turns: [],
-        pendingTurnId: null,
-        isPolling: false,
-      };
-    },
-    resetChatSession: (state) => {
-      state.chat.generation += 1;
-      state.chat.turns = [];
-      state.chat.pendingTurnId = null;
-      state.chat.isPolling = false;
-    },
-    clearChatSession: (state) => {
-      state.chat = initialChatSession(state.chat.generation + 1);
-    },
-    chatTurnStarted: (state, action: PayloadAction<ChatTurnRef & { query: string }>) => {
-      const { sessionKey, generation, turnId, query } = action.payload;
-      if (!isActiveChatGeneration(state.chat, sessionKey, generation)) {
-        return;
-      }
-      state.chat.turns.push({
-        turnId,
-        query,
-        queryId: null,
-        status: 'submitting',
-        answer: null,
-        error: null,
-      });
-      state.chat.pendingTurnId = turnId;
-      state.chat.isPolling = false;
-    },
-    chatTurnAccepted: (state, action: PayloadAction<ChatTurnRef & { queryId: string }>) => {
-      const { sessionKey, generation, turnId, queryId } = action.payload;
-      if (!isActiveChatGeneration(state.chat, sessionKey, generation)) {
-        return;
-      }
-      const turn = state.chat.turns.find((item) => item.turnId === turnId);
-      if (!turn) {
-        return;
-      }
-      turn.queryId = queryId;
-      turn.status = 'pending';
-      state.chat.isPolling = true;
-    },
-    chatTurnCompleted: (
-      state,
-      action: PayloadAction<ChatTurnRef & { answer: AgentSearchResponse }>
-    ) => {
-      const { sessionKey, generation, turnId, answer } = action.payload;
-      if (!isActiveChatGeneration(state.chat, sessionKey, generation)) {
-        return;
-      }
-      const turn = state.chat.turns.find((item) => item.turnId === turnId);
-      if (!turn) {
-        return;
-      }
-      turn.status = 'completed';
-      turn.answer = answer;
-      turn.error = null;
-      state.chat.pendingTurnId = null;
-      state.chat.isPolling = false;
-    },
-    chatTurnFailed: (
-      state,
-      action: PayloadAction<ChatTurnRef & { error: NormalizedApiError }>
-    ) => {
-      const { sessionKey, generation, turnId, error } = action.payload;
-      if (!isActiveChatGeneration(state.chat, sessionKey, generation)) {
-        return;
-      }
-      const turn = state.chat.turns.find((item) => item.turnId === turnId);
-      if (!turn) {
-        return;
-      }
-      turn.status = 'failed';
-      turn.error = error;
-      state.chat.pendingTurnId = null;
-      state.chat.isPolling = false;
-    },
-  },
+  reducers: {},
   extraReducers: (builder) => {
-    builder
-      .addCase(fetchProjectLibraries.pending, (state, action) => {
-        const { projectId, limit = DEFAULT_PAGE_LIMIT, offset = 0 } = action.meta.arg;
-        const entry = state.projectLibraries[projectId] ?? emptyPagedList(limit, offset);
-        entry.status = 'loading';
-        entry.limit = limit;
-        entry.offset = offset;
-        entry.error = null;
-        entry.requestId = action.meta.requestId;
-        state.projectLibraries[projectId] = entry;
-      })
-      .addCase(fetchProjectLibraries.fulfilled, (state, action) => {
-        const { projectId } = action.meta.arg;
-        const entry = state.projectLibraries[projectId];
-        if (entry?.requestId !== action.meta.requestId) {
-          return;
-        }
-        const ids: string[] = [];
-        for (const library of action.payload) {
-          if (library.library_id === null) {
-            continue;
-          }
-          state.libraries[library.library_id] = library;
-          ids.push(library.library_id);
-        }
-        entry.status = 'loaded';
-        entry.ids = ids;
-        entry.total = ids.length;
-        entry.error = null;
-      })
-      .addCase(fetchProjectLibraries.rejected, (state, action) => {
-        const { projectId } = action.meta.arg;
-        const entry = state.projectLibraries[projectId];
-        if (entry?.requestId !== action.meta.requestId) {
-          return;
-        }
-        if (isAbortedMeta(action)) {
-          entry.status = entry.ids.length > 0 ? 'loaded' : 'idle';
-          entry.error = null;
-          return;
-        }
-        entry.status = 'error';
-        entry.error = action.payload ?? null;
-      })
-      .addCase(fetchProjectSets.pending, (state, action) => {
-        const { projectId, limit = DEFAULT_PAGE_LIMIT, offset = 0 } = action.meta.arg;
-        const entry = state.projectSets[projectId] ?? emptyPagedList(limit, offset);
-        entry.status = 'loading';
-        entry.limit = limit;
-        entry.offset = offset;
-        entry.error = null;
-        entry.requestId = action.meta.requestId;
-        state.projectSets[projectId] = entry;
-      })
-      .addCase(fetchProjectSets.fulfilled, (state, action) => {
-        const { projectId } = action.meta.arg;
-        const entry = state.projectSets[projectId];
-        if (entry?.requestId !== action.meta.requestId) {
-          return;
-        }
-        const ids: string[] = [];
-        for (const setRecord of action.payload.items) {
+    addResourceCases(builder, fetchProjectLibraries, {
+      getMap: (s) => s.projectLibraries,
+      getKey: (a) => a.projectId,
+      createEmpty: (a) => emptyPagedList(a.limit, a.offset),
+      pendingPatch: (_e, a) => ({ limit: a.limit ?? DEFAULT_PAGE_LIMIT, offset: a.offset ?? 0 }),
+      applyFulfilled: (state, _e, payload) => {
+        const { ids, byId } = indexLibraries(payload);
+        state.libraries = { ...state.libraries, ...byId };
+        // The list endpoint returns a bare array without a server total.
+        return { ids, total: null };
+      },
+      hasData: (_s, e) => e.ids.length > 0,
+    });
+    addResourceCases(builder, fetchProjectSets, {
+      getMap: (s) => s.projectSets,
+      getKey: (a) => a.projectId,
+      createEmpty: (a) => emptyPagedList(a.limit, a.offset),
+      pendingPatch: (_e, a) => ({ limit: a.limit ?? DEFAULT_PAGE_LIMIT, offset: a.offset ?? 0 }),
+      applyFulfilled: (state, _e, payload) => {
+        const ids = payload.items.map((setRecord) => {
           state.sets[setRecord.id] = mergeCanonicalSet(state.sets[setRecord.id], setRecord);
-          ids.push(setRecord.id);
+          return setRecord.id;
+        });
+        return { ids, limit: payload.limit, offset: payload.offset, total: payload.total };
+      },
+      hasData: (_s, e) => e.ids.length > 0,
+    });
+    addResourceCases(builder, fetchLibrary, {
+      getMap: (s) => s.libraryDetail,
+      getKey: (a) => a.libraryId,
+      createEmpty: emptyRequestState,
+      applyFulfilled: (state, _e, payload) => {
+        if (payload.library_id !== null) {
+          state.libraries[payload.library_id] = payload;
         }
-        entry.status = 'loaded';
-        entry.ids = ids;
-        entry.limit = action.payload.limit;
-        entry.offset = action.payload.offset;
-        entry.total = action.payload.total;
-        entry.error = null;
-      })
-      .addCase(fetchProjectSets.rejected, (state, action) => {
-        const { projectId } = action.meta.arg;
-        const entry = state.projectSets[projectId];
-        if (entry?.requestId !== action.meta.requestId) {
-          return;
-        }
-        if (isAbortedMeta(action)) {
-          entry.status = entry.ids.length > 0 ? 'loaded' : 'idle';
-          entry.error = null;
-          return;
-        }
-        entry.status = 'error';
-        entry.error = action.payload ?? null;
-      })
-      .addCase(fetchLibrary.pending, (state, action) => {
-        const { libraryId } = action.meta.arg;
-        const entry = state.libraryDetail[libraryId] ?? emptyRequestState();
-        entry.status = 'loading';
-        entry.error = null;
-        entry.requestId = action.meta.requestId;
-        state.libraryDetail[libraryId] = entry;
-      })
-      .addCase(fetchLibrary.fulfilled, (state, action) => {
-        const { libraryId } = action.meta.arg;
-        const entry = state.libraryDetail[libraryId];
-        if (entry?.requestId !== action.meta.requestId) {
-          return;
-        }
-        if (action.payload.library_id !== null) {
-          state.libraries[action.payload.library_id] = action.payload;
-        }
-        entry.status = 'loaded';
-        entry.error = null;
-      })
-      .addCase(fetchLibrary.rejected, (state, action) => {
-        const { libraryId } = action.meta.arg;
-        const entry = state.libraryDetail[libraryId];
-        if (entry?.requestId !== action.meta.requestId) {
-          return;
-        }
-        if (isAbortedMeta(action)) {
-          entry.status = state.libraries[libraryId] ? 'loaded' : 'idle';
-          entry.error = null;
-          return;
-        }
-        entry.status = 'error';
-        entry.error = action.payload ?? null;
-      })
-      .addCase(fetchLibrarySets.pending, (state, action) => {
-        const { libraryId } = action.meta.arg;
-        const entry = state.libraryMembers[libraryId] ?? emptyLibraryMembers();
-        entry.status = 'loading';
-        entry.error = null;
-        entry.requestId = action.meta.requestId;
-        state.libraryMembers[libraryId] = entry;
-      })
-      .addCase(fetchLibrarySets.fulfilled, (state, action) => {
-        const { libraryId, canonicalSets, members } = action.payload;
-        const entry = state.libraryMembers[libraryId];
-        if (entry?.requestId !== action.meta.requestId) {
-          return;
-        }
-        for (const setRecord of canonicalSets) {
+        return {};
+      },
+      hasData: (s, _e, a) => Boolean(s.libraries[a.libraryId]),
+    });
+    addResourceCases(builder, fetchLibrarySets, {
+      getMap: (s) => s.libraryMembers,
+      getKey: (a) => a.libraryId,
+      createEmpty: emptyLibraryMembers,
+      applyFulfilled: (state, _e, payload) => {
+        for (const setRecord of payload.canonicalSets) {
           state.sets[setRecord.id] = mergeCanonicalSet(state.sets[setRecord.id], setRecord);
         }
-        const memberMetaBySetId: LibraryMembersState['memberMetaBySetId'] = {};
-        const ids: string[] = [];
-        for (const member of members) {
+        const memberMetaBySetId: Record<string, LibraryMemberMeta> = {};
+        const ids = payload.members.map((member) => {
           memberMetaBySetId[member.id] = member;
-          ids.push(member.id);
-        }
-        entry.status = 'loaded';
-        entry.ids = ids;
-        entry.memberMetaBySetId = memberMetaBySetId;
-        entry.stale = false;
-        entry.error = null;
-        const library = state.libraries[libraryId];
+          return member.id;
+        });
+        const library = state.libraries[payload.libraryId];
         if (library) {
           library.document_set_ids = [...ids];
         }
-      })
-      .addCase(fetchLibrarySets.rejected, (state, action) => {
-        const { libraryId } = action.meta.arg;
-        const entry = state.libraryMembers[libraryId];
-        if (entry?.requestId !== action.meta.requestId) {
-          return;
-        }
-        if (isAbortedMeta(action)) {
-          entry.status = entry.ids.length > 0 ? 'loaded' : 'idle';
-          entry.error = null;
-          return;
-        }
-        entry.status = 'error';
-        entry.error = action.payload ?? null;
-      })
-      .addCase(fetchDocumentSet.pending, (state, action) => {
-        const { documentSetId } = action.meta.arg;
-        const entry = state.setDetail[documentSetId] ?? emptyRequestState();
-        entry.status = 'loading';
-        entry.error = null;
-        entry.requestId = action.meta.requestId;
-        state.setDetail[documentSetId] = entry;
-      })
-      .addCase(fetchDocumentSet.fulfilled, (state, action) => {
-        const { documentSetId } = action.meta.arg;
-        const entry = state.setDetail[documentSetId];
-        if (entry?.requestId !== action.meta.requestId) {
-          return;
-        }
-        state.sets[action.payload.id] = mergeCanonicalSet(state.sets[action.payload.id], action.payload);
-        entry.status = 'loaded';
-        entry.error = null;
-      })
-      .addCase(fetchDocumentSet.rejected, (state, action) => {
-        const { documentSetId } = action.meta.arg;
-        const entry = state.setDetail[documentSetId];
-        if (entry?.requestId !== action.meta.requestId) {
-          return;
-        }
-        if (isAbortedMeta(action)) {
-          entry.status = state.sets[documentSetId] ? 'loaded' : 'idle';
-          entry.error = null;
-          return;
-        }
-        entry.status = 'error';
-        entry.error = action.payload ?? null;
-      })
-      .addCase(fetchDataCard.pending, (state, action) => {
-        const { documentSetId } = action.meta.arg;
-        const entry = state.dataCards[documentSetId] ?? emptyValueState<DataCardResponse>();
-        entry.status = 'loading';
-        entry.error = null;
-        entry.requestId = action.meta.requestId;
-        state.dataCards[documentSetId] = entry;
-      })
-      .addCase(fetchDataCard.fulfilled, (state, action) => {
-        const { documentSetId } = action.meta.arg;
-        const entry = state.dataCards[documentSetId];
-        if (entry?.requestId !== action.meta.requestId) {
-          return;
-        }
-        entry.status = 'loaded';
-        entry.data = action.payload;
-        entry.error = null;
-      })
-      .addCase(fetchDataCard.rejected, (state, action) => {
-        const { documentSetId } = action.meta.arg;
-        const entry = state.dataCards[documentSetId];
-        if (entry?.requestId !== action.meta.requestId) {
-          return;
-        }
-        if (isAbortedMeta(action)) {
-          entry.status = entry.data ? 'loaded' : 'idle';
-          entry.error = null;
-          return;
-        }
-        entry.status = 'error';
-        entry.error = action.payload ?? null;
-      })
-      .addCase(fetchSetDerivatives.pending, (state, action) => {
-        const { documentSetId } = action.meta.arg;
-        const entry = state.derivatives[documentSetId] ?? emptyValueState<DocumentSetDerivativesResponse>();
-        entry.status = 'loading';
-        entry.error = null;
-        entry.requestId = action.meta.requestId;
-        state.derivatives[documentSetId] = entry;
-      })
-      .addCase(fetchSetDerivatives.fulfilled, (state, action) => {
-        const { documentSetId } = action.meta.arg;
-        const entry = state.derivatives[documentSetId];
-        if (entry?.requestId !== action.meta.requestId) {
-          return;
-        }
-        entry.status = 'loaded';
-        entry.data = action.payload;
-        entry.error = null;
-      })
-      .addCase(fetchSetDerivatives.rejected, (state, action) => {
-        const { documentSetId } = action.meta.arg;
-        const entry = state.derivatives[documentSetId];
-        if (entry?.requestId !== action.meta.requestId) {
-          return;
-        }
-        if (isAbortedMeta(action)) {
-          entry.status = entry.data ? 'loaded' : 'idle';
-          entry.error = null;
-          return;
-        }
-        entry.status = 'error';
-        entry.error = action.payload ?? null;
-      })
-      .addCase(fetchContainingLibraries.pending, (state, action) => {
-        const { documentSetId, projectId = null, limit = DEFAULT_PAGE_LIMIT, offset = 0 } = action.meta.arg;
-        const key = containingLibrariesCacheKey(documentSetId, projectId);
-        const entry = state.containingLibraries[key] ?? emptyContainingLibraries(documentSetId, projectId, limit, offset);
-        entry.status = 'loading';
-        entry.limit = limit;
-        entry.offset = offset;
-        entry.error = null;
-        entry.requestId = action.meta.requestId;
-        state.containingLibraries[key] = entry;
-      })
-      .addCase(fetchContainingLibraries.fulfilled, (state, action) => {
-        const { documentSetId, projectId = null } = action.meta.arg;
-        const key = containingLibrariesCacheKey(documentSetId, projectId);
-        const entry = state.containingLibraries[key];
-        if (entry?.requestId !== action.meta.requestId) {
-          return;
-        }
-        const ids: string[] = [];
-        for (const library of action.payload) {
-          if (library.library_id === null) {
-            continue;
+        return { ids, memberMetaBySetId, stale: false };
+      },
+      hasData: (_s, e) => e.ids.length > 0,
+    });
+    addResourceCases(builder, fetchDocumentSet, {
+      getMap: (s) => s.setDetail,
+      getKey: (a) => a.documentSetId,
+      createEmpty: emptyRequestState,
+      applyFulfilled: (state, _e, payload) => {
+        state.sets[payload.id] = mergeCanonicalSet(state.sets[payload.id], payload);
+        return {};
+      },
+      hasData: (s, _e, a) => Boolean(s.sets[a.documentSetId]),
+    });
+    addResourceCases(builder, fetchDataCard, {
+      getMap: (s) => s.dataCards,
+      getKey: (a) => a.documentSetId,
+      createEmpty: emptyValueState,
+      applyFulfilled: (_s, _e, payload) => ({ data: payload }),
+      hasData: (_s, e) => e.data !== null,
+    });
+    addResourceCases(builder, fetchSetDerivatives, {
+      getMap: (s) => s.derivatives,
+      getKey: (a) => a.documentSetId,
+      createEmpty: emptyValueState,
+      applyFulfilled: (_s, _e, payload) => ({ data: payload }),
+      hasData: (_s, e) => e.data !== null,
+    });
+    addResourceCases(builder, fetchContainingLibraries, {
+      getMap: (s) => s.containingLibraries,
+      getKey: (a) => containingLibrariesCacheKey(a.documentSetId, a.projectId ?? null),
+      createEmpty: (a) => emptyContainingLibraries(a.documentSetId, a.projectId ?? null, a.limit, a.offset),
+      pendingPatch: (_e, a) => ({ limit: a.limit ?? DEFAULT_PAGE_LIMIT, offset: a.offset ?? 0 }),
+      applyFulfilled: (state, _e, payload) => {
+        const { ids, byId } = indexLibraries(payload);
+        state.libraries = { ...state.libraries, ...byId };
+        return { ids, stale: false };
+      },
+      hasData: (_s, e) => e.ids.length > 0,
+    });
+    addMembershipCases(builder, addLibrarySets, (s, libraryId, setIds) => {
+      const members = s.libraryMembers[libraryId];
+      if (members && members.status !== 'loaded') {
+        members.stale = true;
+      }
+      const library = s.libraries[libraryId];
+      if (!library) {
+        return;
+      }
+      const nextIds = new Set([...library.document_set_ids, ...setIds]);
+      library.document_set_ids = [...nextIds];
+    });
+    addMembershipCases(builder, removeLibrarySets, (s, libraryId, setIds) => {
+      const removed = new Set(setIds);
+      const members = s.libraryMembers[libraryId];
+      if (members) {
+        const nextMeta: Record<string, LibraryMemberMeta> = {};
+        for (const [id, meta] of Object.entries(members.memberMetaBySetId)) {
+          if (!removed.has(id)) {
+            nextMeta[id] = meta;
           }
-          state.libraries[library.library_id] = library;
-          ids.push(library.library_id);
         }
-        entry.status = 'loaded';
-        entry.ids = ids;
-        entry.stale = false;
-        entry.error = null;
-      })
-      .addCase(fetchContainingLibraries.rejected, (state, action) => {
-        const { documentSetId, projectId = null } = action.meta.arg;
-        const key = containingLibrariesCacheKey(documentSetId, projectId);
-        const entry = state.containingLibraries[key];
-        if (entry?.requestId !== action.meta.requestId) {
-          return;
-        }
-        if (isAbortedMeta(action)) {
-          entry.status = entry.ids.length > 0 ? 'loaded' : 'idle';
-          entry.error = null;
-          return;
-        }
-        entry.status = 'error';
-        entry.error = action.payload ?? null;
-      })
-      .addCase(addLibrarySets.pending, (state, action) => {
-        state.membershipMutations[action.meta.arg.libraryId] = { loading: true, error: null };
-      })
-      .addCase(addLibrarySets.fulfilled, (state, action) => {
-        const { libraryId, documentSetIds } = action.payload;
-        state.membershipMutations[libraryId] = { loading: false, error: null };
-        const members = state.libraryMembers[libraryId];
-        if (members && members.status !== 'loaded') {
+        members.ids = members.ids.filter((id) => !removed.has(id));
+        members.memberMetaBySetId = nextMeta;
+        if (members.status !== 'loaded') {
           members.stale = true;
         }
-        const affected = new Set(documentSetIds);
-        const library = state.libraries[libraryId];
-        if (library) {
-          for (const setId of documentSetIds) {
-            if (!library.document_set_ids.includes(setId)) {
-              library.document_set_ids.push(setId);
-            }
-          }
-        }
-        for (const entry of Object.values(state.containingLibraries)) {
-          if (affected.has(entry.documentSetId) && entry.status !== 'loaded') {
-            entry.stale = true;
-          }
-        }
-      })
-      .addCase(addLibrarySets.rejected, (state, action) => {
-        const { libraryId } = action.meta.arg;
-        state.membershipMutations[libraryId] = {
-          loading: false,
-          error: isAbortedMeta(action) ? null : (action.payload ?? null),
-        };
-      })
-      .addCase(removeLibrarySets.pending, (state, action) => {
-        state.membershipMutations[action.meta.arg.libraryId] = { loading: true, error: null };
-      })
-      .addCase(removeLibrarySets.fulfilled, (state, action) => {
-        const { libraryId, documentSetIds } = action.payload;
-        const removed = new Set(documentSetIds);
-        state.membershipMutations[libraryId] = { loading: false, error: null };
-        const members = state.libraryMembers[libraryId];
-        if (members) {
-          members.ids = members.ids.filter((id) => !removed.has(id));
-          for (const setId of documentSetIds) {
-            delete members.memberMetaBySetId[setId];
-          }
-          if (members.status !== 'loaded') {
-            members.stale = true;
-          }
-        }
-        const library = state.libraries[libraryId];
-        if (library) {
-          library.document_set_ids = library.document_set_ids.filter((id) => !removed.has(id));
-        }
-        for (const entry of Object.values(state.containingLibraries)) {
-          if (removed.has(entry.documentSetId) && entry.status !== 'loaded') {
-            entry.stale = true;
-          }
-        }
-      })
-      .addCase(removeLibrarySets.rejected, (state, action) => {
-        const { libraryId } = action.meta.arg;
-        state.membershipMutations[libraryId] = {
-          loading: false,
-          error: isAbortedMeta(action) ? null : (action.payload ?? null),
-        };
-      });
+      }
+      const library = s.libraries[libraryId];
+      if (library) {
+        library.document_set_ids = library.document_set_ids.filter((id) => !removed.has(id));
+      }
+    });
   },
 });
 
-export const {
-  activateChatSession,
-  resetChatSession,
-  clearChatSession,
-} = documentAssetsSlice.actions;
-
-const {
-  chatTurnStarted,
-  chatTurnAccepted,
-  chatTurnCompleted,
-  chatTurnFailed,
-} = documentAssetsSlice.actions;
-
-export interface RunAgentTurnArgs {
-  principalKey: string;
-  libraryId: string;
-  query: string;
-  pollIntervalMs?: number;
+export function documentAssetsReducer(
+  state: DocumentAssetsState | undefined,
+  action: UnknownAction
+): DocumentAssetsState {
+  const next = assetSlice.reducer(state, action);
+  const nextChat = chatReducer(next.chat, action);
+  return nextChat === next.chat ? next : { ...next, chat: nextChat };
 }
 
-export const runAgentTurn = createAsyncThunk<
-  void,
-  RunAgentTurnArgs,
-  { state: { documentAssets: DocumentAssetsState } }
->(
-  'documentAssets/runAgentTurn',
-  async (
-    { principalKey, libraryId, query, pollIntervalMs = DEFAULT_POLL_INTERVAL_MS },
-    { dispatch, getState, signal, requestId }
-  ) => {
-    const trimmed = query.trim();
-    if (!trimmed) {
-      return;
-    }
+export const selectProjectLibraries = (state: DocumentAssetsSliceState, projectId: string): PagedIdListState =>
+  state.documentAssets.projectLibraries[projectId] ?? emptyPagedList();
 
-    const sessionKey = buildChatSessionKey(principalKey, libraryId);
-    const initialChat = getState().documentAssets.chat;
-    if (initialChat.sessionKey !== sessionKey || initialChat.pendingTurnId !== null) {
-      return;
-    }
+export const selectProjectSets = (state: DocumentAssetsSliceState, projectId: string): PagedIdListState =>
+  state.documentAssets.projectSets[projectId] ?? emptyPagedList();
 
-    const { generation } = initialChat;
-    const turnRef: ChatTurnRef = { sessionKey, generation, turnId: requestId };
-    dispatch(chatTurnStarted({ ...turnRef, query: trimmed }));
-
-    const isStillCurrent = (): boolean =>
-      !signal.aborted && isActiveChatGeneration(getState().documentAssets.chat, sessionKey, generation);
-
-    try {
-      const submitRes = await submitAgentQuestion(
-        { document_library_id: libraryId, query: trimmed },
-        { signal }
-      );
-      if (!isStillCurrent()) {
-        return;
-      }
-
-      const { query_id: queryId } = submitRes.data;
-      dispatch(chatTurnAccepted({ ...turnRef, queryId }));
-
-      while (isStillCurrent()) {
-        const pollRes = await pollAgentResult(queryId, { signal });
-        if (!isStillCurrent()) {
-          return;
-        }
-        if (pollRes.status === 200) {
-          dispatch(
-            chatTurnCompleted({
-              ...turnRef,
-              answer: pollRes.data as AgentSearchResponse,
-            })
-          );
-          return;
-        }
-        if (pollIntervalMs > 0) {
-          await delayWithAbort(pollIntervalMs, signal);
-        }
-      }
-    } catch (error) {
-      if (isAbortError(error) || !isStillCurrent()) {
-        return;
-      }
-      dispatch(chatTurnFailed({ ...turnRef, error: normalizeApiError(error) }));
-    }
-  }
-);
-
-export const selectProjectLibraries = (
-  state: { documentAssets: DocumentAssetsState },
-  projectId: string
-): PagedIdListState => state.documentAssets.projectLibraries[projectId] ?? emptyPagedList();
-
-export const selectProjectSets = (
-  state: { documentAssets: DocumentAssetsState },
-  projectId: string
-): PagedIdListState => state.documentAssets.projectSets[projectId] ?? emptyPagedList();
-
-export const selectLibraryMembers = (
-  state: { documentAssets: DocumentAssetsState },
-  libraryId: string
-): LibraryMembersState => state.documentAssets.libraryMembers[libraryId] ?? emptyLibraryMembers();
+export const selectLibraryMembers = (state: DocumentAssetsSliceState, libraryId: string): LibraryMembersState =>
+  state.documentAssets.libraryMembers[libraryId] ?? emptyLibraryMembers();
 
 export const selectContainingLibraries = (
-  state: { documentAssets: DocumentAssetsState },
+  state: DocumentAssetsSliceState,
   documentSetId: string,
   projectId?: string | null
 ): ContainingLibrariesState =>
   state.documentAssets.containingLibraries[containingLibrariesCacheKey(documentSetId, projectId)] ??
   emptyContainingLibraries(documentSetId, projectId ?? null);
 
-export const selectChatSession = (
-  state: { documentAssets: DocumentAssetsState }
-): ChatSessionState => state.documentAssets.chat;
-
-export default documentAssetsSlice.reducer;
+export {
+  addLibrarySets, fetchContainingLibraries, fetchDataCard, fetchDocumentSet,
+  fetchLibrary, fetchLibrarySets, fetchProjectLibraries, fetchProjectSets,
+  fetchSetDerivatives, removeLibrarySets,
+} from './documentAssetsThunks';
+export {
+  activateChatSession, buildChatSessionKey, clearChatSession, initialChatSession,
+  resetChatSession, runAgentTurn, selectChatSession, type RunAgentTurnArgs,
+} from './documentAssetsChat';
+export default documentAssetsReducer;

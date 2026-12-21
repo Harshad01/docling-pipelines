@@ -16,7 +16,11 @@ import documentAssetsReducer, {
   selectProjectLibraries,
   selectProjectSets,
 } from '@/slices/documentAssetsSlice';
-import type { DocumentLibraryResponse, DocumentSetResponse } from '@/types';
+import type {
+  DocumentLibraryResponse,
+  DocumentLibrarySetSummaryResponse,
+  DocumentSetResponse,
+} from '@/types';
 import { server } from '../../mocks/server';
 
 const makeLibrary = (overrides: Partial<DocumentLibraryResponse> = {}): DocumentLibraryResponse => ({
@@ -47,6 +51,21 @@ const makeSet = (overrides: Partial<DocumentSetResponse> = {}): DocumentSetRespo
   created_at: '2026-04-01T10:00:00Z',
   updated_at: '2026-04-01T11:00:00Z',
   metadata: {},
+  ...overrides,
+});
+
+const makeMember = (
+  overrides: Partial<DocumentLibrarySetSummaryResponse> = {}
+): DocumentLibrarySetSummaryResponse => ({
+  id: 'set-1',
+  name: 'Set 1',
+  container_id: null,
+  container_type: null,
+  description: null,
+  documents: null,
+  tags: [],
+  propagate_source_acls: false,
+  is_derivative_available: false,
   ...overrides,
 });
 
@@ -95,17 +114,14 @@ describe('documentAssetsSlice normalization and request scoping (3.1)', () => {
         const libId = String(params.libraryId);
         return HttpResponse.json({
           document_sets: [
-            {
+            makeMember({
               id: 'shared-set',
               name: 'Shared Set',
-              container_id: null,
-              container_type: null,
               description: 'Shared description',
               documents: { size: 10, count: 1 },
-              tags: [],
               propagate_source_acls: libId === 'lib-1',
               is_derivative_available: libId === 'lib-1',
-            },
+            }),
           ],
         });
       })
@@ -229,7 +245,9 @@ describe('documentAssetsSlice membership mutations and invalidation (3.2)', () =
   it('invalidates and refreshes library members (including is_derivative_available) and containing libraries after add', async () => {
     const store = createSliceStore();
     let memberCalls = 0;
+    let unrelatedMemberCalls = 0;
     let containingCalls = 0;
+    let unrelatedContainingCalls = 0;
 
     server.use(
       http.get('http://localhost:3000/api/document-libraries/lib-1', () =>
@@ -239,53 +257,34 @@ describe('documentAssetsSlice membership mutations and invalidation (3.2)', () =
         memberCalls += 1;
         if (memberCalls === 1) {
           return HttpResponse.json({
-            document_sets: [
-              {
-                id: 'set-1',
-                name: 'Set 1',
-                container_id: null,
-                container_type: null,
-                description: null,
-                documents: null,
-                tags: [],
-                propagate_source_acls: false,
-                is_derivative_available: false,
-              },
-            ],
+            document_sets: [makeMember({ id: 'set-1', name: 'Set 1' })],
           });
         }
         return HttpResponse.json({
           document_sets: [
-            {
-              id: 'set-1',
-              name: 'Set 1',
-              container_id: null,
-              container_type: null,
-              description: null,
-              documents: null,
-              tags: [],
-              propagate_source_acls: false,
-              is_derivative_available: true,
-            },
-            {
+            makeMember({ id: 'set-1', name: 'Set 1', is_derivative_available: true }),
+            makeMember({
               id: 'set-2',
               name: 'Set 2',
-              container_id: null,
-              container_type: null,
-              description: null,
-              documents: null,
-              tags: [],
               propagate_source_acls: true,
               is_derivative_available: true,
-            },
+            }),
           ],
         });
+      }),
+      http.get('http://localhost:3000/api/document-libraries/lib-other/document-sets', () => {
+        unrelatedMemberCalls += 1;
+        return HttpResponse.json({ document_sets: [makeMember({ id: 'set-other', name: 'Other' })] });
       }),
       http.get('http://localhost:3000/api/document-sets/set-2/document-libraries', () => {
         containingCalls += 1;
         return HttpResponse.json(
           containingCalls === 1 ? [] : [makeLibrary({ library_id: 'lib-1', document_set_ids: ['set-1', 'set-2'] })]
         );
+      }),
+      http.get('http://localhost:3000/api/document-sets/set-other/document-libraries', () => {
+        unrelatedContainingCalls += 1;
+        return HttpResponse.json([makeLibrary({ library_id: 'lib-other' })]);
       }),
       http.put('http://localhost:3000/api/document-libraries/lib-1/document-sets', () =>
         new HttpResponse(null, { status: 204 })
@@ -294,12 +293,16 @@ describe('documentAssetsSlice membership mutations and invalidation (3.2)', () =
 
     await store.dispatch(fetchLibrary({ libraryId: 'lib-1' }));
     await store.dispatch(fetchLibrarySets({ libraryId: 'lib-1' }));
+    await store.dispatch(fetchLibrarySets({ libraryId: 'lib-other' }));
     await store.dispatch(fetchContainingLibraries({ documentSetId: 'set-2', projectId: 'proj-1' }));
+    await store.dispatch(fetchContainingLibraries({ documentSetId: 'set-other', projectId: 'proj-1' }));
 
     await store.dispatch(addLibrarySets({ libraryId: 'lib-1', documentSetIds: ['set-2'] }));
 
     expect(memberCalls).toBe(2);
     expect(containingCalls).toBe(2);
+    expect(unrelatedMemberCalls).toBe(1);
+    expect(unrelatedContainingCalls).toBe(1);
     expect(selectLibraryMembers(store.getState(), 'lib-1').ids).toEqual(['set-1', 'set-2']);
     expect(selectLibraryMembers(store.getState(), 'lib-1').memberMetaBySetId['set-1']?.is_derivative_available).toBe(true);
     expect(selectLibraryMembers(store.getState(), 'lib-1').stale).toBe(false);
@@ -318,19 +321,7 @@ describe('documentAssetsSlice membership mutations and invalidation (3.2)', () =
         return HttpResponse.json({
           document_sets:
             memberCalls === 1
-              ? [
-                  {
-                    id: 'set-1',
-                    name: 'Set 1',
-                    container_id: null,
-                    container_type: null,
-                    description: null,
-                    documents: null,
-                    tags: [],
-                    propagate_source_acls: true,
-                    is_derivative_available: true,
-                  },
-                ]
+              ? [makeMember({ propagate_source_acls: true, is_derivative_available: true })]
               : [],
         });
       }),
@@ -360,19 +351,7 @@ describe('documentAssetsSlice membership mutations and invalidation (3.2)', () =
     server.use(
       http.get('http://localhost:3000/api/document-libraries/lib-1/document-sets', () =>
         HttpResponse.json({
-          document_sets: [
-            {
-              id: 'set-1',
-              name: 'Set 1',
-              container_id: null,
-              container_type: null,
-              description: null,
-              documents: null,
-              tags: [],
-              propagate_source_acls: true,
-              is_derivative_available: true,
-            },
-          ],
+          document_sets: [makeMember({ propagate_source_acls: true, is_derivative_available: true })],
         })
       ),
       http.put('http://localhost:3000/api/document-libraries/lib-1/document-sets', () =>

@@ -224,9 +224,9 @@ describe('documentAssetsSlice ephemeral chat session state (3.3)', () => {
 
     await vi.waitFor(() => expect(releasePoll).toBeDefined());
 
-    // Identity switch from alice to bob.
-    store.dispatch(activateChatSession({ principalKey: 'bob', libraryId: 'lib-1' }));
-    expect(selectChatSession(store.getState()).principalKey).toBe('bob');
+    // Library switch for the same principal (alice) from lib-1 to lib-2.
+    store.dispatch(activateChatSession({ principalKey: 'alice', libraryId: 'lib-2' }));
+    expect(selectChatSession(store.getState()).libraryId).toBe('lib-2');
     expect(selectChatSession(store.getState()).turns).toEqual([]);
 
     releasePoll();
@@ -237,6 +237,224 @@ describe('documentAssetsSlice ephemeral chat session state (3.3)', () => {
     store.dispatch(clearChatSession());
     expect(selectChatSession(store.getState()).sessionKey).toBeNull();
     expect(selectChatSession(store.getState()).turns).toEqual([]);
+  });
+
+  it('clears the transcript and discards in-flight responses on identity change', async () => {
+    const store = createSliceStore();
+    store.dispatch(activateChatSession({ principalKey: 'alice', libraryId: 'lib-1' }));
+
+    let releasePoll!: () => void;
+    server.use(
+      http.post('http://localhost:3000/api/retrieval/agent/search', () =>
+        HttpResponse.json({ query_id: 'q-user', status: 'pending' }, { status: 202 })
+      ),
+      http.get('http://localhost:3000/api/retrieval/agent/search/result/q-user', async () => {
+        await new Promise<void>((resolve) => {
+          releasePoll = resolve;
+        });
+        return HttpResponse.json(completedAnswer('Alice only answer'), { status: 200 });
+      })
+    );
+
+    const turnPromise = store.dispatch(
+      runAgentTurn({
+        libraryId: 'lib-1',
+        principalKey: 'alice',
+        query: 'Alice question',
+        pollIntervalMs: 0,
+      })
+    );
+
+    await vi.waitFor(() => expect(releasePoll).toBeDefined());
+
+    store.dispatch(activateChatSession({ principalKey: 'bob', libraryId: 'lib-1' }));
+    expect(selectChatSession(store.getState()).principalKey).toBe('bob');
+    expect(selectChatSession(store.getState()).turns).toEqual([]);
+
+    releasePoll();
+    await turnPromise;
+
+    expect(selectChatSession(store.getState()).turns).toEqual([]);
+  });
+
+  it('cancels a polling turn on abort and leaves the session usable for the next question', async () => {
+    const store = createSliceStore();
+    store.dispatch(activateChatSession({ principalKey: 'alice', libraryId: 'lib-1' }));
+
+    let submits = 0;
+    let firstPollStarted!: () => void;
+    const pollStarted = new Promise<void>((resolve) => {
+      firstPollStarted = resolve;
+    });
+
+    server.use(
+      http.post('http://localhost:3000/api/retrieval/agent/search', () => {
+        submits += 1;
+        return HttpResponse.json({ query_id: `q-abort-${submits}`, status: 'pending' }, { status: 202 });
+      }),
+      http.get('http://localhost:3000/api/retrieval/agent/search/result/q-abort-1', async ({ request }) => {
+        firstPollStarted();
+        await new Promise<void>((_, reject) => {
+          request.signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+        });
+        return HttpResponse.json({ query_id: 'q-abort-1', status: 'pending' }, { status: 202 });
+      }),
+      http.get('http://localhost:3000/api/retrieval/agent/search/result/q-abort-2', () =>
+        HttpResponse.json(completedAnswer('Recovered after abort.'), { status: 200 })
+      )
+    );
+
+    const first = store.dispatch(
+      runAgentTurn({
+        libraryId: 'lib-1',
+        principalKey: 'alice',
+        query: 'First question',
+        pollIntervalMs: 0,
+      })
+    );
+    await pollStarted;
+    first.abort();
+    await first;
+
+    expect(selectChatSession(store.getState())).toMatchObject({
+      pendingTurnId: null,
+      isPolling: false,
+    });
+    expect(selectChatSession(store.getState()).turns[0]).toMatchObject({
+      status: 'cancelled',
+      error: null,
+    });
+
+    await store.dispatch(
+      runAgentTurn({
+        libraryId: 'lib-1',
+        principalKey: 'alice',
+        query: 'Second question',
+        pollIntervalMs: 0,
+      })
+    );
+
+    expect(submits).toBe(2);
+    expect(selectChatSession(store.getState()).turns[1]).toMatchObject({
+      status: 'completed',
+      answer: { generated_text: 'Recovered after abort.' },
+    });
+  });
+
+  it('remains usable after unmount-style abort and remounting the same principal and library', async () => {
+    const store = createSliceStore();
+    store.dispatch(activateChatSession({ principalKey: 'alice', libraryId: 'lib-1' }));
+
+    let submits = 0;
+    let pollStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      pollStarted = resolve;
+    });
+
+    server.use(
+      http.post('http://localhost:3000/api/retrieval/agent/search', () => {
+        submits += 1;
+        return HttpResponse.json({ query_id: `q-mount-${submits}`, status: 'pending' }, { status: 202 });
+      }),
+      http.get('http://localhost:3000/api/retrieval/agent/search/result/q-mount-1', async ({ request }) => {
+        pollStarted();
+        await new Promise<void>((_, reject) => {
+          request.signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+        });
+        return HttpResponse.json({ query_id: 'q-mount-1', status: 'pending' }, { status: 202 });
+      }),
+      http.get('http://localhost:3000/api/retrieval/agent/search/result/q-mount-2', () =>
+        HttpResponse.json(completedAnswer('After remount.'), { status: 200 })
+      )
+    );
+
+    const turn = store.dispatch(
+      runAgentTurn({
+        libraryId: 'lib-1',
+        principalKey: 'alice',
+        query: 'Before unmount',
+        pollIntervalMs: 0,
+      })
+    );
+    await started;
+    turn.abort();
+    await turn;
+
+    // Remount calls activateChatSession with the same principal and library.
+    store.dispatch(activateChatSession({ principalKey: 'alice', libraryId: 'lib-1' }));
+    expect(selectChatSession(store.getState()).pendingTurnId).toBeNull();
+    expect(selectChatSession(store.getState()).isPolling).toBe(false);
+
+    await store.dispatch(
+      runAgentTurn({
+        libraryId: 'lib-1',
+        principalKey: 'alice',
+        query: 'After remount',
+        pollIntervalMs: 0,
+      })
+    );
+
+    expect(submits).toBe(2);
+    expect(selectChatSession(store.getState()).turns[1]).toMatchObject({
+      status: 'completed',
+      answer: { generated_text: 'After remount.' },
+    });
+  });
+
+  it('waits the default 1000ms poll interval and clears the pending timer on abort', async () => {
+    vi.useFakeTimers();
+    try {
+      const store = createSliceStore();
+      store.dispatch(activateChatSession({ principalKey: 'alice', libraryId: 'lib-1' }));
+
+      let polls = 0;
+      let resolveFirstPoll!: () => void;
+      const firstPollDone = new Promise<void>((resolve) => {
+        resolveFirstPoll = resolve;
+      });
+      let resolveSecondPoll!: () => void;
+      const secondPollDone = new Promise<void>((resolve) => {
+        resolveSecondPoll = resolve;
+      });
+      server.use(
+        http.post('http://localhost:3000/api/retrieval/agent/search', () =>
+          HttpResponse.json({ query_id: 'q-timer', status: 'pending' }, { status: 202 })
+        ),
+        http.get('http://localhost:3000/api/retrieval/agent/search/result/q-timer', () => {
+          polls += 1;
+          if (polls === 1) resolveFirstPoll();
+          if (polls === 2) resolveSecondPoll();
+          return HttpResponse.json({ query_id: 'q-timer', status: 'pending' }, { status: 202 });
+        })
+      );
+
+      const turn = store.dispatch(
+        runAgentTurn({
+          libraryId: 'lib-1',
+          principalKey: 'alice',
+          query: 'Timer question',
+        })
+      );
+
+      await firstPollDone;
+      await vi.advanceTimersByTimeAsync(999);
+      expect(polls).toBe(1);
+
+      await vi.advanceTimersByTimeAsync(1);
+      await secondPollDone;
+      expect(polls).toBe(2);
+
+      turn.abort();
+      await turn;
+      await vi.advanceTimersByTimeAsync(5000);
+      expect(polls).toBe(2);
+      expect(selectChatSession(store.getState())).toMatchObject({
+        pendingTurnId: null,
+        isPolling: false,
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('stops polling and records normalized terminal error on 503', async () => {
