@@ -137,7 +137,6 @@ import asyncio
 from core.operators.ingest.adapters.outbound.sources.s3.adapter import S3SourceAdapter
 from core.operators.ingest.adapters.outbound.sources.s3.config import S3SourceConfig
 
-
 async def main():
     # Create configuration
     config = S3SourceConfig(
@@ -161,7 +160,6 @@ async def main():
         print(f"  URL: {document.source_url}")
         print(f"  Modified: {document.modified_time}")
         print(f"  Metadata: {document.metadata}")
-
 
 if __name__ == "__main__":
     asyncio.run(main())
