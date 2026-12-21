@@ -13,7 +13,12 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.testclient import TestClient
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from docpipe.api.dependencies import get_document_set_project_service, get_document_set_service
+from docpipe.api.dependencies import (
+    get_document_library_service,
+    get_document_set_project_service,
+    get_document_set_service,
+)
+from docpipe.api.dto.document_library_dto import DocumentLibrary as DocumentLibraryResponse
 from docpipe.api.middleware.error_handler import (
     docpipe_exception_handler,
     generic_exception_handler,
@@ -23,6 +28,10 @@ from docpipe.api.middleware.error_handler import (
 from docpipe.api.routes.document_sets import document_sets_router
 from docpipe.core.assets.common.adapters.repositories.duckdb_asset_repository import DuckDBAssetRepository
 from docpipe.core.assets.common.adapters.repositories.local_asset_repository import LocalAssetRepository
+from docpipe.core.assets.document_libraries.application.services.document_library_service import (
+    DocumentLibraryService,
+)
+from docpipe.core.assets.document_libraries.domain.models.document_library import DocumentLibrary
 from docpipe.core.assets.document_sets.application.services.document_set_project_service import (
     DocumentSetProjectService,
 )
@@ -61,6 +70,16 @@ def set_repository(tmp_path: Path) -> DuckDBAssetRepository:
 
 
 @pytest.fixture
+def library_repository(tmp_path: Path) -> DuckDBAssetRepository:
+    database_path = str(tmp_path / "libraries.duckdb")
+    return DuckDBAssetRepository(
+        asset_type=DocumentLibrary,
+        key_value_storage=DuckDBKeyValueStorage(database_path=database_path),
+        database_path=database_path,
+    )
+
+
+@pytest.fixture
 def flow_repository(tmp_path: Path) -> LocalAssetRepository:
     return LocalAssetRepository(asset_type=Flow, storage_path=str(tmp_path / "flows"))
 
@@ -69,6 +88,7 @@ def flow_repository(tmp_path: Path) -> LocalAssetRepository:
 def client(
     project_repository: LocalProjectRepository,
     set_repository: DuckDBAssetRepository,
+    library_repository: DuckDBAssetRepository,
     flow_repository: LocalAssetRepository,
 ) -> TestClient:
     attachments = Mock()
@@ -81,6 +101,11 @@ def client(
         flow_repository=flow_repository,
         project_repository=project_repository,
     )
+    library_service = DocumentLibraryService(
+        repository=library_repository,
+        project_repository=project_repository,
+        document_set_projects=project_service,
+    )
     app = FastAPI()
     app.include_router(document_sets_router)
     app.add_exception_handler(DocpipeException, docpipe_exception_handler)
@@ -89,6 +114,7 @@ def client(
     app.add_exception_handler(Exception, generic_exception_handler)
     app.dependency_overrides[get_document_set_service] = lambda: set_service
     app.dependency_overrides[get_document_set_project_service] = lambda: project_service
+    app.dependency_overrides[get_document_library_service] = lambda: library_service
     return TestClient(app, raise_server_exceptions=False)
 
 
@@ -232,3 +258,106 @@ class TestNoFilter:
         assert response.status_code == 200
         assert set(listed_ids(response)) == {mine, orphan}
         assert response.json()["total"] == 2
+
+
+class TestContainingLibraries:
+    @pytest.fixture
+    def world(
+        self,
+        client: TestClient,
+        project_repository: LocalProjectRepository,
+        set_repository: DuckDBAssetRepository,
+        flow_repository: LocalAssetRepository,
+        library_repository: DuckDBAssetRepository,
+    ) -> dict[str, str]:
+        """One set held by libraries of two projects and a legacy library, and one set held by none."""
+        support = make_project(project_repository, name="Support")
+        billing = make_project(project_repository, name="Billing")
+        shared = make_set(set_repository, flow_repository, name="Shared", project_id=support)
+        world = {
+            "support": support,
+            "billing": billing,
+            "shared": shared,
+            "lonely": make_set(set_repository, flow_repository, name="Lonely", project_id=support),
+        }
+        for name, project_id in [
+            ("Support A", support),
+            ("Support B", support),
+            ("Billing A", billing),
+            ("Legacy", None),
+        ]:
+            library = DocumentLibrary(name=name, project_id=project_id, document_set_ids=[shared])
+            world[name] = library_repository.save(asset=library).library_id
+        return world
+
+    @staticmethod
+    def names(response) -> list[str]:
+        assert response.status_code == 200, response.text
+        return [library["name"] for library in response.json()]
+
+    def test_every_library_that_contains_the_set_is_returned(self, client: TestClient, world: dict) -> None:
+        response = client.get(f"{BASE}/{world['shared']}/document-libraries")
+
+        assert sorted(self.names(response)) == ["Billing A", "Legacy", "Support A", "Support B"]
+
+    def test_the_response_is_the_library_dto_array(self, client: TestClient, world: dict) -> None:
+        response = client.get(f"{BASE}/{world['shared']}/document-libraries", params={"project_id": world["billing"]})
+
+        assert response.status_code == 200
+        assert len(response.json()) == 1
+        library = response.json()[0]
+        assert set(library) <= set(DocumentLibraryResponse.model_fields)
+        assert (library["library_id"], library["project_id"]) == (world["Billing A"], world["billing"])
+        assert library["document_set_ids"] == [world["shared"]]
+
+    def test_the_project_filter_keeps_only_that_projects_libraries(self, client: TestClient, world: dict) -> None:
+        response = client.get(f"{BASE}/{world['shared']}/document-libraries", params={"project_id": world["support"]})
+
+        assert sorted(self.names(response)) == ["Support A", "Support B"]
+
+    def test_a_set_in_no_library_returns_an_empty_array(self, client: TestClient, world: dict) -> None:
+        response = client.get(f"{BASE}/{world['lonely']}/document-libraries")
+
+        assert response.status_code == 200
+        assert response.json() == []
+
+    def test_the_project_filter_applies_before_pagination(self, client: TestClient, world: dict) -> None:
+        url = f"{BASE}/{world['shared']}/document-libraries"
+        everything = self.names(client.get(url, params={"project_id": world["support"]}))
+
+        page = client.get(url, params={"project_id": world["support"], "limit": 1, "offset": 1})
+
+        assert len(everything) == 2
+        assert self.names(page) == everything[1:]
+
+    @pytest.mark.parametrize(("name", "value"), [("limit", 0), ("limit", 101), ("limit", 1001), ("offset", -1)])
+    def test_out_of_range_pagination_returns_400(self, client: TestClient, world: dict, name: str, value: int) -> None:
+        response = client.get(f"{BASE}/{world['shared']}/document-libraries", params={name: value})
+
+        assert response.status_code == 400
+
+    def test_a_malformed_set_returns_400(self, client: TestClient) -> None:
+        assert client.get(f"{BASE}/not-a-uuid/document-libraries").status_code == 400
+
+    def test_a_malformed_project_returns_400(self, client: TestClient, world: dict) -> None:
+        response = client.get(f"{BASE}/{world['shared']}/document-libraries", params={"project_id": "nope"})
+
+        assert response.status_code == 400
+
+    def test_an_unknown_set_returns_404(self, client: TestClient, world: dict) -> None:
+        assert client.get(f"{BASE}/{UNKNOWN}/document-libraries").status_code == 404
+
+    def test_an_unknown_project_returns_404_instead_of_all_libraries(self, client: TestClient, world: dict) -> None:
+        response = client.get(f"{BASE}/{world['shared']}/document-libraries", params={"project_id": UNKNOWN})
+
+        assert response.status_code == 404
+
+    def test_the_set_and_the_memberships_are_unchanged(
+        self, client: TestClient, world: dict, library_repository: DuckDBAssetRepository
+    ) -> None:
+        before = client.get(f"{BASE}/{world['shared']}").json()
+
+        client.get(f"{BASE}/{world['shared']}/document-libraries")
+
+        assert client.get(f"{BASE}/{world['shared']}").json() == before
+        assert all(library.document_set_ids == [world["shared"]] for library in library_repository.find_all())

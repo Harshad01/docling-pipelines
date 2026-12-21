@@ -15,6 +15,7 @@ from docpipe.api.auth.roles import Role
 from docpipe.api.dependencies import (
     get_data_card_service,
     get_derivative_resolver,
+    get_document_library_service,
     get_document_set_project_service,
     get_document_set_service,
     get_flow_service,
@@ -22,6 +23,8 @@ from docpipe.api.dependencies import (
 from docpipe.api.dto.data_card_dto import DataCardResponse, DataCardUpdateRequest
 from docpipe.api.dto.derivative_dto import DocumentSetDerivativesResponse
 from docpipe.api.dto.derivative_mapper import DerivativeMapper
+from docpipe.api.dto.document_library_dto import DocumentLibrary as DocumentLibraryResponse
+from docpipe.api.dto.document_library_mapper import DocumentLibraryMapper
 from docpipe.api.dto.document_set_dto import (
     DocumentSetCreateRequest,
     DocumentSetListResponse,
@@ -31,6 +34,8 @@ from docpipe.api.dto.document_set_dto import (
 )
 from docpipe.api.dto.error_dto import ErrorResponse
 from docpipe.api.dto.field_definitions import (
+    LIMIT_MAX,
+    LIMIT_MIN,
     OFFSET_MAX,
     OFFSET_MIN,
     UUID_LENGTH,
@@ -42,6 +47,9 @@ from docpipe.api.routes.document_set_utils import (
     table_to_preview_response,
 )
 from docpipe.core.assets.derivatives.domain.ports.derivative_resolver import DerivativeResolverPort
+from docpipe.core.assets.document_libraries.application.services.document_library_service import (
+    DocumentLibraryService,
+)
 from docpipe.core.assets.document_sets.application.services.data_card_service import DataCardService
 from docpipe.core.assets.document_sets.application.services.document_set_project_service import (
     DocumentSetProjectService,
@@ -93,6 +101,17 @@ OffsetQuery = Annotated[
     ),
 ]
 
+LibraryLimitQuery = Annotated[
+    int,
+    Query(
+        description="Maximum number of libraries to return",
+        ge=LIMIT_MIN,
+        le=LIMIT_MAX,
+        examples=[100],
+        json_schema_extra={"format": "int32"},
+    ),
+]
+
 ProjectIdQuery = Annotated[
     str | None,
     Query(
@@ -128,6 +147,7 @@ def get_pagination_params(
 # Dependency injection now handled in api/dependencies.py
 DocumentSetServiceDep = Annotated[DocumentSetService, Depends(get_document_set_service)]
 DocumentSetProjectServiceDep = Annotated[DocumentSetProjectService, Depends(get_document_set_project_service)]
+DocumentLibraryServiceDep = Annotated[DocumentLibraryService, Depends(get_document_library_service)]
 PaginationDep = Annotated[tuple[int, int], Depends(get_pagination_params)]
 DataCardServiceDep = Annotated[DataCardService, Depends(get_data_card_service)]
 FlowServiceDep = Annotated[FlowService, Depends(get_flow_service)]
@@ -557,3 +577,34 @@ async def get_document_set_derivatives(
     logger.debug("Resolving derivatives of document set: %s", document_set_id)
     derivative = derivative_resolver.get_for_document_set(document_set_id=document_set_id)
     return DerivativeMapper.to_response(derivative=derivative)
+
+
+@document_sets_router.get(
+    "/{document_set_id}/document-libraries",
+    response_model=list[DocumentLibraryResponse],
+    operation_id="list_document_set_libraries",
+    summary="List the document libraries that contain a document set",
+    responses={
+        200: {"description": "Libraries that contain the set. A set that is in no library returns an empty array."},
+        400: {"model": ErrorResponse, "description": "Validation error"},
+        404: {"model": ErrorResponse, "description": "Document set or project not found"},
+        500: {"model": ErrorResponse, "description": "Internal server error"},
+    },
+)
+async def list_document_set_libraries(
+    library_service: DocumentLibraryServiceDep,
+    document_set_id: DocumentSetIdPath,
+    project_id: ProjectIdQuery = None,
+    limit: LibraryLimitQuery = 100,
+    offset: OffsetQuery = 0,
+) -> list[DocumentLibraryResponse]:
+    """Return the libraries that contain a document set, in the shape of ``GET /document-libraries``.
+
+    With ``project_id``, only the libraries assigned to that project are returned. The filter runs before
+    ``limit`` and ``offset``. The document set itself is not changed.
+    """
+    logger.debug("Listing libraries of document set %s: project=%s", document_set_id, project_id)
+    libraries = library_service.list_libraries(
+        limit=limit, offset=offset, project_id=project_id, document_set_id=document_set_id
+    )
+    return [DocumentLibraryMapper.domain_to_response(domain=library) for library in libraries]
