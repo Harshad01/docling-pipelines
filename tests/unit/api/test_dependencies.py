@@ -24,6 +24,7 @@ from docpipe.api.dependencies import (
     get_job_stats_service,
     get_project_repository,
 )
+from docpipe.exceptions.docpipe_exceptions import ProjectNotFoundException
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -333,6 +334,17 @@ class TestGetDocumentLibraryService:
 
         mock_repo = MagicMock()
 
-        result = get_document_library_service(repository=mock_repo)
+        result = get_document_library_service(repository=mock_repo, project_repository=MagicMock())
 
         assert isinstance(result, DocumentLibraryService)
+
+    def test_the_injected_project_repository_checks_the_project_of_a_new_library(self):
+        project_repository = MagicMock()
+        project_repository.exists.return_value = False
+        library_repository = MagicMock()
+        service = get_document_library_service(repository=library_repository, project_repository=project_repository)
+
+        with pytest.raises(ProjectNotFoundException):
+            service.create_library(name="Support Library", project_id="99999999-9999-4999-8999-999999999999")
+
+        library_repository.save.assert_not_called()

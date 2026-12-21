@@ -268,16 +268,18 @@ def get_document_library_repository() -> AssetRepository[DocumentLibrary]:
 
 def get_document_library_service(
     repository: AssetRepository[DocumentLibrary] = Depends(get_document_library_repository),  # noqa: B008
+    project_repository: ProjectRepository = Depends(get_project_repository),  # noqa: B008
 ) -> DocumentLibraryService:
     """Dependency provider for document library service.
 
     Args:
         repository: Injected repository instance
+        project_repository: Injected project repository, used to check the project of a new library
 
     Returns:
-        DocumentLibraryService: Service instance with injected repository
+        DocumentLibraryService: Service instance with injected repositories
     """
-    return DocumentLibraryService(repository=repository)
+    return DocumentLibraryService(repository=repository, project_repository=project_repository)
 
 
 def get_derivative_resolver(

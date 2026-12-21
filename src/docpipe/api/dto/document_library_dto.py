@@ -12,8 +12,9 @@ Response DTOs:
 """
 
 import re
+from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 # ============================================================================
 # FIELD DEFINITIONS (moved from field_definitions.py
@@ -274,6 +275,14 @@ class DocumentLibraryPatch(BaseModel):
     original_size: int | None = original_size_field
     final_size: int | None = final_size_field
     tags: list[str] | None = tags_field
+
+    @model_validator(mode="before")
+    @classmethod
+    def reject_project_reassignment(cls, data: Any) -> Any:
+        """Refuse a body that names a project: a library keeps the project it was created in."""
+        if isinstance(data, dict) and "project_id" in data:
+            raise ValueError("Field 'project_id' cannot be changed after the library is created")
+        return data
 
     @field_validator("name")
     @classmethod

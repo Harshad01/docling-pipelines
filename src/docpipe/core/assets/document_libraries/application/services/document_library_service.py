@@ -10,7 +10,8 @@ from typing import TYPE_CHECKING, ClassVar
 from docpipe.core.assets.common.application.services.asset_service import AssetService
 from docpipe.core.assets.common.domain.ports.asset_repository import AssetRepository
 from docpipe.core.assets.document_libraries.domain.models.document_library import DocumentLibrary
-from docpipe.exceptions.docpipe_exceptions import DocpipeException
+from docpipe.core.projects.domain.ports.project_repository import ProjectRepository
+from docpipe.exceptions.docpipe_exceptions import DocpipeException, ProjectNotFoundException
 from docpipe.exceptions.error_codes import ErrorCode
 from docpipe.utils.infrastructure.logging import get_logger
 
@@ -57,16 +58,35 @@ class DocumentLibraryService(AssetService[DocumentLibrary]):
         *,
         repository: AssetRepository[DocumentLibrary],
         document_set_service: "DocumentSetService | None" = None,
+        project_repository: ProjectRepository | None = None,
     ):
         """Initialize the service with a document library repository.
 
         Args:
             repository: Repository implementation for persistence
             document_set_service: Optional document set service for relationship validation
+            project_repository: Optional project repository. Required only for requests that name a project.
         """
         super().__init__(repository=repository)
         self.document_set_service = document_set_service
+        self._project_repository = project_repository
         logger.debug("DocumentLibraryService initialized with repository: %s", type(repository).__name__)
+
+    def _require_project(self, *, project_id: str) -> None:
+        """Raise ProjectNotFoundException unless the project exists.
+
+        Raises:
+            DocpipeException: With status 500 when no project repository is configured, so a project
+                request never silently skips the check.
+        """
+        if self._project_repository is None:
+            raise DocpipeException(
+                "Project lookup is not configured for the document library service",
+                status_code=500,
+                error_code=ErrorCode.DOCUMENT_LIBRARY_STORAGE_ERROR,
+            )
+        if not self._project_repository.exists(project_id=project_id):
+            raise ProjectNotFoundException(project_id=project_id)
 
     def _validate_library_id(self, *, library_id: str) -> str:
         """Validate that library_id is not None, empty, or whitespace.
@@ -99,6 +119,7 @@ class DocumentLibraryService(AssetService[DocumentLibrary]):
         tags: list[str] | None = None,
         created_by: str | None = None,
         href: str | None = None,
+        project_id: str | None = None,
     ) -> DocumentLibrary:
         """Create and store a new document library.
 
@@ -114,11 +135,13 @@ class DocumentLibraryService(AssetService[DocumentLibrary]):
             tags: Optional list of tags
             created_by: Optional username of creator
             href: Optional hyperlink reference
+            project_id: Optional ID of an existing project to create the library in
 
         Returns:
             The created library with generated metadata
 
         Raises:
+            ProjectNotFoundException: If project_id names a project that does not exist
             DocumentLibraryAlreadyExistsException: If library with same name exists
             DocumentLibraryInvalidDataException: If validation fails
             DocumentLibraryStorageException: If storage operation fails
@@ -143,7 +166,11 @@ class DocumentLibraryService(AssetService[DocumentLibrary]):
                 tags=tags or [],
                 created_by=created_by,
                 href=href,
+                project_id=project_id,
             )
+
+            if project_id is not None:
+                self._require_project(project_id=project_id)
 
             logger.info("Creating library with name: %s", library.name)
 

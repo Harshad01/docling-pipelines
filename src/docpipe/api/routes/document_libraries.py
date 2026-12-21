@@ -191,13 +191,15 @@ DerivativeResolverDep = Annotated[DerivativeResolverPort, Depends(get_derivative
     - `original_size` (optional): Input size in bytes (non-negative integer)
     - `final_size` (optional): Processed size in bytes (non-negative integer)
     - `tags` (optional): List of tags (no limit on count or individual tag length)
+    - `project_id` (optional): UUID of an existing project to create the library in. Omit it for a library without a project.
 
     **Response:**
     - Returns the created library with generated metadata (library_id, created_at, updated_at)
     - Initial metrics are set to zero (total_document_sets, total_documents, total_size_bytes)
 
     **Error Responses:**
-    - `400 Bad Request`: Invalid input data or validation failure
+    - `400 Bad Request`: Invalid input data, malformed `project_id` or validation failure
+    - `404 Not Found`: `project_id` names a project that does not exist
     - `409 Conflict`: Library with the same name already exists
     - `500 Internal Server Error`: Database or storage error
     """,
@@ -208,6 +210,10 @@ DerivativeResolverDep = Annotated[DerivativeResolverPort, Depends(get_derivative
         },
         400: {
             "description": "Invalid request data",
+            "model": ErrorResponse,
+        },
+        404: {
+            "description": "Project not found",
             "model": ErrorResponse,
         },
         409: {
@@ -250,6 +256,7 @@ def create_library(
         original_size=library.original_size,
         final_size=library.final_size,
         tags=library.tags or [],
+        project_id=library.project_id,
     )
 
     # Convert to response DTO
@@ -405,7 +412,8 @@ def list_libraries(
     Update specific fields of an existing document library.
 
     Only provided fields will be updated. Protected fields (library_id, created_at, document_set_ids)
-    cannot be modified.
+    cannot be modified. The project of a library is fixed at creation: a body that contains `project_id`
+    is rejected with 400.
 
     **Path Parameters:**
     - `library_id` (required): UUID of the library to update
