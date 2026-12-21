@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: The Docling-pipeline Contributors
+# SPDX-License-Identifier: MIT
+
 """Unit tests for document sets API routes."""
 
 from datetime import UTC, datetime
@@ -10,7 +13,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.testclient import TestClient
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from docpipe.api.dependencies import get_document_set_service
+from docpipe.api.dependencies import get_document_set_project_service, get_document_set_service
 from docpipe.api.middleware.error_handler import (
     docpipe_exception_handler,
     generic_exception_handler,
@@ -19,6 +22,9 @@ from docpipe.api.middleware.error_handler import (
 )
 from docpipe.api.routes.document_sets import document_sets_router
 from docpipe.core.assets.common.domain.models.attachment_ref import AttachmentRef
+from docpipe.core.assets.document_sets.application.services.document_set_project_service import (
+    DocumentSetProjectService,
+)
 from docpipe.core.assets.document_sets.application.services.document_set_service import DocumentSetService
 from docpipe.core.assets.document_sets.domain.models.document_set import DocumentSet
 from docpipe.exceptions.docpipe_exceptions import AssetNotFoundException, DocpipeException
@@ -61,6 +67,7 @@ def mock_service():
 @pytest.fixture
 def override_service(app, mock_service):
     app.dependency_overrides[get_document_set_service] = lambda: mock_service
+    app.dependency_overrides[get_document_set_project_service] = lambda: Mock(spec=DocumentSetProjectService)
     yield mock_service
     app.dependency_overrides.clear()
 

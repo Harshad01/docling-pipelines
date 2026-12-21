@@ -8,44 +8,15 @@ import { routes as projectsRoutes } from '../../../server/controllers/projects-c
 import { routes as validationRoutes } from '../../../server/controllers/validation-controller';
 import { routes as operatorRoutes } from '../../../server/controllers/operator-controller';
 import { routes as documentClassRoutes } from '../../../server/controllers/document-class-controller';
-
-
-type Handler = (req: unknown, res: unknown) => Promise<unknown> | unknown;
-type Verb = 'get' | 'post' | 'put' | 'patch' | 'delete';
-
-const collectHandlers = (register: (router: never) => void): Map<string, Handler> => {
-  const handlers = new Map<string, Handler>();
-  const router = {} as Record<Verb, (path: string, handler: Handler) => void>;
-  (['get', 'post', 'put', 'patch', 'delete'] as Verb[]).forEach((verb) => {
-    router[verb] = (path, handler) => {
-      handlers.set(`${verb.toUpperCase()} ${path}`, handler);
-    };
-  });
-  register(router as never);
-  return handlers;
-};
-
-const makeRes = () => {
-  const res = {
-    statusCode: 200,
-    body: undefined as unknown,
-    headers: {} as Record<string, string>,
-    status: vi.fn((code: number) => {
-      res.statusCode = code;
-      return res;
-    }),
-    json: vi.fn((body: unknown) => {
-      res.body = body;
-      return res;
-    }),
-    send: vi.fn(() => res),
-    setHeader: vi.fn((name: string, value: string) => {
-      res.headers[name] = value;
-    }),
-    destroy: vi.fn(),
-  };
-  return res;
-};
+import { routes as documentLibraryRoutes } from '../../../server/controllers/document-library-controller';
+import { routes as documentSetRoutes } from '../../../server/controllers/document-set-controller';
+import { routes as retrievalAgentRoutes } from '../../../server/controllers/retrieval-agent-controller';
+import {
+  collectHandlers,
+  makeReq as makeBaseReq,
+  makeRes,
+  type HttpVerb,
+} from '../../utils/bffControllerHarness';
 
 const BROWSER_HEADERS = {
   cookie: 'docpipe_access_token=abc',
@@ -56,13 +27,14 @@ const BROWSER_HEADERS = {
   'x-forwarded-proto': 'https',
 };
 
-const makeReq = (overrides: Record<string, unknown> = {}) => ({
-  headers: BROWSER_HEADERS,
-  params: { flowId: 'f1', projectId: 'p1', jobRunId: 'r1', provider: 'ollama' },
-  query: { flow_ids: 'f1,f2', name: 'x' },
-  body: { name: 'new-name' },
-  ...overrides,
-});
+const makeReq = (overrides: Record<string, unknown> = {}) =>
+  makeBaseReq({
+    headers: BROWSER_HEADERS,
+    params: { flowId: 'f1', projectId: 'p1', jobRunId: 'r1', provider: 'ollama', libraryId: 'lib-1', documentSetId: 'set-1', query_id: 'q-1' },
+    query: { flow_ids: 'f1,f2', name: 'x', document_sets_ids: 'set-1,set-2' },
+    body: { name: 'new-name' },
+    ...overrides,
+  });
 
 const expectForwarded = (headers: Record<string, string>) => {
   expect(headers.Cookie).toBe('docpipe_access_token=abc');
@@ -81,7 +53,7 @@ const upstreamHeaders = (mock: ReturnType<typeof vi.fn>, index = 0): Record<stri
 
 const okResponse = { status: 200, data: { definition: { pipelines: [] } } };
 
-const CASES: Array<{ name: string; register: (router: never) => void; key: string; method: Verb }> = [
+const CASES: Array<{ name: string; register: (router: never) => void; key: string; method: HttpVerb }> = [
   { name: 'flows create', register: flowRoutes, key: 'POST /flows', method: 'post' },
   { name: 'flows get', register: flowRoutes, key: 'GET /flows/:flowId', method: 'get' },
   { name: 'flows list', register: flowRoutes, key: 'GET /flows', method: 'get' },
@@ -106,6 +78,18 @@ const CASES: Array<{ name: string; register: (router: never) => void; key: strin
   { name: 'operator enrich', register: operatorRoutes, key: 'POST /enrichFlowFeatures', method: 'post' },
   { name: 'provider models (inline Accept)', register: operatorRoutes, key: 'GET /providers/:provider/models', method: 'get' },
   { name: 'document classes (inline Accept)', register: documentClassRoutes, key: 'GET /documentClasses', method: 'get' },
+  { name: 'document libraries list', register: documentLibraryRoutes, key: 'GET /document-libraries', method: 'get' },
+  { name: 'document libraries get', register: documentLibraryRoutes, key: 'GET /document-libraries/:libraryId', method: 'get' },
+  { name: 'document library sets list', register: documentLibraryRoutes, key: 'GET /document-libraries/:libraryId/document-sets', method: 'get' },
+  { name: 'document library sets put', register: documentLibraryRoutes, key: 'PUT /document-libraries/:libraryId/document-sets', method: 'put' },
+  { name: 'document library sets delete', register: documentLibraryRoutes, key: 'DELETE /document-libraries/:libraryId/document-sets', method: 'delete' },
+  { name: 'document sets list', register: documentSetRoutes, key: 'GET /document-sets', method: 'get' },
+  { name: 'document sets get', register: documentSetRoutes, key: 'GET /document-sets/:documentSetId', method: 'get' },
+  { name: 'document sets data card', register: documentSetRoutes, key: 'GET /document-sets/:documentSetId/data-card', method: 'get' },
+  { name: 'document sets derivatives', register: documentSetRoutes, key: 'GET /document-sets/:documentSetId/derivatives', method: 'get' },
+  { name: 'document sets libraries', register: documentSetRoutes, key: 'GET /document-sets/:documentSetId/document-libraries', method: 'get' },
+  { name: 'retrieval agent submit', register: retrievalAgentRoutes, key: 'POST /retrieval/agent/search', method: 'post' },
+  { name: 'retrieval agent poll', register: retrievalAgentRoutes, key: 'GET /retrieval/agent/search/result/:query_id', method: 'get' },
 ];
 
 describe('BFF header forwarding', () => {

@@ -1,0 +1,49 @@
+@use '@carbon/react/scss/spacing' as *;
+@use '@carbon/react/scss/type' as *;
+@use '@carbon/react/scss/theme' as *;
+@use '../../DocumentAssets/section' as *;
+
+.section {
+  margin-top: $spacing-07;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: $spacing-03;
+  margin-bottom: $spacing-04;
+}
+
+.heading {
+  @include type-style('heading-03');
+  color: $text-primary;
+  margin: 0;
+}
+
+.libraryLink {
+  @include asset-link;
+}
+
+.mutedText {
+  @include asset-muted;
+}
+
+.notice {
+  @include asset-notice;
+}
+
+.emptyState {
+  align-items: flex-start;
+  text-align: left;
+  padding: $spacing-05 0;
+}
+
+.paginationBar {
+  display: flex;
+  justify-content: flex-end;
+  padding: $spacing-03 $spacing-04;
+  background-color: $layer-01;
+  border-top: 1px solid $border-subtle-01;
+}

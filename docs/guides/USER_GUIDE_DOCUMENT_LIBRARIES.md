@@ -9,6 +9,7 @@ Document Libraries provide a way to organize and manage collections of Document 
 ### Document Library
 A Document Library is a named collection that contains references to multiple Document Sets. It stores:
 - **Metadata**: Name, description, tags, timestamps
+- **Project**: An optional `project_id` that ties the library to one project
 - **Relationships**: References to Document Set IDs (many-to-many)
 - **Aggregate Metrics**: Computed statistics from associated Document Sets
 
@@ -18,6 +19,15 @@ A Document Library is a named collection that contains references to multiple Do
 - **One-to-Many**: A Document Library can contain multiple Document Sets
 - **Many-to-Many**: A Document Set can belong to multiple Document Libraries
 - **Reference-Based**: Libraries store Document Set IDs, not copies of data
+
+### Projects and compatibility
+A library can belong to a project. Set `project_id` when you create it; the project must exist. The assignment is
+fixed: `PATCH` rejects `project_id`. A library created without it has `project_id: null`, is unassigned, and works
+exactly as before, so existing libraries need no migration.
+
+A document set has no project field of its own. It belongs to the project of the flows that its data card records as
+producers, found through each flow's project. A set whose producer flow is deleted, or that has no recorded run,
+belongs to no project. Deleting a project does not delete or reassign its libraries or sets.
 
 ### Storage Architecture
 Document Libraries use the same generic asset storage as Document Sets and Flows:
@@ -81,7 +91,8 @@ All Document Library endpoints are under: `/api/v1/document-libraries`
 {
   "name": "Financial Documents Q1 2024",
   "description": "Collection of financial documents for Q1 2024 analysis",
-  "tags": ["finance", "q1-2024", "reports"]
+  "tags": ["finance", "q1-2024", "reports"],
+  "project_id": "7c1f6c0e-5b0e-4c1b-9d8e-2a6f3b9e4d10"
 }
 ```
 
@@ -89,6 +100,8 @@ All Document Library endpoints are under: `/api/v1/document-libraries`
 - `name`: Required, 3-128 characters, must start with a letter, alphanumeric with spaces/underscores only (NO hyphens)
 - `description`: Optional, max 2000 characters
 - `tags`: Optional, no limit on count or individual tag length
+- `project_id`: Optional UUID of an existing project. A malformed value returns 400 and an unknown project returns 404.
+  The name stays unique across all projects.
 
 **Response** (201 Created):
 ```json
@@ -96,15 +109,14 @@ All Document Library endpoints are under: `/api/v1/document-libraries`
   "library_id": "550e8400-e29b-41d4-a716-446655440000",
   "name": "Financial Documents Q1 2024",
   "description": "Collection of financial documents for Q1 2024 analysis",
+  "purpose": null,
+  "original_size": null,
+  "final_size": null,
   "tags": ["finance", "q1-2024", "reports"],
+  "created_by": null,
+  "href": null,
   "document_set_ids": [],
-  "aggregate_metrics": {
-    "total_document_sets": 0,
-    "total_documents": 0,
-    "total_size_bytes": 0
-  },
-  "created_at": "2024-01-15T10:30:00Z",
-  "updated_at": "2024-01-15T10:30:00Z"
+  "project_id": "7c1f6c0e-5b0e-4c1b-9d8e-2a6f3b9e4d10"
 }
 ```
 
@@ -137,7 +149,9 @@ curl -X POST "http://localhost:8000/api/v1/document-libraries" \
     "reports"
   ],
   "created_by": null,
-  "href": null
+  "href": null,
+  "document_set_ids": [],
+  "project_id": null
 }
 ```
 
@@ -150,14 +164,16 @@ curl -X GET "http://localhost:8000/api/v1/document-libraries/550e8400-e29b-41d4-
 **Endpoint**: `PATCH /api/v1/document-libraries/{library_id}`
 
 **Request Body**:
-- `name` (required): Library name (3-128 characters, must start with letter, can only contain letters/digits/spaces/underscores)
+- `name` (optional): Library name (3-128 characters, must start with letter, can only contain letters/digits/spaces/underscores)
 - `description` (optional): Updated description
 - `purpose` (optional): Updated purpose
 - `original_size` (optional): Updated original size
 - `final_size` (optional): Updated final size
 - `tags` (optional): Updated tags list
 
-**Note:** Name field is currently required even for PATCH operations. Name cannot contain hyphens or special characters.
+**Note:** Send only the fields to change. Name cannot contain hyphens or special characters.
+The request must not contain `project_id`: a library never changes project, and any `project_id` key, including
+`null`, returns 400.
 
 ```json
 {
@@ -200,6 +216,11 @@ curl -X DELETE "http://localhost:8000/api/v1/document-libraries/550e8400-e29b-41
 
 **Response** (204 No Content): Document sets added successfully
 
+**Project rule**: A library that belongs to a project accepts only document sets produced in that project. Every
+requested set is checked before any set is added. If one was produced elsewhere, or has no project, the call returns
+400 that names it and the library is unchanged. An unknown set returns 404. A library without a project accepts any
+document set.
+
 **Example using curl**:
 ```bash
 curl -X PUT "http://localhost:8000/api/v1/document-libraries/550e8400-e29b-41d4-a716-446655440000/document-sets?document_sets_ids=abc123,def456,ghi789"
@@ -226,6 +247,12 @@ curl -X DELETE "http://localhost:8000/api/v1/document-libraries/550e8400-e29b-41
 **Query Parameters**:
 - `offset`: Number of records to skip (default: 0)
 - `limit`: Maximum number of records to return (default: 100)
+- `project_id`: Optional project UUID. Returns only libraries assigned to that project. Unassigned libraries are
+  left out.
+- `document_set_id`: Optional document set UUID. Returns only libraries that contain that set.
+
+The two filters combine with AND and run before `offset` and `limit`. The response stays a plain array. A malformed
+filter returns 400, and an unknown project or set returns 404 instead of the unfiltered list.
 
 **Response** (200 OK):
 ```json
@@ -243,7 +270,9 @@ curl -X DELETE "http://localhost:8000/api/v1/document-libraries/550e8400-e29b-41
       "reports"
     ],
     "created_by": null,
-    "href": null
+    "href": null,
+    "document_set_ids": [],
+    "project_id": null
   },
   {
     "library_id": "81cea322-ae1b-4142-8f27-e06ff39e211a",
@@ -258,7 +287,9 @@ curl -X DELETE "http://localhost:8000/api/v1/document-libraries/550e8400-e29b-41
       "reports"
     ],
     "created_by": null,
-    "href": null
+    "href": null,
+    "document_set_ids": ["f824b653-45af-45a6-9336-341c6aeb2d8a"],
+    "project_id": "7c1f6c0e-5b0e-4c1b-9d8e-2a6f3b9e4d10"
   }
 ]
 ```
@@ -266,6 +297,9 @@ curl -X DELETE "http://localhost:8000/api/v1/document-libraries/550e8400-e29b-41
 **Example using curl**:
 ```bash
 curl -X GET "http://localhost:8000/api/v1/document-libraries?offset=0&limit=10"
+
+# Libraries of one project that contain one document set
+curl -X GET "http://localhost:8000/api/v1/document-libraries?project_id=7c1f6c0e-5b0e-4c1b-9d8e-2a6f3b9e4d10&document_set_id=f824b653-45af-45a6-9336-341c6aeb2d8a"
 ```
 
 #### 8. List Document Sets in a Library
@@ -310,6 +344,72 @@ curl -X GET "http://localhost:8000/api/v1/document-libraries?offset=0&limit=10"
 ```bash
 curl -X GET "http://localhost:8000/api/v1/document-libraries/550e8400-e29b-41d4-a716-446655440000/document-sets"
 ```
+
+#### 9. List the Libraries That Contain a Document Set
+**Endpoint**: `GET /api/v1/document-sets/{document_set_id}/document-libraries`
+
+**Query Parameters**:
+- `project_id`: Optional project UUID. Returns only the libraries assigned to that project.
+- `limit`: Maximum number of libraries to return (1 to 100, default: 100)
+- `offset`: Number of libraries to skip (default: 0)
+
+**Response** (200 OK): The same array of library objects as
+[List All Document Libraries](#7-list-all-document-libraries). A set that no library contains returns `[]`. A
+malformed ID or an out-of-range `limit` or `offset` returns 400, and an unknown set or project returns 404.
+The call does not change the set or any library.
+
+**Example using curl**:
+```bash
+curl -X GET "http://localhost:8000/api/v1/document-sets/f824b653-45af-45a6-9336-341c6aeb2d8a/document-libraries"
+```
+
+To list the document sets of one project, call `GET /api/v1/document-sets?project_id=<project_id>`. The filter runs
+before `limit` and `offset`, and an unknown project returns 404.
+
+## BFF Proxy Mappings
+
+The frontend BFF exposes the document asset and interim retrieval-agent routes under `/api` and proxies them to the
+REST API without adding `/api/v1` to retrieval-agent paths:
+
+| BFF route | Backend route | Notes |
+|---|---|---|
+| `GET /api/document-libraries` | `GET /api/v1/document-libraries` | Preserves `project_id`, `document_set_id`, `limit`, `offset` |
+| `GET /api/document-libraries/:libraryId` | `GET /api/v1/document-libraries/:libraryId` | Library detail |
+| `GET /api/document-libraries/:libraryId/document-sets` | `GET /api/v1/document-libraries/:libraryId/document-sets` | Returns `{ document_sets }` |
+| `PUT /api/document-libraries/:libraryId/document-sets` | `PUT /api/v1/document-libraries/:libraryId/document-sets` | Preserves `document_sets_ids` and `204` with empty body |
+| `DELETE /api/document-libraries/:libraryId/document-sets` | `DELETE /api/v1/document-libraries/:libraryId/document-sets` | Preserves `document_sets_ids` and backend status with empty body |
+| `GET /api/document-sets` | `GET /api/v1/document-sets` | Preserves `project_id`, `limit`, `offset` |
+| `GET /api/document-sets/:documentSetId` | `GET /api/v1/document-sets/:documentSetId` | Set detail |
+| `GET /api/document-sets/:documentSetId/data-card` | `GET /api/v1/document-sets/:documentSetId/data-card` | Nested data card |
+| `GET /api/document-sets/:documentSetId/derivatives` | `GET /api/v1/document-sets/:documentSetId/derivatives` | Flat vector/graph derivatives |
+| `GET /api/document-sets/:documentSetId/document-libraries` | `GET /api/v1/document-sets/:documentSetId/document-libraries` | Preserves `project_id`, `limit`, `offset` |
+| `POST /api/retrieval/agent/search` | `POST /v2/retrieval/agent/search` | Preserves backend status including `202` |
+| `GET /api/retrieval/agent/search/result/:query_id` | `GET /v2/retrieval/agent/search/result/:query_id` | Preserves pending `202` and terminal responses |
+
+Every route reuses the shared request-based header allowlist in `frontend/server/constants/http-headers.ts`.
+When present on the incoming browser request, `Cookie`, `Authorization`, `X-Requested-With`, and
+`X-Transaction-ID` are forwarded per request without mutating shared default headers or substituting a service
+identity; `X-Forwarded-For` and `X-Forwarded-Proto` are excluded. Requests without session cookies or bearer tokens
+pass through without added credentials so local single-user mode and backend `401` enforcement both work unchanged.
+For retrieval-agent routes, proxy and API-client error logs record only the HTTP method, route template, status, and
+a fixed safe message, omitting request/response payloads, query or answer text, evidence, cookies, and tokens.
+
+## Web UI Pages
+
+The web UI exposes project-scoped document library and document-set views under `/ui`:
+
+- **Project detail** (`/ui/projects/:project_id`): lists project-assigned libraries in the **Document libraries** section with refresh and pagination.
+- **Document library** (`/ui/document-libraries/:library_id?project_id=:project_id`): provides read-only details and membership controls on **Overview** (**Add document sets** and **Remove**), and single-session retrieval-agent querying on **Chat**.
+- **Document set** (`/ui/document-sets/:document_set_id`, with optional `?project_id=:project_id`): shows read-only provenance, **Outputs** (vector and graph stores with returned `connection` labels and `retrievable` status), descriptive data-card fields, three-state ACL state, and containing libraries.
+
+Chat behavior and limits:
+
+- **Independent questions**: each request sends only `document_library_id` and `query`. Earlier turns remain visible in memory during the current session but are not sent as conversation history.
+- **Session scope**: one in-memory session per signed-in user and library, with at most one pending question at a time and no browser persistence.
+- **Local polling stop semantics**: leaving **Chat**, starting a **New session**, signing out, changing identity, changing libraries, or reloading aborts local polling, clears the session, and discards late responses. It does not cancel server-side execution that is already running.
+- **Safe evidence and retries**: **Sources** separates **Vector results** and **Graph evidence**, leaves null pages as unavailable, renders unsafe markup or non-`http(s)` URLs as inert text, and retries only on an explicit user click.
+
+Excluded from the UI: document browsing, graph browsing, library creation or editing, editing data-card fields or ACL flags, persistent conversation history, bubble charts, lineage visualization, version history, comments, and tag editing. See the [Docpipe UI User Guide](./UI_USER_GUIDE.md#document-libraries) for page-by-page usage.
 
 ## Python Client Example
 
@@ -555,7 +655,8 @@ CREATE TABLE document_libraries (
   "tags": ["tag1", "tag2"],
   "created_by": "user@example.com",
   "href": "https://...",
-  "document_set_ids": ["docset-uuid-1", "docset-uuid-2"]
+  "document_set_ids": ["docset-uuid-1", "docset-uuid-2"],
+  "project_id": "project-uuid or null"
 }
 ```
 

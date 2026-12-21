@@ -31,6 +31,14 @@ describe('ROUTES', () => {
   it('FLOW_RUN_DETAILS contains :run_id', () => {
     expect(ROUTES.FLOW_RUN_DETAILS).toContain(':run_id');
   });
+
+  it('DOCUMENT_LIBRARY_DETAIL uses :library_id', () => {
+    expect(ROUTES.DOCUMENT_LIBRARY_DETAIL).toBe('/document-libraries/:library_id');
+  });
+
+  it('DOCUMENT_SET_DETAIL uses :document_set_id', () => {
+    expect(ROUTES.DOCUMENT_SET_DETAIL).toBe('/document-sets/:document_set_id');
+  });
 });
 
 // ── generateRoute helpers ─────────────────────────────────────────────────────
@@ -58,6 +66,20 @@ describe('generateRoute', () => {
   it('flowDetail without projectId still produces a valid URL', () => {
     const url = generateRoute.flowDetail('flow-2', '');
     expect(url).toContain('/flows/flow-2');
+  });
+
+  it('documentLibrary encodes ids and appends optional project_id', () => {
+    expect(generateRoute.documentLibrary('lib/1', 'proj 1')).toBe(
+      '/document-libraries/lib%2F1?project_id=proj%201'
+    );
+    expect(generateRoute.documentLibrary('lib-1')).toBe('/document-libraries/lib-1');
+  });
+
+  it('documentSet encodes ids and appends optional project_id', () => {
+    expect(generateRoute.documentSet('set/1', 'proj 1')).toBe(
+      '/document-sets/set%2F1?project_id=proj%201'
+    );
+    expect(generateRoute.documentSet('set-1')).toBe('/document-sets/set-1');
   });
 });
 

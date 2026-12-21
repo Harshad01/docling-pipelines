@@ -1,0 +1,136 @@
+{
+  "purpose": "Support knowledge base",
+  "summary": "Published support articles and runbooks.",
+  "curator": {"id": "jane.doe", "type": "user"},
+  "language": "en",
+  "collection_criteria": null,
+  "propagate_source_acls": false,
+  "flows": [
+    {
+      "type": "docpipe_flow",
+      "details": {
+        "id": "5d0c1f4a-1c6e-4a54-9d0c-6f1f6f0f9a11",
+        "name": "support-ingest",
+        "jobs": [
+          {
+            "id": "job-1",
+            "name": null,
+            "documents": {
+              "input_count": 120,
+              "processed_count": 118,
+              "input_size": null,
+              "processed_size": 4096
+            },
+            "runs": [
+              {
+                "id": "run-1",
+                "executed_at": "2026-04-01T11:00:00Z",
+                "duration": 42,
+                "operators": [
+                  {
+                    "type": "ingest_source",
+                    "node_id": "node_ingest",
+                    "name": "Ingest",
+                    "sources": [{"input": "s3", "name": "support-bucket", "paths": ["articles/"]}],
+                    "embeddings": [],
+                    "chunk_details": null,
+                    "derivative_store": null,
+                    "extraction": null
+                  },
+                  {
+                    "type": "chunker",
+                    "node_id": "node_chunk",
+                    "name": "Chunk",
+                    "sources": [],
+                    "embeddings": [],
+                    "chunk_details": {"type": "hybrid", "size": 512},
+                    "derivative_store": null,
+                    "extraction": null
+                  },
+                  {
+                    "type": "embeddings",
+                    "node_id": "node_embed",
+                    "name": "Embed",
+                    "sources": [],
+                    "embeddings": [
+                      {
+                        "type": "dense",
+                        "provider": "watsonx",
+                        "model_id": "ibm/slate-125m-english-rtrvr",
+                        "feature": "embeddings",
+                        "dimension_size": 768
+                      }
+                    ],
+                    "chunk_details": null,
+                    "derivative_store": null,
+                    "extraction": null
+                  },
+                  {
+                    "type": "vectordb",
+                    "node_id": "node_vector",
+                    "name": "Vectors",
+                    "sources": [],
+                    "embeddings": [],
+                    "chunk_details": null,
+                    "derivative_store": {
+                      "name": "opensearch",
+                      "path": "support_v1",
+                      "connection": null,
+                      "add_sparse_vector": false,
+                      "feature_mappings": null,
+                      "resolution": null,
+                      "retrievable": null,
+                      "producing_extraction_node_ids": []
+                    },
+                    "extraction": null
+                  },
+                  {
+                    "type": "knowledge_graph_extraction",
+                    "node_id": "node_extract",
+                    "name": "Extract",
+                    "sources": [],
+                    "embeddings": [],
+                    "chunk_details": null,
+                    "derivative_store": null,
+                    "extraction": {
+                      "provider": "watsonx",
+                      "model_id": "ibm/granite-3-8b-instruct",
+                      "sources": ["structure", "open_llm"]
+                    }
+                  },
+                  {
+                    "type": "graph_store",
+                    "node_id": "node_graph",
+                    "name": "Graph",
+                    "sources": [],
+                    "embeddings": [],
+                    "chunk_details": null,
+                    "derivative_store": {
+                      "name": "neo4j",
+                      "path": "contracts",
+                      "connection": "neo4j-prod",
+                      "add_sparse_vector": null,
+                      "feature_mappings": null,
+                      "resolution": {
+                        "strategy": "contextual",
+                        "merge_above": 0.88,
+                        "embedding": {"provider": "watsonx", "model_id": "ibm/slate-30m-english-rtrvr"}
+                      },
+                      "retrievable": true,
+                      "producing_extraction_node_ids": ["node_extract"]
+                    },
+                    "extraction": null
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "type": "docpipe_flow",
+      "details": {"id": "inline-support-flow", "name": "inline-support-flow", "jobs": []}
+    }
+  ]
+}
