@@ -5,6 +5,7 @@ import { InlineLoading, InlineNotification, Tag } from '@carbon/react';
 import { Renew } from '@carbon/icons-react';
 import { ErrorEmptyState, NotFoundEmptyState } from '@carbon/ibm-products';
 import { PageLayout } from '@/components';
+import { DocumentSetDataCard, DocumentSetProvenance } from '@/components/DocumentSet';
 import { useAppDispatch, useAppSelector, useTheme } from '@/hooks';
 import { makeSelectProject } from '@/selectors';
 import { getFlow, getProject } from '@/services/api';
@@ -305,7 +306,19 @@ export function DocumentSet(): React.JSX.Element {
           )}
         </div>
 
-        <div className={styles.contentZone} />
+        <div className={styles.contentZone}>
+          <DocumentSetProvenance
+            card={cardData}
+            flowResolutions={producerResolution.forCardKey === cardKey ? producerResolution.flows : {}}
+          />
+          <DocumentSetDataCard
+            card={cardData}
+            loading={!dataCardState || dataCardState.status === 'idle' || dataCardState.status === 'loading'}
+            absent={isCardAbsent}
+            error={hasCardAssociationError ? dataCardState.error : null}
+            onRetry={() => { void dispatch(fetchDataCard({ documentSetId })); }}
+          />
+        </div>
       </div>
     </PageLayout>
   );

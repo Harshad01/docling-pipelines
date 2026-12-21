@@ -1,0 +1,124 @@
+@use '@carbon/react/scss/spacing' as *;
+@use '@carbon/react/scss/type' as *;
+@use '@carbon/react/scss/theme' as *;
+
+.section {
+  background-color: $layer-01;
+  border: 1px solid $border-subtle-01;
+  padding: $spacing-05;
+}
+
+.heading {
+  @include type-style('heading-03');
+  color: $text-primary;
+  margin: 0 0 $spacing-04;
+}
+
+.flowList {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-05;
+}
+
+.flowCard {
+  background-color: $layer-02;
+  border: 1px solid $border-subtle-01;
+  padding: $spacing-05;
+}
+
+.flowHeader {
+  display: flex;
+  align-items: center;
+  gap: $spacing-03;
+  flex-wrap: wrap;
+  margin-bottom: $spacing-04;
+}
+
+.flowTitle {
+  @include type-style('heading-02');
+  color: $text-primary;
+  margin: 0;
+}
+
+.metaRow {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  gap: $spacing-04;
+  margin: 0 0 $spacing-04;
+}
+
+.metaItem {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-01;
+}
+
+.term {
+  @include type-style('label-01');
+  color: $text-secondary;
+}
+
+.value {
+  @include type-style('body-compact-01');
+  color: $text-primary;
+  margin: 0;
+}
+
+.muted {
+  @include type-style('body-compact-01');
+  color: $text-secondary;
+  margin: 0;
+}
+
+.runList {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-04;
+}
+
+.runCard {
+  border-top: 1px solid $border-subtle-01;
+  padding-top: $spacing-04;
+}
+
+.runHeader {
+  display: flex;
+  align-items: center;
+  gap: $spacing-03;
+  margin-bottom: $spacing-03;
+  flex-wrap: wrap;
+}
+
+.subHeading {
+  @include type-style('label-01');
+  color: $text-secondary;
+  margin: $spacing-03 0 $spacing-02;
+}
+
+.plainList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-02;
+}
+
+.listItem {
+  @include type-style('body-compact-01');
+  color: $text-primary;
+}
+
+.link {
+  color: $link-primary;
+  text-decoration: none;
+
+  &:hover {
+    text-decoration: underline;
+  }
+
+  &:focus-visible {
+    outline: $spacing-01 solid $focus;
+    outline-offset: $spacing-01;
+  }
+}

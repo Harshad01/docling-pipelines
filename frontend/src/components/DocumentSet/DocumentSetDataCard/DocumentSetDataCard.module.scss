@@ -1,0 +1,53 @@
+@use '@carbon/react/scss/spacing' as *;
+@use '@carbon/react/scss/type' as *;
+@use '@carbon/react/scss/theme' as *;
+
+.section {
+  background-color: $layer-01;
+  border: 1px solid $border-subtle-01;
+  padding: $spacing-05;
+}
+
+.heading {
+  @include type-style('heading-03');
+  color: $text-primary;
+  margin: 0 0 $spacing-04;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: $spacing-05;
+  margin: 0;
+}
+
+.item {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-01;
+}
+
+.term {
+  @include type-style('label-01');
+  color: $text-secondary;
+}
+
+.value {
+  @include type-style('body-01');
+  color: $text-primary;
+  margin: 0;
+}
+
+.muted {
+  color: $text-secondary;
+}
+
+.aclHint {
+  @include type-style('label-01');
+  color: $text-secondary;
+  margin: $spacing-02 0 0;
+}
+
+.notice {
+  margin-bottom: $spacing-04;
+}
