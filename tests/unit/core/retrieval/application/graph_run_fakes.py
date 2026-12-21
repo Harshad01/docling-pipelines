@@ -191,13 +191,15 @@ class GraphWorld:
         (self.handle,) = initialization.handles.graph_ids()
         self.ledger = GraphLedger()
         reserved = frozenset({LOCAL_PRINCIPAL})
+        self.verifier = AttachmentChunkBinding(caller=CALLER, reader=self.store, reserved_principals=reserved)
+        self.assembly = EvidenceAssemblyService(
+            recovery=SourceRecoveryService(caller=CALLER, reader=self.store, reserved_principals=reserved)
+        )
         self.executor = GraphCallExecutor(
             handles=self.handles,
             resolver=self.target_resolver,
-            verifier=AttachmentChunkBinding(caller=CALLER, reader=self.store, reserved_principals=reserved),
-            assembly=EvidenceAssemblyService(
-                recovery=SourceRecoveryService(caller=CALLER, reader=self.store, reserved_principals=reserved)
-            ),
+            verifier=self.verifier,
+            assembly=self.assembly,
             ledger=self.ledger,
             library_id=LIBRARY,
             caller=CALLER,
