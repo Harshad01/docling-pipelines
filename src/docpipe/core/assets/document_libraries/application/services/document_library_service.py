@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: The Docling-pipeline Contributors
+# SPDX-License-Identifier: MIT
+
 """Application service for document library management operations.
 
 Provides CRUD operations for document libraries with validation, filtering, and pagination.
@@ -549,13 +552,12 @@ class DocumentLibraryService(AssetService[DocumentLibrary]):
                 library.add_document_set(document_set_id=document_set_id)
                 succeeded.append(document_set_id)
             except Exception as e:
-                logger.error(
+                logger.exception(
                     "Failed to add document set %s to library %s. Succeeded: %d/%d",
                     document_set_id,
                     library_id,
                     len(succeeded),
                     len(document_set_ids),
-                    exc_info=True,
                 )
                 # Re-raise DocpipeException directly, don't wrap it
                 if isinstance(e, DocpipeException):
@@ -571,11 +573,10 @@ class DocumentLibraryService(AssetService[DocumentLibrary]):
         try:
             self._repository.update(asset=library)
         except Exception:
-            logger.error(
+            logger.exception(
                 "Failed to bulk insert document sets to library %s. Count: %d",
                 library_id,
                 len(document_set_ids),
-                exc_info=True,
             )
             raise
 
@@ -618,13 +619,12 @@ class DocumentLibraryService(AssetService[DocumentLibrary]):
                 library.remove_document_set(document_set_id=document_set_id)
                 succeeded.append(document_set_id)
             except Exception as e:
-                logger.error(
+                logger.exception(
                     "Failed to remove document set %s from library %s. Succeeded: %d/%d",
                     document_set_id,
                     library_id,
                     len(succeeded),
                     len(document_set_ids),
-                    exc_info=True,
                 )
                 # Re-raise DocpipeException directly, don't wrap it
                 if isinstance(e, DocpipeException):
@@ -640,11 +640,10 @@ class DocumentLibraryService(AssetService[DocumentLibrary]):
         try:
             self._repository.update(asset=library)
         except Exception:
-            logger.error(
+            logger.exception(
                 "Failed to bulk delete document sets from library %s. Count: %d",
                 library_id,
                 len(document_set_ids),
-                exc_info=True,
             )
             raise
 

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: The Docling-pipeline Contributors
+# SPDX-License-Identifier: MIT
+
 """Nullable project_id on the DocumentLibrary domain model and its storage round trip."""
 
 from pathlib import Path

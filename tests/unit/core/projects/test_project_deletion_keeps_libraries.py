@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: The Docling-pipeline Contributors
+# SPDX-License-Identifier: MIT
+
 """Deleting a project must not delete, reassign or hide document libraries and document sets.
 
 The project service, library service, set project service and every repository are the production classes on

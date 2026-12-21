@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: The Docling-pipeline Contributors
+# SPDX-License-Identifier: MIT
+
 """Project assignment of document libraries through the service: create validates the project."""
 
 from pathlib import Path

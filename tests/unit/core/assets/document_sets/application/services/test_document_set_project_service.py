@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: The Docling-pipeline Contributors
+# SPDX-License-Identifier: MIT
+
 """Producing-project association of document sets, on real asset and project repositories.
 
 A set belongs to the projects of the live flows its data card records with at least one run. Nothing is
@@ -49,10 +52,18 @@ class World:
     def project(self, *, name: str) -> str:
         return self.projects.save(project=Project(name=name)).project_id
 
-    def flow(self, *, name: str, project_id: str | None) -> Flow:
-        return self.flows.save(asset=Flow(name=name, definition={"doc_type": "pipeline"}, container_id=project_id))
+    def flow(self, *, name: str, project_id: str | None) -> str:
+        saved = self.flows.save(asset=Flow(name=name, definition={"doc_type": "pipeline"}, container_id=project_id))
+        assert saved.asset_id is not None
+        return saved.asset_id
 
-    def document_set(self, *, name: str, producers: list[str] | None = None, with_run: bool = True) -> DocumentSet:
+    def move_flow(self, *, flow_id: str, project_id: str) -> None:
+        flow = self.flows.find_by_id(asset_id=flow_id)
+        assert flow is not None
+        flow.container_id = project_id
+        self.flows.update(asset=flow)
+
+    def document_set(self, *, name: str, producers: list[str] | None = None, with_run: bool = True) -> str:
         """Save a set whose card records one flow entry per producer ID."""
         card = None
         if producers is not None:
@@ -66,11 +77,19 @@ class World:
                     for producer in producers
                 ]
             )
-        return self.sets.save(asset=DocumentSet(name=name, data_card=card))
+        saved = self.sets.save(asset=DocumentSet(name=name, data_card=card))
+        assert saved.asset_id is not None
+        return saved.asset_id
+
+    def card(self, *, document_set_id: str) -> dict:
+        document_set = self.sets.find_by_id(asset_id=document_set_id)
+        assert document_set is not None
+        assert document_set.data_card is not None
+        return document_set.data_card.to_dict()
 
     def ids(self, *, project_id: str, limit: int = 100, offset: int = 0) -> list[str]:
         listed = self.service.list_document_sets(project_id=project_id, limit=limit, offset=offset)
-        return [document_set.asset_id for document_set in listed]
+        return [document_set.asset_id for document_set in listed if document_set.asset_id is not None]
 
 
 @pytest.fixture
@@ -82,22 +101,20 @@ class TestAssociation:
     def test_a_set_belongs_to_the_project_of_its_producing_flow(self, world: World) -> None:
         project = world.project(name="Support")
         flow = world.flow(name="ingest", project_id=project)
-        document_set = world.document_set(name="Articles", producers=[flow.asset_id])
+        document_set = world.document_set(name="Articles", producers=[flow])
 
-        assert world.service.producing_project_ids(document_set_id=document_set.asset_id) == {project}
+        assert world.service.producing_project_ids(document_set_id=document_set) == {project}
 
     def test_producers_in_two_projects_associate_the_set_with_both_once_each(self, world: World) -> None:
         first, second = world.project(name="Support"), world.project(name="Billing")
         in_first = world.flow(name="ingest one", project_id=first)
         also_in_first = world.flow(name="ingest two", project_id=first)
         in_second = world.flow(name="ingest three", project_id=second)
-        document_set = world.document_set(
-            name="Shared", producers=[in_first.asset_id, also_in_first.asset_id, in_second.asset_id]
-        )
+        document_set = world.document_set(name="Shared", producers=[in_first, also_in_first, in_second])
 
-        assert world.service.producing_project_ids(document_set_id=document_set.asset_id) == {first, second}
-        assert world.ids(project_id=first) == [document_set.asset_id]
-        assert world.ids(project_id=second) == [document_set.asset_id]
+        assert world.service.producing_project_ids(document_set_id=document_set) == {first, second}
+        assert world.ids(project_id=first) == [document_set]
+        assert world.ids(project_id=second) == [document_set]
 
     @pytest.mark.parametrize("producer", ["inline-flow-name", "../escape", "", UNKNOWN])
     def test_inline_and_missing_producers_invent_no_project(self, world: World, producer: str) -> None:
@@ -105,23 +122,23 @@ class TestAssociation:
         world.flow(name="ingest", project_id=project)
         document_set = world.document_set(name="Articles", producers=[producer])
 
-        assert world.service.producing_project_ids(document_set_id=document_set.asset_id) == set()
+        assert world.service.producing_project_ids(document_set_id=document_set) == set()
         assert world.ids(project_id=project) == []
 
     def test_a_deleted_producer_removes_the_association(self, world: World) -> None:
         project = world.project(name="Support")
         flow = world.flow(name="ingest", project_id=project)
-        document_set = world.document_set(name="Articles", producers=[flow.asset_id])
+        document_set = world.document_set(name="Articles", producers=[flow])
 
-        world.flows.delete(asset_id=flow.asset_id)
+        world.flows.delete(asset_id=flow)
 
         assert world.ids(project_id=project) == []
-        assert world.sets.find_by_id(asset_id=document_set.asset_id) is not None
+        assert world.sets.find_by_id(asset_id=document_set) is not None
 
     def test_a_flow_without_a_recorded_run_gives_no_association(self, world: World) -> None:
         project = world.project(name="Support")
         flow = world.flow(name="ingest", project_id=project)
-        world.document_set(name="Articles", producers=[flow.asset_id], with_run=False)
+        world.document_set(name="Articles", producers=[flow], with_run=False)
 
         assert world.ids(project_id=project) == []
 
@@ -129,28 +146,27 @@ class TestAssociation:
         project = world.project(name="Support")
         document_set = world.document_set(name="Articles")
 
-        assert world.service.producing_project_ids(document_set_id=document_set.asset_id) == set()
+        assert world.service.producing_project_ids(document_set_id=document_set) == set()
         assert world.ids(project_id=project) == []
 
     def test_a_producer_without_a_project_gives_no_association(self, world: World) -> None:
         project = world.project(name="Support")
         flow = world.flow(name="ingest", project_id=None)
-        world.document_set(name="Articles", producers=[flow.asset_id])
+        world.document_set(name="Articles", producers=[flow])
 
         assert world.ids(project_id=project) == []
 
     def test_moving_the_producer_moves_the_association_without_rewriting_the_card(self, world: World) -> None:
         first, second = world.project(name="Support"), world.project(name="Billing")
         flow = world.flow(name="ingest", project_id=first)
-        document_set = world.document_set(name="Articles", producers=[flow.asset_id])
-        card_before = world.sets.find_by_id(asset_id=document_set.asset_id).data_card.to_dict()
+        document_set = world.document_set(name="Articles", producers=[flow])
+        card_before = world.card(document_set_id=document_set)
 
-        flow.container_id = second
-        world.flows.update(asset=flow)
+        world.move_flow(flow_id=flow, project_id=second)
 
         assert world.ids(project_id=first) == []
-        assert world.ids(project_id=second) == [document_set.asset_id]
-        assert world.sets.find_by_id(asset_id=document_set.asset_id).data_card.to_dict() == card_before
+        assert world.ids(project_id=second) == [document_set]
+        assert world.card(document_set_id=document_set) == card_before
 
     def test_an_unknown_set_is_not_found(self, world: World) -> None:
         with pytest.raises(DocpipeException) as error:
@@ -166,8 +182,8 @@ class TestListing:
         mine = world.flow(name="mine", project_id=project)
         theirs = world.flow(name="theirs", project_id=other)
         for index in range(5):
-            world.document_set(name=f"Mine {index}", producers=[mine.asset_id])
-            world.document_set(name=f"Theirs {index}", producers=[theirs.asset_id])
+            world.document_set(name=f"Mine {index}", producers=[mine])
+            world.document_set(name=f"Theirs {index}", producers=[theirs])
         everything = world.ids(project_id=project)
 
         assert len(everything) == 5
@@ -189,23 +205,23 @@ class TestEligibility:
     def test_sets_produced_in_the_project_are_eligible(self, world: World) -> None:
         project = world.project(name="Support")
         flow = world.flow(name="ingest", project_id=project)
-        document_set = world.document_set(name="Articles", producers=[flow.asset_id])
+        document_set = world.document_set(name="Articles", producers=[flow])
 
-        world.service.require_eligible(project_id=project, document_set_ids=[document_set.asset_id])
+        world.service.require_eligible(project_id=project, document_set_ids=[document_set])
 
     def test_one_ineligible_set_rejects_the_whole_request_with_400(self, world: World) -> None:
         project, other = world.project(name="Support"), world.project(name="Billing")
         mine = world.flow(name="mine", project_id=project)
         theirs = world.flow(name="theirs", project_id=other)
-        eligible = world.document_set(name="Mine", producers=[mine.asset_id])
-        foreign = world.document_set(name="Theirs", producers=[theirs.asset_id])
+        eligible = world.document_set(name="Mine", producers=[mine])
+        foreign = world.document_set(name="Theirs", producers=[theirs])
         unassigned = world.document_set(name="Unassigned")
 
         for bad in (foreign, unassigned):
             with pytest.raises(DocpipeException) as error:
-                world.service.require_eligible(project_id=project, document_set_ids=[eligible.asset_id, bad.asset_id])
+                world.service.require_eligible(project_id=project, document_set_ids=[eligible, bad])
             assert error.value.status_code == 400
-            assert bad.asset_id in str(error.value)
+            assert bad in str(error.value)
 
     def test_an_unknown_set_is_not_found(self, world: World) -> None:
         project = world.project(name="Support")

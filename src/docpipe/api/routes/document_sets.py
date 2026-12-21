@@ -235,7 +235,7 @@ async def create_document_set(
         description=payload.description,
         metadata=payload.metadata,
     )
-    attachment_ref = service.get_attachment_ref(document_set_id=document_set.asset_id)
+    attachment_ref = service.get_attachment_ref(document_set_id=document_set.asset_id or "")
     logger.info("Successfully created or retrieved document set %s", document_set.asset_id)
     return document_set_to_response(document_set=document_set, attachment_ref=attachment_ref)
 
@@ -346,7 +346,7 @@ async def list_document_sets(
         items=[
             document_set_to_response(
                 document_set=item,
-                attachment_ref=service.get_attachment_ref(document_set_id=item.asset_id),
+                attachment_ref=service.get_attachment_ref(document_set_id=item.asset_id or ""),
             )
             for item in items
         ],

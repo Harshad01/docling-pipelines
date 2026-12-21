@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: The Docling-pipeline Contributors
+# SPDX-License-Identifier: MIT
+
 """Route tests for the project filter of GET /document-sets.
 
 The set service, project service and every repository are the production classes on real storage. The

@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: The Docling-pipeline Contributors
+# SPDX-License-Identifier: MIT
+
 """Route tests for the project field of /document-libraries.
 
 The service, library repository and project repository are the production classes on real storage. The

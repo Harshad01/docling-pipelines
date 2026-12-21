@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: The Docling-pipeline Contributors
+# SPDX-License-Identifier: MIT
+
 """Contract fixtures for the document library pages.
 
 The fixtures hold the response shapes the pages depend on: the data card, the flat set derivatives and the
