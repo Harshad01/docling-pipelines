@@ -24,15 +24,23 @@ from docpipe.core.operators.graph.domain.read_contract import (
     FactSelector,
     GraphFact,
     GraphId,
+    GraphToolName,
     PathItem,
     ReadEnvelope,
     ReadScope,
     RecordBudget,
 )
+from docpipe.core.retrieval.agent.graph_call_executor import GraphCallExecutor
+from docpipe.core.retrieval.application.chunk_binding import AttachmentChunkBinding
+from docpipe.core.retrieval.application.evidence_assembly import EvidenceAssemblyService
 from docpipe.core.retrieval.application.graph_connections import GraphConnection, GraphConnectionMap
+from docpipe.core.retrieval.application.graph_ledger import GraphLedger
+from docpipe.core.retrieval.application.graph_target_initializer import GraphTargetInitializer
 from docpipe.core.retrieval.application.graph_target_resolution import GraphTargetResolver
+from docpipe.core.retrieval.application.source_recovery import SourceRecoveryService
 from docpipe.core.retrieval.domain.embedding_allowlist import EmbeddingAllowlist
-from tests.unit.core.retrieval.application.fakes import LOCAL_PRINCIPAL, FakeSourceStore
+from tests.unit.core.operators.graph.domain.boundary_fixtures import make_fact
+from tests.unit.core.retrieval.application.fakes import CALLER, LOCAL_PRINCIPAL, FakeDocument, FakeSourceStore
 
 LIBRARY = "library-1"
 NAMESPACE_KB = "kb"
@@ -156,3 +164,53 @@ def make_resolver(
         allowlist=EmbeddingAllowlist(),
         reserved_principals=frozenset({LOCAL_PRINCIPAL}),
     )
+
+
+class GraphWorld:
+    """A library with an open set and a protected set, one graph target, and every part a run needs.
+
+    ``handle`` is the run's handle for the target. The store holds one chunk per document, and the
+    reader answers whatever the test puts into ``reader.responses``.
+    """
+
+    CHUNK_TEXT = "Acme supplies Northwind."
+
+    def __init__(self, *, protected_users: tuple[str, ...] = (CALLER,)) -> None:
+        self.store = FakeSourceStore()
+        self.store.add(set_id="set-open", document_id="doc-open", document=_document(users=None))
+        self.store.add(set_id="set-prot", document_id="doc-prot", document=_document(users=protected_users))
+        self.resolver = FixedResolver(
+            derivative("set-open", graph_store()), derivative("set-prot", graph_store(), acl=AclState.PROTECTED)
+        )
+        self.reader = FakeGraphReader()
+        self.target_resolver = make_resolver(resolver=self.resolver, store=self.store)
+        initialization = GraphTargetInitializer(
+            resolver=self.target_resolver, open_reader=FakeOpener(reader=self.reader)
+        ).initialize(library_id=LIBRARY, caller=CALLER, deadline=CallDeadline.start())
+        self.handles = initialization.handles
+        (self.handle,) = initialization.handles.graph_ids()
+        self.ledger = GraphLedger()
+        reserved = frozenset({LOCAL_PRINCIPAL})
+        self.executor = GraphCallExecutor(
+            handles=self.handles,
+            resolver=self.target_resolver,
+            verifier=AttachmentChunkBinding(caller=CALLER, reader=self.store, reserved_principals=reserved),
+            assembly=EvidenceAssemblyService(
+                recovery=SourceRecoveryService(caller=CALLER, reader=self.store, reserved_principals=reserved)
+            ),
+            ledger=self.ledger,
+            library_id=LIBRARY,
+            caller=CALLER,
+        )
+
+    def fact(self, *, fact_id: str, document_id: str = "doc-open", handle: str | None = None) -> GraphFact:
+        return make_fact(fact_id=fact_id, graph_id=GraphId(handle or self.handle), document_id=document_id)
+
+    def run(self, *, tool: GraphToolName, **arguments: Any):
+        return self.executor.execute(
+            tool=tool, raw_arguments={"graph_id": self.handle, **arguments}, deadline=CallDeadline.start()
+        )
+
+
+def _document(*, users: tuple[str, ...] | None) -> FakeDocument:
+    return FakeDocument("h1" if users is None else "h2", users=users, chunks=(GraphWorld.CHUNK_TEXT,))
