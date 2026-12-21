@@ -351,7 +351,8 @@ curl -X GET "http://localhost:8000/api/v1/document-libraries/550e8400-e29b-41d4-
 
 **Response** (200 OK): The same array of library objects as
 [List All Document Libraries](#7-list-all-document-libraries). A set that no library contains returns `[]`. A
-malformed ID or an out-of-range `limit` or `offset` returns 400, and an unknown set or project returns 404. The call does not change the set or any library.
+malformed ID or an out-of-range `limit` or `offset` returns 400, and an unknown set or project returns 404.
+The call does not change the set or any library.
 
 **Example using curl**:
 ```bash
