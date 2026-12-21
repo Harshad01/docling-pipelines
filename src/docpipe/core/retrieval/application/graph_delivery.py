@@ -17,8 +17,12 @@ from docpipe.core.retrieval.application.graph_payloads import fit_whole_items
 
 @dataclass(frozen=True, kw_only=True)
 class GraphDelivery:
-    """``graph_evidence`` and ``graph_coverage`` as plain data, ready for the response mapper."""
+    """``graph_evidence`` and ``graph_coverage`` as plain data, ready for the response mapper.
 
+    ``facts`` are the facts behind ``evidence``, in the same order.
+    """
+
+    facts: tuple[GraphFact, ...]
     evidence: tuple[dict[str, Any], ...]
     coverage: dict[str, Any]
 
@@ -57,4 +61,4 @@ def build_graph_delivery(
             for call in calls
         ],
     }
-    return GraphDelivery(evidence=tuple(kept), coverage=coverage)
+    return GraphDelivery(facts=tuple(unique.values())[: len(kept)], evidence=tuple(kept), coverage=coverage)

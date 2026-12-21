@@ -15,7 +15,7 @@ from docpipe.core.assets.derivatives.domain.models.derivative import (
     GraphStoreDerivative,
 )
 from docpipe.core.assets.derivatives.domain.ports.derivative_resolver import DerivativeResolverPort
-from docpipe.core.operators.graph.domain.ports.graph_read import GraphReadPort
+from docpipe.core.operators.graph.domain.ports.graph_read import ChunkBindingVerifier, GraphReadPort
 from docpipe.core.operators.graph.domain.read_contract import (
     CallDeadline,
     ChunkItem,
@@ -162,6 +162,63 @@ class FakeGraphReader(GraphReadPort):
         return item
 
 
+class ScopeAwareChunkReader(FakeGraphReader):
+    """Reads stored chunks as a real reader does.
+
+    A chunk comes back only when the scope lists its document at the stored revision and the source proof of
+    the chunk text passes for the caller, so a revoked caller or a changed revision hides it.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._stored: dict[tuple[str, int], tuple[ChunkItem, str]] = {}
+
+    def store(self, *, item: ChunkItem, revision: str) -> None:
+        self._stored[(item.document_id, item.chunk_sequence_number)] = (item, revision)
+
+    def get_chunk_context(
+        self,
+        *,
+        graph_id: GraphId,
+        scope: ReadScope,
+        chunks: tuple[ChunkRef, ...],
+        **kwargs: Any,
+    ) -> ReadEnvelope[ChunkItem]:
+        self.calls.append(("get_chunk_context", {"graph_id": graph_id, "scope": scope, "chunks": chunks, **kwargs}))
+        verifier: ChunkBindingVerifier = kwargs["verifier"]
+        deadline: CallDeadline = kwargs["deadline"]
+        if "get_chunk_context" in self.errors:
+            raise self.errors["get_chunk_context"]
+        items = []
+        for ref in chunks:
+            item = self._visible(ref=ref, scope=scope, verifier=verifier, deadline=deadline)
+            if item is not None:
+                items.append(item)
+        return ReadEnvelope(items=tuple(items), incomplete=False)
+
+    def _visible(
+        self, *, ref: ChunkRef, scope: ReadScope, verifier: ChunkBindingVerifier, deadline: CallDeadline
+    ) -> ChunkItem | None:
+        stored = self._stored.get((ref.document_id, ref.chunk_sequence_number))
+        if stored is None:
+            return None
+        item, revision = stored
+        for grant in scope.active_grants:
+            if grant.documents.get(item.document_id) != revision:
+                continue
+            proved = verifier.prove_chunk(
+                grant=grant,
+                document_id=item.document_id,
+                source_revision=revision,
+                chunk_sequence_number=item.chunk_sequence_number,
+                graph_text=GraphWorld.CHUNK_TEXT,
+                deadline=deadline,
+            )
+            if proved is not None:
+                return item
+        return None
+
+
 class FakeOpener:
     """Opens the same fake reader for every target and remembers what it was asked to open."""
 
@@ -199,7 +256,13 @@ class GraphWorld:
 
     CHUNK_TEXT = "Acme supplies Northwind."
 
-    def __init__(self, *, protected_users: tuple[str, ...] = (CALLER,), backend: str = "neo4j") -> None:
+    def __init__(
+        self,
+        *,
+        protected_users: tuple[str, ...] = (CALLER,),
+        backend: str = "neo4j",
+        reader: FakeGraphReader | None = None,
+    ) -> None:
         self.store = FakeSourceStore()
         self.store.add(set_id="set-open", document_id="doc-open", document=_document(users=None))
         self.store.add(set_id="set-prot", document_id="doc-prot", document=_document(users=protected_users))
@@ -207,7 +270,7 @@ class GraphWorld:
             derivative("set-open", graph_store(backend=backend)),
             derivative("set-prot", graph_store(backend=backend), acl=AclState.PROTECTED),
         )
-        self.reader = FakeGraphReader()
+        self.reader = reader or FakeGraphReader()
         self.target_resolver = make_resolver(resolver=self.resolver, store=self.store)
         initialization = GraphTargetInitializer(
             resolver=self.target_resolver, open_reader=FakeOpener(reader=self.reader)

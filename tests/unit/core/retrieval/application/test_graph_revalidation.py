@@ -9,15 +9,17 @@ from dataclasses import replace
 
 from docpipe.core.operators.graph.domain.read_contract import (
     CallDeadline,
+    ChunkItem,
+    ChunkRef,
     EntityAlias,
     EntityItem,
     FactRole,
     ReadEnvelope,
 )
-from docpipe.core.retrieval.application.graph_ledger import EntityLookup
+from docpipe.core.retrieval.application.graph_ledger import ChunkReference, EntityLookup
 from docpipe.core.retrieval.application.graph_revalidation import GraphRevalidator
 from tests.unit.core.operators.graph.domain.boundary_fixtures import make_evidence
-from tests.unit.core.retrieval.application.graph_run_fakes import GraphWorld
+from tests.unit.core.retrieval.application.graph_run_fakes import GraphWorld, ScopeAwareChunkReader
 
 
 def _revalidator(world: GraphWorld) -> GraphRevalidator:
@@ -31,9 +33,12 @@ def _revalidator(world: GraphWorld) -> GraphRevalidator:
     )
 
 
-def _revalidate(world: GraphWorld, *facts, lookups=()):
+def _revalidate(world: GraphWorld, *facts, lookups=(), chunks=(), deadline=None):
     return _revalidator(world).revalidate(
-        facts={(fact.graph_id, fact.fact_id): fact for fact in facts}, lookups=lookups, deadline=CallDeadline.start()
+        facts={(fact.graph_id, fact.fact_id): fact for fact in facts},
+        lookups=lookups,
+        chunks=chunks,
+        deadline=deadline or CallDeadline.start(),
     )
 
 
@@ -177,3 +182,87 @@ class TestEntityLookups:
         world.reader.responses["find_entities"] = ReadEnvelope(items=(), incomplete=False)
 
         assert _revalidate(world, lookups=(self._lookup(world, entity),)).lost_lookups
+
+
+class TestChunks:
+    REVISION = "content:h2"
+
+    @classmethod
+    def _world(cls) -> tuple[GraphWorld, ScopeAwareChunkReader, ChunkReference]:
+        reader = ScopeAwareChunkReader()
+        reader.store(
+            item=ChunkItem(
+                document_id="doc-prot", chunk_sequence_number=0, seed=True, facts=(), entity_ids=("entity-1",)
+            ),
+            revision=cls.REVISION,
+        )
+        world = GraphWorld(reader=reader)
+        return world, reader, ChunkReference(graph_id=world.handle, document_id="doc-prot", chunk_sequence_number=0)
+
+    def test_a_chunk_without_facts_that_still_holds_survives_and_is_read_alone_without_neighbours(self):
+        world, reader, chunk = self._world()
+
+        result = _revalidate(world, chunks=(chunk,))
+
+        assert result.surviving_chunks == (chunk,)
+        assert not result.has_losses
+        (read,) = reader.reads(method="get_chunk_context")
+        assert read["chunks"] == (ChunkRef(document_id="doc-prot", chunk_sequence_number=0),)
+        assert read["neighbors"] == 0
+
+    def test_a_revoked_caller_loses_the_chunk(self):
+        world, _, chunk = self._world()
+        world.store.sets["set-prot"]["doc-prot"].users = ("someone-else",)
+
+        result = _revalidate(world, chunks=(chunk,))
+
+        assert result.lost_chunks == (chunk,)
+        assert result.surviving_chunks == ()
+        assert result.has_losses
+
+    def test_a_source_revision_that_changes_under_unchanged_text_loses_the_chunk(self):
+        world, reader, chunk = self._world()
+        world.store.sets["set-prot"]["doc-prot"].doc_hash = "h3"
+
+        result = _revalidate(world, chunks=(chunk,))
+
+        assert result.lost_chunks == (chunk,)
+        (read,) = reader.reads(method="get_chunk_context")
+        assert "content:h3" in [grant.documents.get("doc-prot") for grant in read["scope"].active_grants]
+
+    def test_a_reader_failure_loses_the_chunk(self):
+        world, reader, chunk = self._world()
+        reader.errors["get_chunk_context"] = RuntimeError("driver detail")
+
+        assert _revalidate(world, chunks=(chunk,)).lost_chunks == (chunk,)
+
+    def test_a_removed_set_loses_the_chunk_without_a_read(self):
+        world, reader, chunk = self._world()
+        world.resolver.derivatives = []
+
+        assert _revalidate(world, chunks=(chunk,)).lost_chunks == (chunk,)
+        assert reader.reads(method="get_chunk_context") == []
+
+
+class TestDeadline:
+    def test_with_no_time_left_everything_delivered_is_lost_without_a_read(self):
+        world = GraphWorld()
+        fact = world.fact(fact_id="fact-1")
+        chunk = ChunkReference(graph_id=world.handle, document_id="doc-open", chunk_sequence_number=0)
+        entity = EntityItem(entity_id="entity-1", name="Acme", entity_type=None)
+        lookup = EntityLookup(graph_id=world.handle, name="acme", entity_type=None, items=(entity,))
+
+        result = _revalidate(
+            world, fact, lookups=(lookup,), chunks=(chunk,), deadline=CallDeadline.start(remaining_seconds=0)
+        )
+
+        assert result.surviving == {}
+        assert result.lost == {(world.handle, "fact-1")}
+        assert (result.lost_lookups, result.lost_chunks, result.reasons) == (True, (chunk,), ("deadline",))
+        assert world.reader.reads(method="get_facts") == []
+
+    def test_with_nothing_delivered_no_time_left_is_not_a_loss(self):
+        result = _revalidate(GraphWorld(), deadline=CallDeadline.start(remaining_seconds=0))
+
+        assert not result.has_losses
+        assert result.reasons == ()

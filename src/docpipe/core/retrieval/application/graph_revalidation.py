@@ -6,7 +6,8 @@
 Revalidation reads again instead of trusting what a call returned earlier: membership, revisions and ACLs
 come from a fresh resolution, each fact is read by ID through the same scoped reader, its evidence is proved
 again and its role IDs are projected again. A fact whose roles, anchor or evidence list differ is lost, and
-so is a fact that cannot be read at all, because evidence that cannot be verified is not delivered.
+so is a fact that cannot be read at all, because evidence that cannot be verified is not delivered. Each
+delivered chunk is read again on its own through the same reader, so a chunk that carries no facts is checked too.
 """
 
 from __future__ import annotations
@@ -20,16 +21,18 @@ from docpipe.core.operators.graph.domain.read_contract import (
     MAX_FACT_IDS_INPUT,
     MAX_FIND_ENTITIES_LIMIT,
     CallDeadline,
+    ChunkRef,
     EntityItem,
     FactIds,
     GraphFact,
     GraphId,
+    ReasonCode,
     RecordBudget,
 )
 from docpipe.core.retrieval.application.evidence_assembly import EvidenceAssemblyService
 from docpipe.core.retrieval.application.graph_current_targets import CurrentTarget, CurrentTargets
 from docpipe.core.retrieval.application.graph_handles import GraphHandleTable
-from docpipe.core.retrieval.application.graph_ledger import EntityLookup
+from docpipe.core.retrieval.application.graph_ledger import ChunkReference, EntityLookup
 from docpipe.core.retrieval.application.graph_target_resolution import GraphTargetResolver
 from docpipe.utils.infrastructure.logging import get_logger
 
@@ -40,20 +43,27 @@ type FactKey = tuple[str, str]
 
 @dataclass(frozen=True, kw_only=True)
 class Revalidated:
-    """The facts that still hold, the keys that do not and whether any entity lookup no longer holds."""
+    """What still holds (facts, entity lookups, chunks) and what does not.
+
+    ``reasons`` is set only when no time was left to check anything.
+    """
 
     surviving: dict[FactKey, GraphFact]
     lost: set[FactKey]
     lost_lookups: bool = False
+    held_lookups: tuple[EntityLookup, ...] = ()
+    surviving_chunks: tuple[ChunkReference, ...] = ()
+    lost_chunks: tuple[ChunkReference, ...] = ()
+    reasons: tuple[ReasonCode, ...] = ()
 
     @property
     def has_losses(self) -> bool:
-        """True when any fact or entity lookup no longer holds."""
-        return bool(self.lost) or self.lost_lookups
+        """True when any fact, entity lookup or chunk no longer holds."""
+        return bool(self.lost) or self.lost_lookups or bool(self.lost_chunks)
 
 
 class GraphRevalidator:
-    """Revalidates the facts and entity lookups a run delivered."""
+    """Revalidates the facts, entity lookups and chunks a run delivered."""
 
     def __init__(
         self,
@@ -73,9 +83,25 @@ class GraphRevalidator:
         self._caller = caller
 
     def revalidate(
-        self, *, facts: Mapping[FactKey, GraphFact], lookups: Sequence[EntityLookup], deadline: CallDeadline
+        self,
+        *,
+        facts: Mapping[FactKey, GraphFact],
+        lookups: Sequence[EntityLookup],
+        chunks: Sequence[ChunkReference],
+        deadline: CallDeadline,
     ) -> Revalidated:
-        """Re-read every delivered fact and lookup within ``deadline`` against one fresh resolution."""
+        """Re-read every delivered fact, lookup and chunk within ``deadline`` against one fresh resolution.
+
+        With no time left, everything delivered is lost and the reason is ``deadline``.
+        """
+        if deadline.expired() and (facts or lookups or chunks):
+            return Revalidated(
+                surviving={},
+                lost=set(facts),
+                lost_lookups=bool(lookups),
+                lost_chunks=tuple(chunks),
+                reasons=("deadline",),
+            )
         current = CurrentTargets(
             handles=self._handles,
             resolver=self._resolver,
@@ -95,12 +121,24 @@ class GraphRevalidator:
                 key = (fact.graph_id, fact.fact_id)
                 if self._unchanged(delivered=fact, fresh=fresh.get(key)):
                     surviving[key] = fact
-        lost = {key for key in facts if key not in surviving}
-        lost_lookups = any(
-            not self._lookup_holds(lookup=lookup, current=current.get(graph_id=lookup.graph_id), deadline=deadline)
+        held_lookups = tuple(
+            lookup
             for lookup in lookups
+            if self._lookup_holds(lookup=lookup, current=current.get(graph_id=lookup.graph_id), deadline=deadline)
         )
-        return Revalidated(surviving=surviving, lost=lost, lost_lookups=lost_lookups)
+        surviving_chunks = tuple(
+            chunk
+            for chunk in chunks
+            if self._chunk_holds(chunk=chunk, current=current.get(graph_id=chunk.graph_id), deadline=deadline)
+        )
+        return Revalidated(
+            surviving=surviving,
+            lost={key for key in facts if key not in surviving},
+            lost_lookups=len(held_lookups) < len(lookups),
+            held_lookups=held_lookups,
+            surviving_chunks=surviving_chunks,
+            lost_chunks=tuple(chunk for chunk in chunks if chunk not in surviving_chunks),
+        )
 
     def _fresh_facts(
         self, *, current: CurrentTarget | None, graph_id: str, delivered: list[GraphFact], deadline: CallDeadline
@@ -166,6 +204,30 @@ class GraphRevalidator:
             return False
         found = {item.entity_id: item for item in fresh.items}
         return all(self._entity_holds(delivered=item, fresh=found.get(item.entity_id)) for item in lookup.items)
+
+    def _chunk_holds(self, *, chunk: ChunkReference, current: CurrentTarget | None, deadline: CallDeadline) -> bool:
+        """The chunk is still read, and proved against its source, as the current scope allows."""
+        if current is None:
+            return False
+        ref = ChunkRef(document_id=chunk.document_id, chunk_sequence_number=chunk.chunk_sequence_number)
+        try:
+            # One chunk per read and no neighbours: items already listed by another chunk are not repeated.
+            fresh = current.reader.get_chunk_context(
+                graph_id=GraphId(chunk.graph_id),
+                scope=current.scope,
+                chunks=(ref,),
+                neighbors=0,
+                verifier=self._verifier,
+                deadline=deadline,
+                budget=RecordBudget(),
+            )
+        except Exception as exc:
+            logger.warning("A graph chunk could not be revalidated: %s", type(exc).__name__)
+            return False
+        return any(
+            item.document_id == chunk.document_id and item.chunk_sequence_number == chunk.chunk_sequence_number
+            for item in fresh.items
+        )
 
     @staticmethod
     def _entity_holds(*, delivered: EntityItem, fresh: EntityItem | None) -> bool:

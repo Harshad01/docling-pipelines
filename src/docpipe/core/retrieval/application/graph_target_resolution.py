@@ -109,15 +109,16 @@ class GraphTargetResolver:
             GraphTargetKey(found.backend, found.connection, found.scope.namespace): found.scope
             for found in scopes.items
         }
-        targets = [
-            ResolvedGraphTarget(
-                connection=admitted.connection,
-                scope=self._only_members(scope=scope_by_key[key], member_set_ids=admitted.member_set_ids),
-                member_set_ids=admitted.member_set_ids,
-            )
-            for admitted in admission.targets
-            if (key := GraphTargetKey(admitted.backend, admitted.connection.name, admitted.namespace)) in scope_by_key
-        ]
+        targets = []
+        for admitted in admission.targets:
+            key = GraphTargetKey(admitted.backend, admitted.connection.name, admitted.namespace)
+            if key in scope_by_key:
+                scope = self._only_members(scope=scope_by_key[key], member_set_ids=admitted.member_set_ids)
+                targets.append(
+                    ResolvedGraphTarget(
+                        connection=admitted.connection, scope=scope, member_set_ids=admitted.member_set_ids
+                    )
+                )
         reasons = merge_reasons(
             admission.reasons, scopes.reasons, ("unavailable",) if len(targets) < len(admission.targets) else ()
         )

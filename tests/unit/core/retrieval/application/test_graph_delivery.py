@@ -103,3 +103,12 @@ class TestEvidenceList:
         delivery = _build(facts=(make_fact(fact_id="fact-1"),))
 
         assert delivery.coverage["reasons"] == []
+
+    def test_the_delivered_facts_are_the_ones_the_list_kept(self):
+        facts = tuple(make_fact(fact_id=f"fact-{index:02d}") for index in range(10))
+        one = len(json.dumps(_build(facts=facts[:1]).evidence[0], separators=(",", ":")))
+
+        delivery = _build(facts=facts, max_chars=one * 3 + 10)
+
+        assert [fact.fact_id for fact in delivery.facts] == ["fact-00", "fact-01", "fact-02"]
+        assert [item["fact_id"] for item in delivery.evidence] == [fact.fact_id for fact in delivery.facts]

@@ -45,6 +45,10 @@ class GraphHandleTable:
         """Handles in the order they were issued."""
         return tuple(self._bindings)
 
+    def issued(self) -> tuple[tuple[GraphId, GraphBinding], ...]:
+        """Every handle with its binding, in the order they were issued."""
+        return tuple(self._bindings.items())
+
     def close(self) -> None:
         """Release every reader."""
         for binding in self._bindings.values():
