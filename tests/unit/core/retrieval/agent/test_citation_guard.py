@@ -89,3 +89,9 @@ def test_a_combined_citation_mixes_both_forms_and_needs_all_of_them():
 
     assert (kept.text, kept.rejected) == ("Both [doc:doc-1, chunk:doc-1:3].", 0)
     assert (dropped.text, dropped.rejected) == ("Both.", 1)
+
+
+def test_a_chunk_number_written_in_non_ascii_digits_is_not_a_citation_of_the_chunk():
+    answer = guard_with_chunks("Supplied [chunk:doc-1:\u0660].")
+
+    assert (answer.text, answer.rejected) == ("Supplied.", 1)

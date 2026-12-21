@@ -67,4 +67,4 @@ class CitationGuard:
         if kind == "doc":
             return value in document_ids
         document_id, _, sequence = value.rpartition(":")
-        return sequence.isdecimal() and (document_id.strip(), int(sequence)) in chunks
+        return sequence.isascii() and sequence.isdecimal() and (document_id.strip(), int(sequence)) in chunks
