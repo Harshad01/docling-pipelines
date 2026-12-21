@@ -58,10 +58,10 @@ def test_graph_only_answer_has_evidence_with_unknown_pages_and_no_vector_results
 
     assert answer.results == []
     assert answer.additional_info.graph_evidence is not None
-    assert answer.additional_info.graph_evidence[0]["evidence"][0]["pages"] is None
+    assert answer.additional_info.graph_evidence[0].evidence[0].pages is None
     coverage = answer.additional_info.graph_coverage
     assert coverage is not None
-    assert (coverage["incomplete"], coverage["reasons"]) == (False, [])
+    assert (coverage.incomplete, coverage.reasons) == (False, [])
 
 
 def test_mixed_answer_is_partial_with_vector_hits_and_incomplete_graph_coverage() -> None:
@@ -71,7 +71,7 @@ def test_mixed_answer_is_partial_with_vector_hits_and_incomplete_graph_coverage(
     assert answer.results[0].data[0].document_id == "doc-supplier-agreement"
     assert answer.additional_info.graph_evidence == []
     assert answer.additional_info.graph_coverage is not None
-    assert answer.additional_info.graph_coverage["reasons"] == ["fanout_limit"]
+    assert answer.additional_info.graph_coverage.reasons == ["fanout_limit"]
 
 
 def test_agent_request_uses_the_library_identifier_field() -> None:
