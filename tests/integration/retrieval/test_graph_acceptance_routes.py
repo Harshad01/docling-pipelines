@@ -101,17 +101,16 @@ def make_client(monkeypatch: pytest.MonkeyPatch, world: World, library_id: str) 
         clock: FakeClock | None = None,
         unusable_source_store: bool = False,
     ) -> TestClient:
-        DocpipeConfigLoader._config = {
-            "retrieval": {
-                "enabled": True,
-                "default_limit": 5,
-                "agent": {"enabled": True, "graph_tools": graph_tools},
-                "async_queue": queue or {},
-                "llm": {"provider": "litellm", "model_id": "chat-1"},
-                "embeddings": {"default_provider": "litellm", **EMBEDDINGS},
-                "graph_stores": world.graph_stores,
-            }
+        retrieval_config = {
+            "enabled": True,
+            "default_limit": 5,
+            "agent": {"enabled": True, "graph_tools": graph_tools},
+            "async_queue": queue or {},
+            "llm": {"provider": "litellm", "model_id": "chat-1"},
+            "embeddings": {"default_provider": "litellm", **EMBEDDINGS},
+            "graph_stores": world.graph_stores,
         }
+        monkeypatch.setattr(DocpipeConfigLoader, "_config", {"retrieval": retrieval_config})
         monkeypatch.setattr(LLMAdapterFactory, "create_inference_adapter", lambda *_, **__: llm)
         monkeypatch.setattr(retrieval_agent_wiring, "_derivative_resolver", lambda: world.read.resolver)
         monkeypatch.setattr(
@@ -138,7 +137,6 @@ def make_client(monkeypatch: pytest.MonkeyPatch, world: World, library_id: str) 
     yield make
     for client in clients:
         client.__exit__(None, None, None)
-    DocpipeConfigLoader.reset()
 
 
 def _refused_source_store() -> None:

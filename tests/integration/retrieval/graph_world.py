@@ -342,13 +342,13 @@ def _failing_publish(*, document_ids: set[str]) -> Iterator[None]:
         yield
 
 
-def _node(node_id: str, operator: str, config: dict[str, Any], *parents: str) -> dict[str, Any]:
+def _node(*, node_id: str, operator: str, config: dict[str, Any], parent: str | None = None) -> dict[str, Any]:
     return {
         "id": node_id,
         "name": node_id,
         "operator": operator,
         "config": config,
-        "input_edges": [{"node_id_ref": parent} for parent in parents],
+        "input_edges": [] if parent is None else [{"node_id_ref": parent}],
     }
 
 
@@ -382,17 +382,26 @@ class SetWriter:
 
     def flow_definition(self) -> dict[str, Any]:
         nodes = [
-            _node("ingest", "ingest_source", {"provider": "filesystem", "provider_config": {"paths": ["./docs"]}}),
-            _node("chunk", "chunker", {"chunk_size": 512}, "ingest"),
+            _node(
+                node_id="ingest",
+                operator="ingest_source",
+                config={"provider": "filesystem", "provider_config": {"paths": ["./docs"]}},
+            ),
+            _node(node_id="chunk", operator="chunker", config={"chunk_size": 512}, parent="ingest"),
         ]
         parent = "chunk"
         if self.protected:
-            nodes.append(_node("acl", "acl_operator", {}, "chunk"))
+            nodes.append(_node(node_id="acl", operator="acl_operator", config={}, parent="chunk"))
             parent = "acl"
         nodes += [
-            _node("extract", "kg_extract", {"provider": "watsonx", "model_name": "granite-extract"}, parent),
-            _node("store_graph", "graph_store", self.graph_config(), "extract"),
-            _node("store_documents", "document_set", {}, "store_graph"),
+            _node(
+                node_id="extract",
+                operator="kg_extract",
+                config={"provider": "watsonx", "model_name": "granite-extract"},
+                parent=parent,
+            ),
+            _node(node_id="store_graph", operator="graph_store", config=self.graph_config(), parent="extract"),
+            _node(node_id="store_documents", operator="document_set", config={}, parent="store_graph"),
         ]
         return {"name": f"flow-{self.set_name}", "dag": nodes}
 
@@ -625,10 +634,9 @@ class Session:
             caller=self.caller,
         )
 
-    def _open_reader(self, *, connection: Any, namespace: str) -> _ReleasableReader:
-        reader = _ReleasableReader(opener=lambda: open_graph_reader(connection=connection, namespace=namespace))
-        self.readers.append(reader)
-        return reader
+    @property
+    def graph_ids(self) -> list[str]:
+        return list(self.initialization.handles.graph_ids())
 
     @contextmanager
     def graph_writes_allowed(self) -> Iterator[None]:
@@ -640,10 +648,6 @@ class Session:
         finally:
             for reader in self.readers:
                 reader.reacquire()
-
-    @property
-    def graph_ids(self) -> list[str]:
-        return list(self.initialization.handles.graph_ids())
 
     def call(self, tool: str, *, graph: int = 0, **arguments: Any) -> GraphCallResult:
         return self.executor.execute(
@@ -665,3 +669,8 @@ class Session:
     def close(self) -> None:
         self.ledger.close()
         self.initialization.handles.close()
+
+    def _open_reader(self, *, connection: Any, namespace: str) -> _ReleasableReader:
+        reader = _ReleasableReader(opener=lambda: open_graph_reader(connection=connection, namespace=namespace))
+        self.readers.append(reader)
+        return reader

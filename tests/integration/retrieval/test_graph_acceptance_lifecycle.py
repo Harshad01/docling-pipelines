@@ -78,19 +78,15 @@ def open_session(world: World) -> Iterator[Callable[..., Session]]:
         session.close()
 
 
-def entity_id(session: Session, name: str) -> str:
+def entity_id(*, session: Session, name: str) -> str:
     (item,) = session.call("find_entities", name=name).items
     return item["entity_id"]
-
-
-def without(items, *, document: str) -> bool:
-    return all(item["document_id"] != document for item in items)
 
 
 class TestMembershipChange:
     def test_a_set_removed_from_the_library_between_calls_supplies_nothing_afterwards(self, world, open_session):
         session = open_session()
-        northwind = entity_id(session, "Northwind Ltd")
+        northwind = entity_id(session=session, name="Northwind Ltd")
         assert fact_ids(session.call("expand_entity", entity_id=northwind).items) == {
             "open-fact",
             "ok-fact",
@@ -123,7 +119,7 @@ class TestMembershipChange:
 class TestAccessChange:
     def test_a_reader_removed_from_a_document_between_calls_loses_its_facts_and_paths(self, world, open_session):
         session = open_session()
-        acme, harbor = entity_id(session, "Acme Corp"), entity_id(session, "Harbor Logistics")
+        acme, harbor = entity_id(session=session, name="Acme Corp"), entity_id(session=session, name="Harbor Logistics")
         before = session.call("find_path", start_entity_id=acme, end_entity_id=harbor)
         assert path_facts(before.items) == {("open-fact", "ok-fact")}
 
@@ -141,7 +137,7 @@ class TestAccessChange:
 
     def test_a_reader_added_to_a_document_between_calls_sees_it_on_the_next_call(self, world, open_session):
         session = open_session()
-        northwind = entity_id(session, "Northwind Ltd")
+        northwind = entity_id(session=session, name="Northwind Ltd")
         assert "denied-fact" not in fact_ids(session.call("expand_entity", entity_id=northwind).items)
 
         world.read.set_allowed_users(
@@ -182,7 +178,7 @@ class TestReplacement:
 
     def test_a_failed_graph_refresh_leaves_stale_evidence_that_no_tool_returns_or_cites(self, world, open_session):
         session = open_session()
-        northwind = entity_id(session, "Northwind Ltd")
+        northwind = entity_id(session=session, name="Northwind Ltd")
         assert "ok-fact" in fact_ids(session.call("expand_entity", entity_id=northwind).items)
 
         with session.graph_writes_allowed():
@@ -288,6 +284,7 @@ class TestHydration:
 
         withheld = session.call("get_facts", document_id="prot-ok")
         assert "ok-fact" not in fact_ids(withheld.items)
+        # The file reader withholds every fact of this document here, so only the backend-neutral subset form holds.
         assert fact_ids(withheld.items) <= {"ok-fact-2"}
         assert not session.call(
             "get_chunk_context", chunks=[{"document_id": "prot-ok", "chunk_sequence_number": 0}]

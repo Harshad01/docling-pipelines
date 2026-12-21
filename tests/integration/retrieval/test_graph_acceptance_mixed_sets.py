@@ -50,6 +50,8 @@ PATH_PAIRS = [
     ("Basalt Auditors", "Acme Corp"),
 ]
 ALL_DOCUMENTS = tuple(ALL_SOURCES)
+# The graph serves chunks that carry facts; the second paragraph of open-1 only holds an alias.
+CHUNKS_WITH_FACTS = {"open-1": (0,), "prot-ok": (0, 1)}
 
 
 @pytest.fixture(scope="module")
@@ -185,8 +187,9 @@ class TestGetChunkContext:
 
         result = session.call("get_chunk_context", chunks=refs, neighbors=1)
 
-        assert {item["document_id"] for item in result.items} == combo.documents
-        assert fact_ids([fact for item in result.items for fact in item["facts"]]) <= combo.facts
+        expected_chunks = {(doc_id, sequence) for doc_id in combo.documents for sequence in CHUNKS_WITH_FACTS[doc_id]}
+        assert {(item["document_id"], item["chunk_sequence_number"]) for item in result.items} == expected_chunks
+        assert fact_ids([fact for item in result.items for fact in item["facts"]]) == combo.facts
 
     def test_hidden_and_never_stored_chunks_are_indistinguishable(self, session, combo):
         hidden = sorted(set(ALL_DOCUMENTS) - combo.documents)
@@ -202,7 +205,7 @@ class TestGetChunkContext:
 
 
 class TestFinalEvidence:
-    def test_everything_the_run_was_shown_stays_citable_and_nothing_else_is(self, session, combo, entity_ids):
+    def test_everything_the_run_was_shown_stays_citable_and_nothing_else_is(self, session, combo):
         every_fact = sorted(claim.fact_id for source in ALL_SOURCES.values() for claim in source.claims)
         session.call("find_entities", name="Northwind Ltd")
         session.call("expand_entity", entity_id=northwind_id(session))

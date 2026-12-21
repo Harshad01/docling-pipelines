@@ -226,6 +226,10 @@ class World:
             connection=connection,
         )
 
+    @property
+    def graph_stores(self) -> dict[str, dict[str, dict]]:
+        return {self.target.backend: {self.connection or "default": self.target.reader}}
+
     def rewrite(self, kind: str, *sources: Source, graph_fails_for: Sequence[str] = ()) -> None:
         """Run the writers of one set again with new revisions of its documents, as a later flow run does."""
         writer = self.writer_of(kind=kind, root=self.root, target=self.target, connection=self.connection)
@@ -237,10 +241,6 @@ class World:
         self.writer_of(kind=kind, root=self.root, target=self.target, connection=self.connection).delete_from_graph(
             document_id=document_id
         )
-
-    @property
-    def graph_stores(self) -> dict[str, dict[str, dict]]:
-        return {self.target.backend: {self.connection or "default": self.target.reader}}
 
     def library(self, *kinds: str) -> str:
         """A new library over the sets of these kinds."""

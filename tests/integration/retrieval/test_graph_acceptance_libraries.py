@@ -67,7 +67,8 @@ class TwoDatabases:
     alpha: World
     beta: World
 
-    def server_map(self, *, mapped: dict[str, GraphTarget]) -> dict[str, dict[str, dict]]:
+    @staticmethod
+    def server_map(*, mapped: dict[str, GraphTarget]) -> dict[str, dict[str, dict]]:
         stores: dict[str, dict[str, dict]] = {}
         for connection, target in mapped.items():
             stores.setdefault(target.backend, {})[connection] = target.reader
@@ -111,7 +112,7 @@ def open_session(databases: TwoDatabases) -> Iterator[Callable[..., Session]]:
         session = Session(
             read=databases.alpha.read,
             library_id=databases.library(*connections),
-            graph_stores=graph_stores or databases.both_mapped,
+            graph_stores=databases.both_mapped if graph_stores is None else graph_stores,
         )
         sessions.append(session)
         return session
@@ -126,7 +127,7 @@ class TwoHandleLLM(ScriptedLLM):
 
     def chat_with_tools(self, *, messages, tools, **kwargs):
         reply = super().chat_with_tools(messages=messages, tools=tools, **kwargs)
-        handles = list(dict.fromkeys(re.findall(r"graph-[0-9a-f]+", json.dumps(messages))))
+        handles = list(dict.fromkeys(re.findall(r'\\"?"?graph_id\\?"?: \\?"(graph-[0-9a-f]+)', json.dumps(messages))))
         if not reply.tool_calls or not handles:
             return reply
         calls = []
