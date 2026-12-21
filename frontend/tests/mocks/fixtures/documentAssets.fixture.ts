@@ -1,3 +1,4 @@
+import { http, HttpResponse } from 'msw';
 import type {
   AgentSearchResponse,
   DataCardResponse,
@@ -6,6 +7,72 @@ import type {
   DocumentSetDerivativesResponse,
   DocumentSetResponse,
 } from '@/types';
+
+export const PRODUCER_FLOW_ID = '5d0c1f4a-1c6e-4a54-9d0c-6f1f6f0f9a11';
+
+export const producerFlowHandler = (containerId: string | null = 'proj-1', name = 'support-ingest') =>
+  http.get(`/api/flows/${PRODUCER_FLOW_ID}`, () =>
+    HttpResponse.json({
+      flow_id: PRODUCER_FLOW_ID,
+      name,
+      container_id: containerId,
+    })
+  );
+
+export const tiedLatestDataCardFixture = (): DataCardResponse => ({
+  purpose: null,
+  summary: null,
+  curator: null,
+  language: null,
+  collection_criteria: null,
+  propagate_source_acls: null,
+  flows: [
+    {
+      type: 'docpipe_flow',
+      details: {
+        id: 'flow-tied',
+        name: 'Tied Flow',
+        jobs: [
+          {
+            id: 'j1',
+            name: null,
+            documents: null,
+            runs: [
+              { id: 'r-old', executed_at: '2026-04-01T10:00:00Z', duration: 1, operators: [] },
+              { id: 'r-tie-a', executed_at: '2026-04-01T12:00:00Z', duration: 2, operators: [] },
+            ],
+          },
+          {
+            id: 'j2',
+            name: null,
+            documents: null,
+            runs: [
+              { id: 'r-tie-b', executed_at: '2026-04-01T12:00:00Z', duration: 3, operators: [] },
+              { id: 'r-bad', executed_at: 'not-a-timestamp', duration: 4, operators: [] },
+            ],
+          },
+        ],
+      },
+    },
+    {
+      type: 'docpipe_flow',
+      details: {
+        id: 'flow-notime',
+        name: 'No Time Flow',
+        jobs: [
+          {
+            id: 'j3',
+            name: null,
+            documents: null,
+            runs: [
+              { id: 'r-null', executed_at: null, duration: null, operators: [] },
+            ],
+          },
+        ],
+      },
+    },
+  ],
+});
 
 export const libraryFixture = (
   overrides: Partial<DocumentLibraryResponse> = {}

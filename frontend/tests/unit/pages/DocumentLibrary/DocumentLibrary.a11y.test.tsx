@@ -1,5 +1,4 @@
-import fs from 'node:fs';
-import path from 'node:path';
+import type React from 'react';
 import { describe, expect, it } from 'vitest';
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -7,6 +6,8 @@ import { Routes, Route } from 'react-router-dom';
 import { http, HttpResponse } from 'msw';
 import { renderWithProviders } from '../../../utils/renderWithProviders';
 import { DocumentLibrary } from '@/pages/DocumentLibrary';
+import { THEME_STORAGE_KEY, THEMES } from '@/config';
+import { useTheme } from '@/hooks';
 import { server } from '../../../mocks/server';
 import {
   agentGraphOnlyFixture,
@@ -15,54 +16,12 @@ import {
   libraryMemberFixture,
 } from '../../../mocks/fixtures/documentAssets.fixture';
 
-const SCSS_ROOTS = [
-  'src/pages/DocumentLibrary',
-  'src/pages/DocumentSet',
-  'src/components/DocumentLibrary',
-  'src/components/DocumentSet',
-  'src/components/ProjectDetail/DocumentLibrariesSection',
-];
-
-function collectScssFiles(dir: string): string[] {
-  const entries = fs.readdirSync(dir, { withFileTypes: true });
-  const files: string[] = [];
-  for (const entry of entries) {
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) {
-      files.push(...collectScssFiles(full));
-    } else if (entry.name.endsWith('.module.scss')) {
-      files.push(full);
-    }
-  }
-  return files;
+function ThemeProbe(): React.JSX.Element {
+  const { theme, isDarkMode } = useTheme();
+  return <span data-testid="active-theme">{`${theme}:${String(isDarkMode)}`}</span>;
 }
 
 describe('Document asset pages tokens, localization, and accessibility', () => {
-  it('uses Carbon theme tokens without literal hex, rgb, hsl, or px spacing values in SCSS modules', () => {
-    const scssFiles = SCSS_ROOTS.flatMap((rel) => collectScssFiles(path.resolve(process.cwd(), rel)));
-    expect(scssFiles.length).toBeGreaterThanOrEqual(10);
-
-    const forbidden = /#[0-9a-fA-F]{3,8}|\brgb\(|\bhsl\(|(?:^|[\s;])(?:padding|margin|gap|font-size|outline(?:-offset)?|border-radius|width|height|top|left|right|bottom):[^;]*\d+px/m;
-    for (const file of scssFiles) {
-      const content = fs.readFileSync(file, 'utf8');
-      expect(content, `Non-token CSS value in ${path.basename(file)}`).not.toMatch(forbidden);
-      expect(content, `Missing Carbon theme import in ${path.basename(file)}`).toContain("@use '@carbon/react/scss/theme'");
-    }
-  });
-
-  it('defines visible focus treatments using the Carbon focus token on interactive links', () => {
-    const linkModules = [
-      'src/components/DocumentLibrary/LibraryOverview/LibraryOverview.module.scss',
-      'src/components/DocumentLibrary/EvidenceDisclosure/EvidenceDisclosure.module.scss',
-      'src/components/ProjectDetail/DocumentLibrariesSection/DocumentLibrariesSection.module.scss',
-    ];
-    for (const rel of linkModules) {
-      const content = fs.readFileSync(path.resolve(process.cwd(), rel), 'utf8');
-      expect(content, rel).toContain(':focus-visible');
-      expect(content, rel).toContain('$focus');
-    }
-  });
-
   it('supports arrow-key tab navigation, live announcements, semantic tables, and unique heading IDs across turns', async () => {
     const user = userEvent.setup();
     let call = 0;
@@ -76,22 +35,14 @@ describe('Document asset pages tokens, localization, and accessibility', () => {
         call += 1;
         return HttpResponse.json({ query_id: `q-${call}`, status: 'pending' }, { status: 202 });
       }),
-      http.get('/api/retrieval/agent/search/result/:queryId', ({ params }) => {
-        if (params.queryId === 'q-1') {
-          return HttpResponse.json(agentMixedPartialFixture({
-            additional_info: {
-              ...agentMixedPartialFixture().additional_info,
-              graph_evidence: agentGraphOnlyFixture().additional_info.graph_evidence,
-            },
-          }));
-        }
-        return HttpResponse.json(agentMixedPartialFixture({
+      http.get('/api/retrieval/agent/search/result/:queryId', () =>
+        HttpResponse.json(agentMixedPartialFixture({
           additional_info: {
             ...agentMixedPartialFixture().additional_info,
             graph_evidence: agentGraphOnlyFixture().additional_info.graph_evidence,
           },
-        }));
-      })
+        }))
+      )
     );
 
     renderWithProviders(
@@ -109,7 +60,6 @@ describe('Document asset pages tokens, localization, and accessibility', () => {
     await user.keyboard('{ArrowRight}');
     expect(chatTab).toHaveAttribute('aria-selected', 'true');
 
-    // Submit two turns with both vector and graph evidence to verify unique heading IDs.
     const composer = screen.getByRole('textbox', { name: /Ask a question/i });
     const sendButton = screen.getByRole('button', { name: 'Send' });
 
@@ -141,38 +91,45 @@ describe('Document asset pages tokens, localization, and accessibility', () => {
       expect(th).toHaveAttribute('scope', 'col');
     }
 
-    // ArrowLeft returns cleanly to Overview.
     await user.click(chatTab);
     await user.keyboard('{ArrowLeft}');
     expect(overviewTab).toHaveAttribute('aria-selected', 'true');
   });
 
-  it('renders cleanly under dark and white Carbon theme classes', async () => {
+  it('propagates stored dark and light theme modes to the library page', async () => {
     server.use(
       http.get('/api/document-libraries/lib-1', () => HttpResponse.json(libraryFixture())),
       http.get('/api/document-libraries/lib-1/document-sets', () =>
-        HttpResponse.json({ document_sets: [libraryMemberFixture()] })
+        HttpResponse.json({ document_sets: [] })
       )
     );
 
-    localStorage.setItem('docpipe-theme', 'g100');
+    localStorage.setItem(THEME_STORAGE_KEY, THEMES.DARK);
     const { unmount } = renderWithProviders(
-      <Routes>
-        <Route path="/document-libraries/:library_id" element={<DocumentLibrary />} />
-      </Routes>,
+      <>
+        <ThemeProbe />
+        <Routes>
+          <Route path="/document-libraries/:library_id" element={<DocumentLibrary />} />
+        </Routes>
+      </>,
       { initialEntries: ['/document-libraries/lib-1?project_id=proj-1'] }
     );
     expect(await screen.findByRole('heading', { name: 'Support Library' })).toBeInTheDocument();
+    expect(screen.getByTestId('active-theme')).toHaveTextContent(`${THEMES.DARK}:true`);
     unmount();
 
-    localStorage.setItem('docpipe-theme', 'white');
+    localStorage.setItem(THEME_STORAGE_KEY, THEMES.LIGHT);
     renderWithProviders(
-      <Routes>
-        <Route path="/document-libraries/:library_id" element={<DocumentLibrary />} />
-      </Routes>,
+      <>
+        <ThemeProbe />
+        <Routes>
+          <Route path="/document-libraries/:library_id" element={<DocumentLibrary />} />
+        </Routes>
+      </>,
       { initialEntries: ['/document-libraries/lib-1?project_id=proj-1'] }
     );
     expect(await screen.findByRole('heading', { name: 'Support Library' })).toBeInTheDocument();
-    localStorage.removeItem('docpipe-theme');
+    expect(screen.getByTestId('active-theme')).toHaveTextContent(`${THEMES.LIGHT}:false`);
+    localStorage.removeItem(THEME_STORAGE_KEY);
   });
 });

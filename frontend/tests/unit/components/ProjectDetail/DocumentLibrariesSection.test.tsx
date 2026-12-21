@@ -34,7 +34,7 @@ describe('DocumentLibrariesSection', () => {
     expect(requestedUrls.some((u) => u.includes('project_id=proj-1'))).toBe(true);
   });
 
-  it('shows a loading skeleton without stale rows when switching projects', async () => {
+  it('replaces prior rows with a loading state when switching projects', async () => {
     let resolveSecond: (() => void) | undefined;
     const secondReady = new Promise<void>((resolve) => { resolveSecond = resolve; });
 
@@ -58,7 +58,8 @@ describe('DocumentLibrariesSection', () => {
 
     rerender(<DocumentLibrariesSection projectId="proj-2" />);
     expect(screen.queryByText('Alpha Lib')).not.toBeInTheDocument();
-    expect(document.querySelector('.cds--skeleton')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Refresh document libraries' })).toBeDisabled();
+    expect(screen.queryByRole('heading', { name: 'No document libraries' })).not.toBeInTheDocument();
 
     resolveSecond?.();
     expect(await screen.findByRole('link', { name: 'Beta Lib' })).toBeInTheDocument();
@@ -113,13 +114,15 @@ describe('DocumentLibrariesSection', () => {
   });
 
   it('preserves project filter on refresh and pagination', async () => {
-    const offsets: Array<string | null> = [];
+    const requestedParams: Array<{ projectId: string | null; offset: string | null }> = [];
     server.use(
       http.get('/api/document-libraries', ({ request }) => {
         const url = new URL(request.url);
-        expect(url.searchParams.get('project_id')).toBe('proj-1');
         const offset = url.searchParams.get('offset');
-        offsets.push(offset);
+        requestedParams.push({
+          projectId: url.searchParams.get('project_id'),
+          offset,
+        });
         if (offset === '20') {
           return HttpResponse.json([
             libraryFixture({ library_id: 'lib-21', name: 'Page 2 Lib', project_id: 'proj-1' }),
@@ -145,8 +148,9 @@ describe('DocumentLibrariesSection', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Refresh document libraries' }));
     await waitFor(() => {
-      expect(offsets).toEqual(['0', '20', '20']);
+      expect(requestedParams.map((entry) => entry.offset)).toEqual(['0', '20', '20']);
     });
+    expect(requestedParams.every((entry) => entry.projectId === 'proj-1')).toBe(true);
 
     fireEvent.click(screen.getByRole('button', { name: 'Previous page' }));
     expect(await screen.findByRole('link', { name: 'Lib 1' })).toBeInTheDocument();

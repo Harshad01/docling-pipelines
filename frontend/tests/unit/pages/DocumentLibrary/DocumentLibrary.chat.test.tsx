@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { Routes, Route } from 'react-router-dom';
+import { Routes, Route, useNavigate } from 'react-router-dom';
 import { http, HttpResponse } from 'msw';
 import { renderWithProviders } from '../../../utils/renderWithProviders';
 import { DocumentLibrary } from '@/pages/DocumentLibrary';
 import { apiClient, configureApiClient, resetAuthRedirectLatch } from '@/services/api/client';
-import { clearSession } from '@/slices/authSlice';
+import { clearSession, loginUser } from '@/slices/authSlice';
 import { server } from '../../../mocks/server';
 import {
   agentGraphOnlyFixture,
@@ -16,20 +16,40 @@ import {
 } from '../../../mocks/fixtures/documentAssets.fixture';
 import { authStateFixture } from '../../../mocks/fixtures/store.fixture';
 
-function setupLibraryHandlers(memberSets = [libraryMemberFixture()]): void {
+function setupLibraryHandlers(libraryId = 'lib-1', memberSets = [libraryMemberFixture()]): void {
   server.use(
-    http.get('/api/document-libraries/lib-1', () => HttpResponse.json(libraryFixture())),
-    http.get('/api/document-libraries/lib-1/document-sets', () =>
+    http.get(`/api/document-libraries/${libraryId}`, () =>
+      HttpResponse.json(libraryFixture({ library_id: libraryId, name: libraryId === 'lib-1' ? 'Support Library' : 'Billing Library' }))
+    ),
+    http.get(`/api/document-libraries/${libraryId}/document-sets`, () =>
       HttpResponse.json({ document_sets: memberSets })
     )
   );
 }
 
-function renderLibrary(preloadedState?: NonNullable<Parameters<typeof renderWithProviders>[1]>['preloadedState']) {
-  const result = renderWithProviders(
+function LibrarySwitcher({ children }: { readonly children: React.ReactNode }) {
+  const navigate = useNavigate();
+  return (
+    <>
+      <button type="button" onClick={() => { void navigate('/document-libraries/lib-2?project_id=proj-1'); }}>
+        Switch library
+      </button>
+      {children}
+    </>
+  );
+}
+
+function renderLibrary(
+  preloadedState?: NonNullable<Parameters<typeof renderWithProviders>[1]>['preloadedState'],
+  withSwitcher = false
+) {
+  const routes = (
     <Routes>
       <Route path="/document-libraries/:library_id" element={<DocumentLibrary />} />
-    </Routes>,
+    </Routes>
+  );
+  const result = renderWithProviders(
+    withSwitcher ? <LibrarySwitcher>{routes}</LibrarySwitcher> : routes,
     {
       initialEntries: ['/document-libraries/lib-1?project_id=proj-1'],
       preloadedState,
@@ -39,8 +59,8 @@ function renderLibrary(preloadedState?: NonNullable<Parameters<typeof renderWith
   return result;
 }
 
-async function openChatTab(user: ReturnType<typeof userEvent.setup>): Promise<void> {
-  expect(await screen.findByRole('heading', { name: 'Support Library' })).toBeInTheDocument();
+async function openChatTab(user: ReturnType<typeof userEvent.setup>, heading = 'Support Library'): Promise<void> {
+  expect(await screen.findByRole('heading', { name: heading })).toBeInTheDocument();
   await user.click(screen.getByRole('tab', { name: 'Chat' }));
 }
 
@@ -51,17 +71,16 @@ describe('DocumentLibrary Chat', () => {
   beforeEach(() => {
     mockAssign.mockClear();
     resetAuthRedirectLatch();
-    delete (window as unknown as { location?: Location }).location;
-    (window as unknown as { location: Location }).location = {
+    vi.stubGlobal('location', {
       ...originalLocation,
       pathname: '/ui/document-libraries/lib-1',
       search: '?project_id=proj-1',
       assign: mockAssign,
-    } as Location;
+    });
   });
 
   afterEach(() => {
-    (window as unknown as { location: Location }).location = originalLocation;
+    vi.unstubAllGlobals();
     resetAuthRedirectLatch();
   });
 
@@ -86,7 +105,10 @@ describe('DocumentLibrary Chat', () => {
         if (pollCount === 1) {
           return HttpResponse.json({ query_id: 'q-1', status: 'pending' }, { status: 202 });
         }
-        return HttpResponse.json(agentGraphOnlyFixture(), { status: 200 });
+        return HttpResponse.json(
+          agentGraphOnlyFixture({ generated_text: 'Renewals occur on 1 January 2027.' }),
+          { status: 200 }
+        );
       })
     );
 
@@ -108,7 +130,7 @@ describe('DocumentLibrary Chat', () => {
     await user.click(sendButton);
     expect(await screen.findByText('When does the agreement renew?')).toBeInTheDocument();
     expect(
-      await screen.findByText('The supplier agreement renews on 1 January 2027.', { selector: 'p[class*="answerText"]' })
+      await screen.findByText('Renewals occur on 1 January 2027.', { selector: 'p' })
     ).toBeInTheDocument();
 
     expect(capturedSubmitHeader).toBe('XMLHttpRequest');
@@ -167,16 +189,15 @@ describe('DocumentLibrary Chat', () => {
     ]);
   });
 
-  it('disables Send while a turn is pending and when the library has no document sets', async () => {
+  it('disables Send when the library has no document sets', async () => {
     const user = userEvent.setup();
-    setupLibraryHandlers([]);
+    setupLibraryHandlers('lib-1', []);
 
     renderLibrary();
     await openChatTab(user);
 
     expect(screen.getByText('There are no document sets in this library to query.')).toBeInTheDocument();
-    const composer = screen.getByRole('textbox', { name: /Ask a question/i });
-    await user.type(composer, 'Hello');
+    await user.type(screen.getByRole('textbox', { name: /Ask a question/i }), 'Hello');
     expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
   });
 
@@ -198,22 +219,13 @@ describe('DocumentLibrary Chat', () => {
             additional_info: {
               ...agentGraphOnlyFixture().additional_info,
               graph_evidence: [],
-              graph_coverage: {
-                incomplete: true,
-                reasons: ['unavailable'],
-                calls: [],
-              },
+              graph_coverage: { incomplete: true, reasons: ['unavailable'], calls: [] },
             },
           })
         )
       ),
       http.get('/api/retrieval/agent/search/result/q-2', () =>
-        HttpResponse.json(
-          agentGraphOnlyFixture({
-            generated_text: null,
-            results: [],
-          })
-        )
+        HttpResponse.json(agentGraphOnlyFixture({ generated_text: null, results: [] }))
       )
     );
 
@@ -259,7 +271,7 @@ describe('DocumentLibrary Chat', () => {
     expect(screen.getByText(/fan-out limit reached/i)).toBeInTheDocument();
   });
 
-  it('handles 501, 503, 404 expired poll, and explicit retry without duplicate submissions', async () => {
+  it('shows unavailable and busy messages for 501 and 503 responses', async () => {
     const user = userEvent.setup();
     setupLibraryHandlers();
     let submitCount = 0;
@@ -267,16 +279,36 @@ describe('DocumentLibrary Chat', () => {
     server.use(
       http.post('/api/retrieval/agent/search', () => {
         submitCount += 1;
-        if (submitCount === 1) {
-          return HttpResponse.json({ detail: 'Disabled' }, { status: 501 });
-        }
-        if (submitCount === 2) {
-          return HttpResponse.json({ detail: 'Busy' }, { status: 503 });
-        }
-        if (submitCount === 3) {
-          return HttpResponse.json({ query_id: 'q-exp', status: 'pending' }, { status: 202 });
-        }
-        return HttpResponse.json({ query_id: 'q-ok', status: 'pending' }, { status: 202 });
+        return submitCount === 1
+          ? HttpResponse.json({ detail: 'Disabled' }, { status: 501 })
+          : HttpResponse.json({ detail: 'Busy' }, { status: 503 });
+      })
+    );
+
+    renderLibrary();
+    await openChatTab(user);
+    const composer = screen.getByRole('textbox', { name: /Ask a question/i });
+    const sendButton = screen.getByRole('button', { name: 'Send' });
+
+    await user.type(composer, 'First attempt');
+    await user.click(sendButton);
+    expect(await screen.findByText(/chat service is currently unavailable/i)).toBeInTheDocument();
+    expect(sendButton).toBeDisabled();
+
+    await user.type(composer, 'Second attempt');
+    await user.click(sendButton);
+    expect(await screen.findByText(/chat service is currently busy/i)).toBeInTheDocument();
+  });
+
+  it('stops polling on 404 expired result and submits again only on explicit click', async () => {
+    const user = userEvent.setup();
+    setupLibraryHandlers();
+    let submitCount = 0;
+
+    server.use(
+      http.post('/api/retrieval/agent/search', () => {
+        submitCount += 1;
+        return HttpResponse.json({ query_id: submitCount === 1 ? 'q-exp' : 'q-ok', status: 'pending' }, { status: 202 });
       }),
       http.get('/api/retrieval/agent/search/result/q-exp', () =>
         HttpResponse.json({ detail: 'Not found' }, { status: 404 })
@@ -288,26 +320,15 @@ describe('DocumentLibrary Chat', () => {
 
     renderLibrary();
     await openChatTab(user);
-    const composer = screen.getByRole('textbox', { name: /Ask a question/i });
-    const sendButton = screen.getByRole('button', { name: 'Send' });
+    await user.type(screen.getByRole('textbox', { name: /Ask a question/i }), 'Expiring question');
+    await user.click(screen.getByRole('button', { name: 'Send' }));
 
-    await user.type(composer, 'First attempt');
-    await user.click(sendButton);
-    expect(await screen.findByText(/chat service is currently unavailable/i)).toBeInTheDocument();
-    expect(sendButton).toBeDisabled(); // composer cleared
-
-    await user.type(composer, 'Second attempt');
-    await user.click(sendButton);
-    expect(await screen.findByText(/chat service is currently busy/i)).toBeInTheDocument();
-
-    await user.type(composer, 'Third attempt');
-    await user.click(sendButton);
     expect(await screen.findByText(/result is unavailable or expired/i)).toBeInTheDocument();
-    expect(submitCount).toBe(3);
+    expect(submitCount).toBe(1);
 
     await user.click(screen.getByRole('button', { name: 'Submit again' }));
     expect(await screen.findByText('Recovered answer')).toBeInTheDocument();
-    expect(submitCount).toBe(4);
+    expect(submitCount).toBe(2);
   });
 
   it('preserves 401 and 403 handling on chat calls', async () => {
@@ -334,15 +355,13 @@ describe('DocumentLibrary Chat', () => {
     await user.type(screen.getByRole('textbox', { name: /Ask a question/i }), 'Unauth question');
     await user.click(screen.getByRole('button', { name: 'Send' }));
     await waitFor(() => {
-      expect(mockAssign).toHaveBeenCalledWith(
-        expect.stringContaining('/ui/login?return_to=')
-      );
+      expect(mockAssign).toHaveBeenCalledWith(expect.stringContaining('/ui/login?return_to='));
       expect(store.getState().auth.user).toBeNull();
     });
     expect(await screen.findByText('Sign in required')).toBeInTheDocument();
   });
 
-  it('stops polling and clears transcript on New session, leaving Chat, and identity change', async () => {
+  it('clears transcript and ignores late response on New session', async () => {
     const user = userEvent.setup();
     setupLibraryHandlers();
     let resolveDelayed: ((value: Response) => void) | null = null;
@@ -354,15 +373,12 @@ describe('DocumentLibrary Chat', () => {
       ),
       http.get('/api/retrieval/agent/search/result/q-slow', () => {
         pollCalls += 1;
-        return new Promise<Response>((resolve) => {
-          resolveDelayed = resolve;
-        });
+        return new Promise<Response>((resolve) => { resolveDelayed = resolve; });
       })
     );
 
     const { store } = renderLibrary({ auth: authStateFixture({ username: 'alice' }) });
     await openChatTab(user);
-
     await user.type(screen.getByRole('textbox', { name: /Ask a question/i }), 'Slow question');
     await user.click(screen.getByRole('button', { name: 'Send' }));
     await waitFor(() => { expect(pollCalls).toBe(1); });
@@ -377,30 +393,107 @@ describe('DocumentLibrary Chat', () => {
       expect(store.getState().documentAssets.chat.turns).toHaveLength(0);
     });
     expect(screen.queryByText('Late answer')).not.toBeInTheDocument();
+    expect(pollCalls).toBe(1);
+  });
 
-    // Switching back to Overview unmounts Chat and stops polling
+  it('stops polling and discards late response when leaving the Chat tab', async () => {
+    const user = userEvent.setup();
+    setupLibraryHandlers();
+    let resolveDelayed: ((value: Response) => void) | null = null;
+    let pollCalls = 0;
+
+    server.use(
+      http.post('/api/retrieval/agent/search', () =>
+        HttpResponse.json({ query_id: 'q-tab', status: 'pending' }, { status: 202 })
+      ),
+      http.get('/api/retrieval/agent/search/result/q-tab', () => {
+        pollCalls += 1;
+        return new Promise<Response>((resolve) => { resolveDelayed = resolve; });
+      })
+    );
+
+    const { store } = renderLibrary({ auth: authStateFixture({ username: 'alice' }) });
+    await openChatTab(user);
     await user.type(screen.getByRole('textbox', { name: /Ask a question/i }), 'Tab switch question');
     await user.click(screen.getByRole('button', { name: 'Send' }));
-    await waitFor(() => { expect(pollCalls).toBe(2); });
+    await waitFor(() => { expect(pollCalls).toBe(1); });
 
     await user.click(screen.getByRole('tab', { name: 'Overview' }));
     act(() => {
-      resolveDelayed?.(HttpResponse.json(agentGraphOnlyFixture({ generated_text: 'Post-nav answer' })));
+      resolveDelayed?.(HttpResponse.json({ query_id: 'q-tab', status: 'pending' }, { status: 202 }));
     });
-    await waitFor(() => {
-      expect(store.getState().documentAssets.chat.turns).toHaveLength(0);
-    });
+    await new Promise((resolve) => { setTimeout(resolve, 60); });
+    expect(pollCalls).toBe(1);
+    expect(store.getState().documentAssets.chat.turns).toHaveLength(0);
+  });
 
-    // Identity change clears prior transcript
-    await user.click(screen.getByRole('tab', { name: 'Chat' }));
+  it('clears chat transcript when switching to another library', async () => {
+    const user = userEvent.setup();
+    setupLibraryHandlers('lib-1');
+    setupLibraryHandlers('lib-2');
+    server.use(
+      http.post('/api/retrieval/agent/search', () =>
+        HttpResponse.json({ query_id: 'q-lib1', status: 'pending' }, { status: 202 })
+      ),
+      http.get('/api/retrieval/agent/search/result/q-lib1', () =>
+        HttpResponse.json(agentGraphOnlyFixture({ generated_text: 'Lib 1 answer' }))
+      )
+    );
+
+    renderLibrary({ auth: authStateFixture({ username: 'alice' }) }, true);
+    await openChatTab(user, 'Support Library');
+    await user.type(screen.getByRole('textbox', { name: /Ask a question/i }), 'Lib 1 question');
+    await user.click(screen.getByRole('button', { name: 'Send' }));
+    expect(await screen.findByText('Lib 1 answer')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Switch library' }));
+    expect(await screen.findByRole('heading', { name: 'Billing Library' })).toBeInTheDocument();
+    expect(screen.queryByText('Lib 1 question')).not.toBeInTheDocument();
+    expect(screen.queryByText('Lib 1 answer')).not.toBeInTheDocument();
+  });
+
+  it('clears chat transcript on sign-out and on identity change from user A to user B', async () => {
+    const user = userEvent.setup();
+    setupLibraryHandlers();
+    let call = 0;
+
+    server.use(
+      http.post('/api/retrieval/agent/search', () => {
+        call += 1;
+        return HttpResponse.json({ query_id: `q-id-${call}`, status: 'pending' }, { status: 202 });
+      }),
+      http.get('/api/retrieval/agent/search/result/:queryId', ({ params }) =>
+        HttpResponse.json(agentGraphOnlyFixture({ generated_text: `Answer ${String(params.queryId)}` }))
+      )
+    );
+
+    const { store } = renderLibrary({ auth: authStateFixture({ username: 'alice' }) });
+    await openChatTab(user);
     await user.type(screen.getByRole('textbox', { name: /Ask a question/i }), 'Alice question');
     await user.click(screen.getByRole('button', { name: 'Send' }));
-    await waitFor(() => { expect(pollCalls).toBe(3); });
+    expect(await screen.findByText('Answer q-id-1')).toBeInTheDocument();
+
+    act(() => {
+      store.dispatch(
+        loginUser.fulfilled(
+          { username: 'bob', email: '', full_name: 'Bob', roles: ['viewer'] },
+          'req-bob',
+          { username: 'bob', password: '' }
+        )
+      );
+    });
+    expect(await screen.findByText('Ask a question about the document sets in this library.')).toBeInTheDocument();
+    expect(screen.queryByText('Alice question')).not.toBeInTheDocument();
+    expect(screen.queryByText('Answer q-id-1')).not.toBeInTheDocument();
+
+    await user.type(screen.getByRole('textbox', { name: /Ask a question/i }), 'Bob question');
+    await user.click(screen.getByRole('button', { name: 'Send' }));
+    expect(await screen.findByText('Answer q-id-2')).toBeInTheDocument();
 
     act(() => {
       store.dispatch(clearSession());
     });
     expect(await screen.findByText('Sign in required')).toBeInTheDocument();
-    expect(screen.queryByText('Alice question')).not.toBeInTheDocument();
+    expect(screen.queryByText('Bob question')).not.toBeInTheDocument();
   });
 });

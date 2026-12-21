@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Routes, Route } from 'react-router-dom';
@@ -14,10 +14,13 @@ import {
   libraryMemberFixture,
 } from '../../../mocks/fixtures/documentAssets.fixture';
 
+let activeRequestListener: ((payload: { request: Request }) => void) | null = null;
+
 function setupHandlers(response: ReturnType<typeof agentGraphOnlyFixture>, requestedUrls: string[]): void {
-  server.events.on('request:start', ({ request }) => {
+  activeRequestListener = ({ request }) => {
     requestedUrls.push(new URL(request.url).pathname);
-  });
+  };
+  server.events.on('request:start', activeRequestListener);
 
   server.use(
     http.get('/api/document-libraries/lib-1', () => HttpResponse.json(libraryFixture())),
@@ -55,10 +58,20 @@ describe('safeHttpUrl', () => {
 });
 
 describe('DocumentLibrary Chat returned-evidence inspection', () => {
+  afterEach(() => {
+    if (activeRequestListener) {
+      server.events.removeListener('request:start', activeRequestListener);
+      activeRequestListener = null;
+    }
+  });
+
   it('renders graph-only evidence with returned document/chunk identities, null pages unavailable, and no browsing calls', async () => {
     const user = userEvent.setup();
     const requestedUrls: string[] = [];
-    setupHandlers(agentGraphOnlyFixture(), requestedUrls);
+    setupHandlers(
+      agentGraphOnlyFixture({ generated_text: 'Agreement renewal date is 1 January 2027.' }),
+      requestedUrls
+    );
 
     renderWithProviders(
       <Routes>
@@ -69,9 +82,7 @@ describe('DocumentLibrary Chat returned-evidence inspection', () => {
 
     await askAndOpenSources(user, 'When does it renew?');
 
-    expect(
-      screen.getByText('The supplier agreement renews on 1 January 2027.', { selector: 'p[class*="answerText"]' })
-    ).toBeInTheDocument();
+    expect(screen.getByText('Agreement renewal date is 1 January 2027.')).toBeInTheDocument();
     expect(screen.queryByText('No answer or supporting evidence was returned.')).not.toBeInTheDocument();
     expect(screen.queryByText('Vector results')).not.toBeInTheDocument();
 
@@ -86,6 +97,43 @@ describe('DocumentLibrary Chat returned-evidence inspection', () => {
     // Ensure no document/graph browsing endpoints are called.
     expect(requestedUrls.some((path) => path.includes('/documents'))).toBe(false);
     expect(requestedUrls.some((path) => path.includes('/graph'))).toBe(false);
+  });
+
+  it('shows Answer text is unavailable when vector-only evidence is returned without generated text', async () => {
+    const user = userEvent.setup();
+    const requestedUrls: string[] = [];
+    setupHandlers(
+      agentGraphOnlyFixture({
+        generated_text: null,
+        results: [
+          {
+            source: 'vector',
+            data: [{ document_id: 'doc-vec-1', text: 'Relevant excerpt', score: 0.91 }],
+            metadata: { document_set_id: 'set-1' },
+          },
+        ],
+        additional_info: {
+          ...agentGraphOnlyFixture().additional_info,
+          graph_evidence: [],
+        },
+      }),
+      requestedUrls
+    );
+
+    renderWithProviders(
+      <Routes>
+        <Route path="/document-libraries/:library_id" element={<DocumentLibrary />} />
+      </Routes>,
+      { initialEntries: ['/document-libraries/lib-1?project_id=proj-1'] }
+    );
+
+    await askAndOpenSources(user, 'Vector only?');
+
+    expect(screen.getByText('Answer text is unavailable.')).toBeInTheDocument();
+    expect(screen.queryByText('No answer or supporting evidence was returned.')).not.toBeInTheDocument();
+    const vectorSection = screen.getByRole('region', { name: 'Vector results' });
+    expect(within(vectorSection).getByText('doc-vec-1')).toBeInTheDocument();
+    expect(within(vectorSection).getByText('Relevant excerpt')).toBeInTheDocument();
   });
 
   it('exposes both vector and graph evidence separately for mixed partial responses without relabeling vector rows', async () => {

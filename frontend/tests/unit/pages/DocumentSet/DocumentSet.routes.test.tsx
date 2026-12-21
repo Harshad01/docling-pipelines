@@ -5,7 +5,12 @@ import { http, HttpResponse } from 'msw';
 import { renderWithProviders } from '../../../utils/renderWithProviders';
 import { DocumentSet } from '@/pages/DocumentSet';
 import { server } from '../../../mocks/server';
-import { dataCardFixture, documentSetFixture } from '../../../mocks/fixtures/documentAssets.fixture';
+import {
+  PRODUCER_FLOW_ID,
+  dataCardFixture,
+  documentSetFixture,
+  producerFlowHandler,
+} from '../../../mocks/fixtures/documentAssets.fixture';
 
 function renderDocumentSet(entry: string) {
   return renderWithProviders(
@@ -23,7 +28,7 @@ describe('DocumentSet route and association checks', () => {
       http.get('/api/document-sets/set-1/data-card', () =>
         HttpResponse.json(dataCardFixture())
       ),
-      http.get('/api/flows/5d0c1f4a-1c6e-4a54-9d0c-6f1f6f0f9a11', () =>
+      http.get(`/api/flows/${PRODUCER_FLOW_ID}`, () =>
         HttpResponse.json({ detail: 'Flow deleted' }, { status: 404 })
       )
     );
@@ -73,13 +78,7 @@ describe('DocumentSet route and association checks', () => {
         }
         return HttpResponse.json(dataCardFixture());
       }),
-      http.get('/api/flows/5d0c1f4a-1c6e-4a54-9d0c-6f1f6f0f9a11', () =>
-        HttpResponse.json({
-          flow_id: '5d0c1f4a-1c6e-4a54-9d0c-6f1f6f0f9a11',
-          name: 'support-ingest',
-          container_id: 'proj-1',
-        })
-      )
+      producerFlowHandler('proj-1')
     );
 
     renderDocumentSet('/document-sets/set-1?project_id=proj-1');
@@ -96,13 +95,65 @@ describe('DocumentSet route and association checks', () => {
       http.get('/api/document-sets/set-1/data-card', () =>
         HttpResponse.json(dataCardFixture())
       ),
-      http.get('/api/flows/5d0c1f4a-1c6e-4a54-9d0c-6f1f6f0f9a11', () =>
+      http.get(`/api/flows/${PRODUCER_FLOW_ID}`, () =>
         HttpResponse.json({ detail: 'Boom' }, { status: 500 })
       )
     );
 
     renderDocumentSet('/document-sets/set-1?project_id=proj-1');
     expect(await screen.findByRole('heading', { name: 'Unable to verify project association' })).toBeInTheDocument();
+  });
+
+  it('shows a retryable association error on a context-free route when card returns 500', async () => {
+    let attempts = 0;
+    server.use(
+      http.get('/api/document-sets/set-1', () => HttpResponse.json(documentSetFixture())),
+      http.get('/api/document-sets/set-1/data-card', () => {
+        attempts += 1;
+        if (attempts === 1) {
+          return HttpResponse.json({ detail: 'Server error' }, { status: 500 });
+        }
+        return HttpResponse.json(dataCardFixture());
+      }),
+      producerFlowHandler('proj-1')
+    );
+
+    renderDocumentSet('/document-sets/set-1');
+    expect(await screen.findByRole('heading', { name: 'Unable to verify project association' })).toBeInTheDocument();
+    expect(screen.queryByText('Unassigned')).not.toBeInTheDocument();
+    expect(screen.queryByText('No producing flows recorded.')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByRole('heading', { name: 'Support Set' })).toBeInTheDocument();
+  });
+
+  it('shows a retryable association error on a context-free route when producer flow lookup returns 500', async () => {
+    let attempts = 0;
+    server.use(
+      http.get('/api/document-sets/set-1', () => HttpResponse.json(documentSetFixture())),
+      http.get('/api/document-sets/set-1/data-card', () =>
+        HttpResponse.json(dataCardFixture())
+      ),
+      http.get(`/api/flows/${PRODUCER_FLOW_ID}`, () => {
+        attempts += 1;
+        if (attempts === 1) {
+          return HttpResponse.json({ detail: 'Boom' }, { status: 500 });
+        }
+        return HttpResponse.json({
+          flow_id: PRODUCER_FLOW_ID,
+          name: 'support-ingest',
+          container_id: 'proj-1',
+        });
+      })
+    );
+
+    renderDocumentSet('/document-sets/set-1');
+    expect(await screen.findByRole('heading', { name: 'Unable to verify project association' })).toBeInTheDocument();
+    expect(screen.queryByText('Flow unavailable')).not.toBeInTheDocument();
+    expect(screen.queryByText('Unassigned')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    expect(await screen.findByRole('heading', { name: 'Support Set' })).toBeInTheDocument();
   });
 
   it('shows not found for an unknown document set ID', async () => {

@@ -1,14 +1,18 @@
-import { describe, it, expect } from 'vitest';
-import { screen, within } from '@testing-library/react';
+import { describe, it, expect, vi } from 'vitest';
+import { fireEvent, screen, within } from '@testing-library/react';
 import { Routes, Route } from 'react-router-dom';
 import { http, HttpResponse } from 'msw';
 import { renderWithProviders } from '../../../utils/renderWithProviders';
 import { Breadcrumb } from '@/components/common/Breadcrumb';
+import { DocumentSetProvenance } from '@/components/DocumentSet/DocumentSetProvenance';
 import { DocumentSet } from '@/pages/DocumentSet';
 import { server } from '../../../mocks/server';
 import {
+  PRODUCER_FLOW_ID,
   dataCardFixture,
   documentSetFixture,
+  producerFlowHandler,
+  tiedLatestDataCardFixture,
   twoProjectDataCardFixture,
 } from '../../../mocks/fixtures/documentAssets.fixture';
 import { projectDomainFixture } from '../../../mocks/fixtures/project.fixture';
@@ -33,31 +37,23 @@ describe('DocumentSet provenance and read-only data card', () => {
     server.use(
       http.get('/api/document-sets/set-1', () => HttpResponse.json(documentSetFixture())),
       http.get('/api/document-sets/set-1/data-card', () => HttpResponse.json(dataCardFixture())),
-      http.get('/api/flows/5d0c1f4a-1c6e-4a54-9d0c-6f1f6f0f9a11', () =>
-        HttpResponse.json({
-          flow_id: '5d0c1f4a-1c6e-4a54-9d0c-6f1f6f0f9a11',
-          name: 'support-ingest',
-          container_id: 'proj-1',
-        })
-      )
+      producerFlowHandler('proj-1')
     );
 
     renderSet('/document-sets/set-1?project_id=proj-1');
     expect(await screen.findByRole('heading', { name: 'Support Set' })).toBeInTheDocument();
 
-    // Source details
-    expect(screen.getByText(/s3/)).toBeInTheDocument();
-    expect(screen.getByText(/support-bucket/)).toBeInTheDocument();
-    expect(screen.getByText(/articles\//)).toBeInTheDocument();
+    // Exact source summary (input / name — paths)
+    expect(screen.getByText('s3 / support-bucket — articles/')).toBeInTheDocument();
 
     // Flow, job, run links using live project context
     expect(screen.getByRole('link', { name: 'support-ingest' })).toHaveAttribute(
       'href',
-      '/flows/5d0c1f4a-1c6e-4a54-9d0c-6f1f6f0f9a11?project_id=proj-1'
+      `/flows/${PRODUCER_FLOW_ID}?project_id=proj-1`
     );
     expect(screen.getByRole('link', { name: 'run-1' })).toHaveAttribute(
       'href',
-      '/flows/5d0c1f4a-1c6e-4a54-9d0c-6f1f6f0f9a11/runs/run-1?project_id=proj-1'
+      `/flows/${PRODUCER_FLOW_ID}/runs/run-1?project_id=proj-1`
     );
     expect(screen.getByText('job-1')).toBeInTheDocument();
     expect(screen.getByText('42s')).toBeInTheDocument();
@@ -65,12 +61,6 @@ describe('DocumentSet provenance and read-only data card', () => {
     // Operators appear in recorded order
     const opList = screen.getByRole('list', { name: 'Operators' });
     const items = within(opList).getAllByRole('listitem');
-    expect(items.map((el) => el.textContent)).toEqual(
-      expect.arrayContaining([
-        expect.stringContaining('ingest_source'),
-        expect.stringContaining('graph_store'),
-      ])
-    );
     expect(items[0]?.textContent).toContain('ingest_source');
     expect(items[items.length - 1]?.textContent).toContain('graph_store');
 
@@ -143,14 +133,17 @@ describe('DocumentSet provenance and read-only data card', () => {
       http.get('/api/document-sets/set-hist/data-card', () =>
         HttpResponse.json(dataCardFixture({ propagate_source_acls: null }))
       ),
-      http.get('/api/flows/5d0c1f4a-1c6e-4a54-9d0c-6f1f6f0f9a11', () =>
+      http.get(`/api/flows/${PRODUCER_FLOW_ID}`, () =>
         HttpResponse.json({ detail: 'Deleted' }, { status: 404 })
       )
     );
 
     renderSet('/document-sets/set-hist');
     expect(await screen.findByRole('heading', { name: 'Historical Set' })).toBeInTheDocument();
-    expect(screen.getByText('support-ingest')).toBeInTheDocument();
+    const flowHeading = screen.getByRole('heading', { name: 'support-ingest' });
+    const flowCard = flowHeading.closest('article');
+    expect(flowCard).not.toBeNull();
+    expect(within(flowCard!).getByText('Flow unavailable')).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'support-ingest' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'run-1' })).not.toBeInTheDocument();
 
@@ -159,66 +152,43 @@ describe('DocumentSet provenance and read-only data card', () => {
     expect(screen.getByText(/retrieval may be restricted/i)).toBeInTheDocument();
   });
 
+  it('distinguishes producer lookup errors with retry from 404 Flow unavailable', () => {
+    const onRetry = vi.fn();
+    renderWithProviders(
+      <DocumentSetProvenance
+        card={dataCardFixture()}
+        flowResolutions={{
+          [PRODUCER_FLOW_ID]: {
+            status: 'error',
+            error: {
+              status: 500,
+              code: 'internal_error',
+              message: 'Flow lookup failed',
+              retriable: true,
+            },
+          },
+        }}
+        onRetryFlow={onRetry}
+      />
+    );
+
+    const flowCard = screen.getByRole('heading', { name: 'support-ingest' }).closest('article');
+    expect(flowCard).not.toBeNull();
+    expect(within(flowCard!).getByText('Unable to load producing flow')).toBeInTheDocument();
+    expect(within(flowCard!).getByText('Flow lookup failed')).toBeInTheDocument();
+    expect(within(flowCard!).queryByText('Flow unavailable')).not.toBeInTheDocument();
+
+    fireEvent.click(within(flowCard!).getByRole('button', { name: 'Retry' }));
+    expect(onRetry).toHaveBeenCalledTimes(1);
+  });
+
   it('displays tied latest runs and time-unavailable runs faithfully', async () => {
     server.use(
       http.get('/api/document-sets/set-ties', () =>
         HttpResponse.json(documentSetFixture({ id: 'set-ties', name: 'Ties Set' }))
       ),
       http.get('/api/document-sets/set-ties/data-card', () =>
-        HttpResponse.json({
-          purpose: null,
-          summary: null,
-          curator: null,
-          language: null,
-          collection_criteria: null,
-          propagate_source_acls: null,
-          flows: [
-            {
-              type: 'docpipe_flow',
-              details: {
-                id: 'flow-tied',
-                name: 'Tied Flow',
-                jobs: [
-                  {
-                    id: 'j1',
-                    name: null,
-                    documents: null,
-                    runs: [
-                      { id: 'r-old', executed_at: '2026-04-01T10:00:00Z', duration: 1, operators: [] },
-                      { id: 'r-tie-a', executed_at: '2026-04-01T12:00:00Z', duration: 2, operators: [] },
-                    ],
-                  },
-                  {
-                    id: 'j2',
-                    name: null,
-                    documents: null,
-                    runs: [
-                      { id: 'r-tie-b', executed_at: '2026-04-01T12:00:00Z', duration: 3, operators: [] },
-                      { id: 'r-bad', executed_at: 'not-a-timestamp', duration: 4, operators: [] },
-                    ],
-                  },
-                ],
-              },
-            },
-            {
-              type: 'docpipe_flow',
-              details: {
-                id: 'flow-notime',
-                name: 'No Time Flow',
-                jobs: [
-                  {
-                    id: 'j3',
-                    name: null,
-                    documents: null,
-                    runs: [
-                      { id: 'r-null', executed_at: null, duration: null, operators: [] },
-                    ],
-                  },
-                ],
-              },
-            },
-          ],
-        })
+        HttpResponse.json(tiedLatestDataCardFixture())
       ),
       http.get('/api/flows/flow-tied', () =>
         HttpResponse.json({ flow_id: 'flow-tied', name: 'Tied Flow', container_id: 'proj-1' })

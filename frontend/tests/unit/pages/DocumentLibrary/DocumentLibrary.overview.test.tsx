@@ -102,6 +102,7 @@ describe('DocumentLibrary Overview and membership dialogs', () => {
 
   it('adds selected eligible sets via one bulk PUT, excludes existing members, and restores focus', async () => {
     const user = userEvent.setup();
+    let capturedProjectId: string | null = null;
     let putQueryIds: string | null = null;
     let memberVersion = 0;
 
@@ -120,8 +121,7 @@ describe('DocumentLibrary Overview and membership dialogs', () => {
         })
       ),
       http.get('/api/document-sets', ({ request }) => {
-        const url = new URL(request.url);
-        expect(url.searchParams.get('project_id')).toBe('proj-1');
+        capturedProjectId = new URL(request.url).searchParams.get('project_id');
         return HttpResponse.json({
           items: [
             documentSetFixture({ id: 'set-1', name: 'Existing Set' }),
@@ -151,6 +151,7 @@ describe('DocumentLibrary Overview and membership dialogs', () => {
     expect(confirmAdd).toBeDisabled();
 
     const checkbox = await within(dialog).findByRole('checkbox', { name: /Candidate A/i });
+    expect(capturedProjectId).toBe('proj-1');
     await user.click(checkbox);
     expect(confirmAdd).toBeEnabled();
 
@@ -161,6 +162,46 @@ describe('DocumentLibrary Overview and membership dialogs', () => {
     });
     expect(await screen.findByRole('link', { name: 'Candidate A' })).toBeInTheDocument();
     await waitFor(() => {
+      expect(addTrigger).toHaveFocus();
+    });
+  });
+
+  it('traps keyboard focus inside the Add dialog and restores focus on cancel', async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.get('/api/document-libraries/lib-1', () => HttpResponse.json(libraryFixture())),
+      http.get('/api/document-libraries/lib-1/document-sets', () =>
+        HttpResponse.json({ document_sets: [libraryMemberFixture({ id: 'set-1', name: 'Existing Set' })] })
+      ),
+      http.get('/api/document-sets', () =>
+        HttpResponse.json({
+          items: [documentSetFixture({ id: 'set-2', name: 'Candidate Trap' })],
+          total: 1,
+          limit: 20,
+          offset: 0,
+        })
+      )
+    );
+
+    renderLibrary();
+    expect(await screen.findByRole('link', { name: 'Existing Set' })).toBeInTheDocument();
+
+    const addTrigger = screen.getByRole('button', { name: 'Add document sets' });
+    await user.click(addTrigger);
+
+    const dialog = await screen.findByRole('dialog', { name: 'Add document sets' });
+    const checkbox = await within(dialog).findByRole('checkbox', { name: /Candidate Trap/i });
+    checkbox.focus();
+    expect(dialog.contains(document.activeElement)).toBe(true);
+
+    for (let step = 0; step < 6; step += 1) {
+      await user.tab();
+      expect(dialog.contains(document.activeElement)).toBe(true);
+    }
+
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: 'Add document sets' })).not.toBeInTheDocument();
       expect(addTrigger).toHaveFocus();
     });
   });
@@ -198,7 +239,30 @@ describe('DocumentLibrary Overview and membership dialogs', () => {
     expect(screen.queryByRole('link', { name: 'Candidate B' })).not.toBeInTheDocument();
   });
 
-  it('confirms membership removal, handles failure without removing row, and removes on 204', async () => {
+  it('restores focus to the remove button when canceling removal', async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.get('/api/document-libraries/lib-1', () => HttpResponse.json(libraryFixture())),
+      http.get('/api/document-libraries/lib-1/document-sets', () =>
+        HttpResponse.json({ document_sets: [libraryMemberFixture({ id: 'set-1', name: 'Support Set' })] })
+      )
+    );
+
+    renderLibrary();
+    expect(await screen.findByRole('link', { name: 'Support Set' })).toBeInTheDocument();
+
+    const removeButton = screen.getByRole('button', { name: 'Remove Support Set' });
+    await user.click(removeButton);
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(removeButton).toHaveFocus();
+    });
+  });
+
+  it('confirms membership removal, handles failure without removing row, removes on 204, and restores focus', async () => {
     const user = userEvent.setup();
     let deleteAttempt = 0;
     let deletedIds: string | null = null;
@@ -224,6 +288,7 @@ describe('DocumentLibrary Overview and membership dialogs', () => {
 
     renderLibrary();
     expect(await screen.findByRole('link', { name: 'Support Set' })).toBeInTheDocument();
+    const addTrigger = screen.getByRole('button', { name: 'Add document sets' });
 
     await user.click(screen.getByRole('button', { name: 'Remove Support Set' }));
     const dialog = await screen.findByRole('dialog');
@@ -238,6 +303,7 @@ describe('DocumentLibrary Overview and membership dialogs', () => {
     await waitFor(() => {
       expect(deletedIds).toBe('set-1');
       expect(screen.queryByRole('link', { name: 'Support Set' })).not.toBeInTheDocument();
+      expect(addTrigger).toHaveFocus();
     });
   });
 
