@@ -25,7 +25,7 @@ function setupLibraryHandlers(memberSets = [libraryMemberFixture()]): void {
   );
 }
 
-function renderLibrary(preloadedState?: Parameters<typeof renderWithProviders>[1]['preloadedState']) {
+function renderLibrary(preloadedState?: NonNullable<Parameters<typeof renderWithProviders>[1]>['preloadedState']) {
   const result = renderWithProviders(
     <Routes>
       <Route path="/document-libraries/:library_id" element={<DocumentLibrary />} />
