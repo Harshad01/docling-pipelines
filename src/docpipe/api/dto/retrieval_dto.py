@@ -11,6 +11,7 @@ from pydantic import (
     ConfigDict,
     Field,
     SerializerFunctionWrapHandler,
+    StrictInt,
     field_validator,
     model_serializer,
     model_validator,
@@ -26,7 +27,19 @@ AgentToolName = Literal[
     "get_chunk_context",
 ]
 
+GraphToolName = Literal["find_entities", "expand_entity", "find_path", "get_facts", "get_chunk_context"]
+GraphReason = Literal[
+    "result_limit",
+    "fanout_limit",
+    "candidate_limit",
+    "output_limit",
+    "deadline",
+    "unavailable",
+    "source_unavailable",
+]
+
 _GRAPH_FIELDS = ("graph_evidence", "graph_coverage")
+_EXACT = ConfigDict(extra="forbid")
 
 
 class AgentSearchStatus(StrEnum):
@@ -120,13 +133,127 @@ class AgentBudgetResponse(BaseModel):
     max_elapsed_ms: int
 
 
+class GraphRoleResponse(BaseModel):
+    """One ordered role of a fact."""
+
+    model_config = _EXACT
+
+    role: str
+    entity_id: str
+
+
+class GraphEvidenceEntryResponse(BaseModel):
+    """One authorized source chunk behind a fact. Every key is required; unknown values are null."""
+
+    model_config = _EXACT
+
+    document_id: str
+    chunk_sequence_number: StrictInt
+    quote: str
+    quote_start: StrictInt | None
+    quote_end: StrictInt | None
+    source_refs: list[str]
+    pages: list[StrictInt] | None
+    source_text: str
+    document_name: str | None
+    document_location: str | None
+
+    @field_validator("pages")
+    @classmethod
+    def _pages_are_null_or_distinct(cls, pages: list[int] | None) -> list[int] | None:
+        """Native pages are never an empty placeholder and never repeat."""
+        if pages is not None and (not pages or len(set(pages)) != len(pages)):
+            msg = "pages must be null or a nonempty list without duplicates"
+            raise ValueError(msg)
+        return pages
+
+
+class GraphFactResponse(BaseModel):
+    """An accepted fact with the evidence a client can cite."""
+
+    model_config = _EXACT
+
+    graph_id: str
+    fact_id: str
+    document_id: str
+    statement: str
+    predicate: str
+    roles: list[GraphRoleResponse]
+    attributes_json: str
+    anchor_kind: Literal["entity", "document"]
+    anchor_id: str
+    sources: list[Literal["structure", "open_llm", "schema_llm"]]
+    evidence: list[GraphEvidenceEntryResponse] = Field(min_length=1)
+
+
+class GraphPathStepResponse(BaseModel):
+    """One fact of a path with the roles that join its two entities."""
+
+    model_config = _EXACT
+
+    from_entity_id: str
+    from_role: str
+    fact: GraphFactResponse
+    to_role: str
+    to_entity_id: str
+
+
+class GraphPathItemResponse(BaseModel):
+    """A path of one or two facts."""
+
+    model_config = _EXACT
+
+    entity_ids: list[str] = Field(min_length=2, max_length=3)
+    steps: list[GraphPathStepResponse] = Field(min_length=1, max_length=2)
+
+
+class GraphChunkItemResponse(BaseModel):
+    """A visited chunk of ``get_chunk_context`` with the facts and entity IDs it contributed."""
+
+    model_config = _EXACT
+
+    document_id: str
+    chunk_sequence_number: StrictInt
+    seed: bool
+    facts: list[GraphFactResponse]
+    entity_ids: list[str]
+
+
+class GraphCallCoverageResponse(BaseModel):
+    """Completeness of one graph call."""
+
+    model_config = _EXACT
+
+    graph_id: str
+    tool: GraphToolName
+    incomplete: bool
+    reasons: list[GraphReason]
+
+
+class GraphCoverageResponse(BaseModel):
+    """Completeness of all graph work of a run. Incomplete exactly when there is a reason."""
+
+    model_config = _EXACT
+
+    incomplete: bool
+    reasons: list[GraphReason]
+    calls: list[GraphCallCoverageResponse]
+
+    @model_validator(mode="after")
+    def _incomplete_means_reasons(self) -> "GraphCoverageResponse":
+        if self.incomplete != bool(self.reasons):
+            msg = "incomplete must be true exactly when reasons is not empty"
+            raise ValueError(msg)
+        return self
+
+
 class AgentAdditionalInfoResponse(BaseModel):
     """Extra response data. The graph keys exist in the graph arm only, so a None value leaves the key out."""
 
     agent_trace: list[AgentTraceEntryResponse]
     agent_budget: AgentBudgetResponse
-    graph_evidence: list[dict[str, Any]] | None = None
-    graph_coverage: dict[str, Any] | None = None
+    graph_evidence: list[GraphFactResponse] | None = None
+    graph_coverage: GraphCoverageResponse | None = None
 
     @model_validator(mode="after")
     def _check_graph_fields_pair(self) -> "AgentAdditionalInfoResponse":
@@ -135,6 +262,10 @@ class AgentAdditionalInfoResponse(BaseModel):
         has_coverage = self.graph_coverage is not None
         if has_evidence != has_coverage:
             msg = "graph_evidence and graph_coverage must either both be present or both be None"
+            raise ValueError(msg)
+        keys = [(fact.graph_id, fact.fact_id) for fact in self.graph_evidence or []]
+        if len(set(keys)) != len(keys):
+            msg = "graph_evidence must hold each (graph_id, fact_id) once"
             raise ValueError(msg)
         return self
 
@@ -157,3 +288,12 @@ class AgentSearchResponse(BaseModel):
     status: AgentSearchStatus
     execution_time: int = Field(description="Whole milliseconds of the run, without the wait in the queue")
     additional_info: AgentAdditionalInfoResponse
+
+    @model_validator(mode="after")
+    def _incomplete_graph_coverage_is_not_success(self) -> "AgentSearchResponse":
+        """Incomplete graph coverage makes the response partial; it never stays a plain success."""
+        coverage = self.additional_info.graph_coverage
+        if coverage is not None and coverage.incomplete and self.status == AgentSearchStatus.SUCCESS:
+            msg = "incomplete graph coverage cannot come with status success"
+            raise ValueError(msg)
+        return self
