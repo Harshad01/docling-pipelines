@@ -31,7 +31,7 @@ Each task is at most two hours. The upstream data-card, derivative, retrieval-se
 
 ## 4. Project and document asset pages
 
-- [ ] 4.1 [frontend] (1h) Add central route metadata/generators and project/resource breadcrumbs under the `/ui` basename; verify direct links, reload, wrong-project context, orphaned/pre-card context-free unassigned pages versus project-context not-found, association errors, unknown IDs, and existing flow/run navigation.
+- [x] 4.1 [frontend] (1h) Add central route metadata/generators and project/resource breadcrumbs under the `/ui` basename; verify direct links, reload, wrong-project context, orphaned/pre-card context-free unassigned pages versus project-context not-found, association errors, unknown IDs, and existing flow/run navigation.
 - [ ] 4.2 [frontend] (2h) Add the project's Carbon Document libraries section with refresh and pagination; verify loading/empty/error states, project filtering, keyboard access, and unchanged flow counts/actions.
 - [ ] 4.3 [frontend] (2h) Build library Overview and membership selection/confirmation dialogs with existing shared components; verify required selection gating, successful add/remove, server failure retention, focus trapping, and focus restoration.
 - [ ] 4.4 [frontend] (2h) Build document-set provenance and read-only descriptive/ACL fields; verify nested card fixtures, equal/malformed/null timestamp display, historical unavailable links, null descriptions, true/false/unknown ACL text, and no editing controls; extend the two-project fixture so each producer flow/run uses its own project context while the breadcrumb retains the origin.

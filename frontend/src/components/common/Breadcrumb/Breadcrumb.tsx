@@ -1,7 +1,7 @@
 import React from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { Breadcrumb as CarbonBreadcrumb, BreadcrumbItem } from '@carbon/react';
-import { buildBreadcrumbs, getRouteMetadata, ROUTES } from '@/config';
+import { buildBreadcrumbs, generateRoute, getRouteMetadata, ROUTES } from '@/config';
 import { useBreadcrumbActions } from '@/contexts';
 import { useAppSelector } from '@/hooks';
 import { makeSelectProject } from '@/selectors/projectsSelectors';
@@ -30,6 +30,17 @@ const FLOW_SUBPAGE_RE = /^\/flows\/[^/]+\/.+/;
  * Capture group 1 is the project_id.
  */
 const PROJECT_PATH_RE = /^\/projects\/([^/]+)/;
+const DOCUMENT_LIBRARY_PATH_RE = /^\/document-libraries\/([^/]+)/;
+const DOCUMENT_SET_PATH_RE = /^\/document-sets\/([^/]+)/;
+
+function safeDecodeSegment(value: string | null): string | null {
+  if (!value) { return null; }
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
 
 /**
  * Breadcrumb bar rendered in the shared layout row below the app header.
@@ -63,10 +74,27 @@ export function Breadcrumb(): React.JSX.Element | null {
 
   // For flow-scoped paths (/flows/:flow_id/…), project_id comes from query string
   const flowId = FLOW_PATH_RE.exec(location.pathname)?.[1] ?? null;
-  const projectIdFromQuery = flowId ? (searchParams.get('project_id') ?? null) : null;
+  const libraryId = safeDecodeSegment(DOCUMENT_LIBRARY_PATH_RE.exec(location.pathname)?.[1] ?? null);
+  const documentSetId = safeDecodeSegment(DOCUMENT_SET_PATH_RE.exec(location.pathname)?.[1] ?? null);
+  const projectIdFromQuery = (flowId || libraryId || documentSetId)
+    ? (searchParams.get('project_id') ?? null)
+    : null;
 
-  // The effective project ID — from path for project pages, from query for flow pages
-  const effectiveProjectId = projectIdFromPath ?? projectIdFromQuery;
+  const library = useAppSelector((state) => (libraryId ? state.documentAssets.libraries[libraryId] : undefined));
+
+  // Avoid showing a project breadcrumb that contradicts a loaded library's project.
+  const isLibraryProjectMismatch = Boolean(
+    libraryId && projectIdFromQuery && library && library.project_id !== projectIdFromQuery
+  );
+
+  // The effective project ID — from path for project pages, from query for flow/set pages,
+  // and from query or loaded library.project_id for library pages.
+  let effectiveProjectId: string | null;
+  if (libraryId) {
+    effectiveProjectId = isLibraryProjectMismatch ? null : (projectIdFromQuery ?? library?.project_id ?? null);
+  } else {
+    effectiveProjectId = projectIdFromPath ?? projectIdFromQuery;
+  }
 
   // ── Store lookups ─────────────────────────────────────────────────────────
   const project = useAppSelector(makeSelectProject(effectiveProjectId));
@@ -76,7 +104,17 @@ export function Breadcrumb(): React.JSX.Element | null {
 
   let breadcrumbs: Array<{ label: string; path: string }>;
 
-  if (flowId) {
+  if (libraryId || documentSetId) {
+    breadcrumbs = effectiveProjectId
+      ? [
+          { label: 'Projects', path: ROUTES.PROJECTS },
+          ...(project?.name
+            ? [{ label: project.name, path: generateRoute.projectDetail(effectiveProjectId) }]
+            : []),
+          { label: library?.name ?? libraryId ?? documentSetId ?? '', path: location.pathname },
+        ]
+      : [];
+  } else if (flowId) {
     // Flow-scoped path — build the trail manually from known parts
     // because buildBreadcrumbs() operates on the path only (no query string awareness).
     //
