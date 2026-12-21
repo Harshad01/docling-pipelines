@@ -2,7 +2,6 @@ import { Readable } from 'node:stream';
 import axios, { type AxiosResponse, type Method, type ResponseType } from 'axios';
 import type { Request, Response } from 'express';
 import { log4js, logUtil } from '../../src/utils/logger';
-import { getRetrievalAgentRouteTemplate } from '../../src/utils/retrievalAgentRoute';
 import { BODY_HEADERS, NO_BODY_HEADERS, buildForwardHeaders } from '../constants/http-headers';
 
 const logger = log4js.getLogger('bff.proxy');
@@ -53,12 +52,11 @@ interface ProxyErrorOptions {
   logger: ReturnType<typeof log4js.getLogger>;
   /** Message sent to the client (and logged) when the backend gave no response body. */
   fallbackMessage: string;
-  /** When true, omits upstream bodies, raw error messages, and config from server logs. */
-  sensitive?: boolean;
-  /** HTTP method used in redacted sensitive error logs. */
-  method?: string;
-  /** Route template used in redacted sensitive error logs. */
-  routeTemplate?: string;
+  /** Redacts upstream bodies, raw error messages, and config from logs using these safe identifiers. */
+  redactAs?: {
+    method: string;
+    route: string;
+  };
 }
 
 const encodePathSegment = (segment: string): string => {
@@ -154,21 +152,14 @@ export const handleProxyError = async ({
   err,
   logger: controllerLogger,
   fallbackMessage,
-  sensitive,
-  method,
-  routeTemplate,
+  redactAs,
 }: ProxyErrorOptions): Promise<void> => {
-  const inferredRoute = axios.isAxiosError(err) ? getRetrievalAgentRouteTemplate(err.config?.url) : null;
-  const isSensitive = sensitive === true || inferredRoute !== null;
-  const safeMethod = (method ?? (axios.isAxiosError(err) ? err.config?.method : undefined))?.toUpperCase();
-  const safeRoute = routeTemplate ?? inferredRoute ?? undefined;
-
   if (err instanceof InvalidPathSegmentError) {
-    if (isSensitive) {
+    if (redactAs) {
       logUtil.warn({
         logger: controllerLogger,
         message: 'Invalid request path',
-        data: { method: safeMethod, route: safeRoute, status: 400 },
+        data: { method: redactAs.method.toUpperCase(), route: redactAs.route, status: 400 },
       });
     } else {
       logUtil.warn({ logger: controllerLogger, message: fallbackMessage, data: err.message });
@@ -185,11 +176,11 @@ export const handleProxyError = async ({
     upstreamData = parseJson(upstreamText);
   }
 
-  if (isSensitive) {
+  if (redactAs) {
     logUtil.error({
       logger: controllerLogger,
       message: fallbackMessage,
-      data: { method: safeMethod, route: safeRoute, status: upstreamStatus },
+      data: { method: redactAs.method.toUpperCase(), route: redactAs.route, status: upstreamStatus },
     });
   } else {
     const errorMessage = err instanceof Error ? err.message : String(err);

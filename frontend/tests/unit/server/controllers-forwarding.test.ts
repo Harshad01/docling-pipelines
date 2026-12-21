@@ -11,44 +11,12 @@ import { routes as documentClassRoutes } from '../../../server/controllers/docum
 import { routes as documentLibraryRoutes } from '../../../server/controllers/document-library-controller';
 import { routes as documentSetRoutes } from '../../../server/controllers/document-set-controller';
 import { routes as retrievalAgentRoutes } from '../../../server/controllers/retrieval-agent-controller';
-
-
-type Handler = (req: unknown, res: unknown) => Promise<unknown> | unknown;
-type Verb = 'get' | 'post' | 'put' | 'patch' | 'delete';
-
-const collectHandlers = (register: (router: never) => void): Map<string, Handler> => {
-  const handlers = new Map<string, Handler>();
-  const router = {} as Record<Verb, (path: string, handler: Handler) => void>;
-  (['get', 'post', 'put', 'patch', 'delete'] as Verb[]).forEach((verb) => {
-    router[verb] = (path, handler) => {
-      handlers.set(`${verb.toUpperCase()} ${path}`, handler);
-    };
-  });
-  register(router as never);
-  return handlers;
-};
-
-const makeRes = () => {
-  const res = {
-    statusCode: 200,
-    body: undefined as unknown,
-    headers: {} as Record<string, string>,
-    status: vi.fn((code: number) => {
-      res.statusCode = code;
-      return res;
-    }),
-    json: vi.fn((body: unknown) => {
-      res.body = body;
-      return res;
-    }),
-    send: vi.fn(() => res),
-    setHeader: vi.fn((name: string, value: string) => {
-      res.headers[name] = value;
-    }),
-    destroy: vi.fn(),
-  };
-  return res;
-};
+import {
+  collectHandlers,
+  makeReq as makeBaseReq,
+  makeRes,
+  type HttpVerb,
+} from '../../utils/bffControllerHarness';
 
 const BROWSER_HEADERS = {
   cookie: 'docpipe_access_token=abc',
@@ -59,13 +27,14 @@ const BROWSER_HEADERS = {
   'x-forwarded-proto': 'https',
 };
 
-const makeReq = (overrides: Record<string, unknown> = {}) => ({
-  headers: BROWSER_HEADERS,
-  params: { flowId: 'f1', projectId: 'p1', jobRunId: 'r1', provider: 'ollama', libraryId: 'lib-1', documentSetId: 'set-1', query_id: 'q-1' },
-  query: { flow_ids: 'f1,f2', name: 'x', document_sets_ids: 'set-1,set-2' },
-  body: { name: 'new-name' },
-  ...overrides,
-});
+const makeReq = (overrides: Record<string, unknown> = {}) =>
+  makeBaseReq({
+    headers: BROWSER_HEADERS,
+    params: { flowId: 'f1', projectId: 'p1', jobRunId: 'r1', provider: 'ollama', libraryId: 'lib-1', documentSetId: 'set-1', query_id: 'q-1' },
+    query: { flow_ids: 'f1,f2', name: 'x', document_sets_ids: 'set-1,set-2' },
+    body: { name: 'new-name' },
+    ...overrides,
+  });
 
 const expectForwarded = (headers: Record<string, string>) => {
   expect(headers.Cookie).toBe('docpipe_access_token=abc');
@@ -84,7 +53,7 @@ const upstreamHeaders = (mock: ReturnType<typeof vi.fn>, index = 0): Record<stri
 
 const okResponse = { status: 200, data: { definition: { pipelines: [] } } };
 
-const CASES: Array<{ name: string; register: (router: never) => void; key: string; method: Verb }> = [
+const CASES: Array<{ name: string; register: (router: never) => void; key: string; method: HttpVerb }> = [
   { name: 'flows create', register: flowRoutes, key: 'POST /flows', method: 'post' },
   { name: 'flows get', register: flowRoutes, key: 'GET /flows/:flowId', method: 'get' },
   { name: 'flows list', register: flowRoutes, key: 'GET /flows', method: 'get' },

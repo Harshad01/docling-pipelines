@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { PassThrough, Readable } from 'node:stream';
 import axios, { AxiosError, type AxiosResponse } from 'axios';
-import type { Request, Response, Router } from 'express';
+import type { Request } from 'express';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { routes as documentClassRoutes } from '../../../server/controllers/document-class-controller';
 import { routes as flowRoutes } from '../../../server/controllers/flow-controller';
@@ -10,8 +10,7 @@ import { routes as jobRunRoutes } from '../../../server/controllers/job-run-cont
 import { routes as operatorRoutes } from '../../../server/controllers/operator-controller';
 import { routes as projectsRoutes } from '../../../server/controllers/projects-controller';
 import { routes as validationRoutes } from '../../../server/controllers/validation-controller';
-
-type Handler = (req: Request, res: Response) => Promise<void>;
+import { collectRouterHandlers, makeStreamRes } from '../../utils/bffControllerHarness';
 
 interface FakeRequest {
   params?: Record<string, string>;
@@ -19,51 +18,19 @@ interface FakeRequest {
   body?: unknown;
 }
 
-/** Registers a controller's routes on a recording router instead of a real Express app. */
-const registerRoutes = (register: (router: Router) => void): Map<string, Handler> => {
-  const handlers = new Map<string, Handler>();
-  const record = (method: string) => (routePath: string, handler: Handler) => {
-    handlers.set(`${method} ${routePath}`, handler);
-  };
-  const router = {
-    get: record('GET'),
-    post: record('POST'),
-    put: record('PUT'),
-    patch: record('PATCH'),
-    delete: record('DELETE'),
-  } as unknown as Router;
-  register(router);
-  return handlers;
-};
-
-const allHandlers = new Map<string, Handler>([
-  ...registerRoutes(flowRoutes),
-  ...registerRoutes(jobRunRoutes),
-  ...registerRoutes(projectsRoutes),
-  ...registerRoutes(operatorRoutes),
-  ...registerRoutes(validationRoutes),
-  ...registerRoutes(documentClassRoutes),
+const allHandlers = new Map([
+  ...collectRouterHandlers(flowRoutes),
+  ...collectRouterHandlers(jobRunRoutes),
+  ...collectRouterHandlers(projectsRoutes),
+  ...collectRouterHandlers(operatorRoutes),
+  ...collectRouterHandlers(validationRoutes),
+  ...collectRouterHandlers(documentClassRoutes),
 ]);
-
-/** A response double. It is a stream so `stream.pipe(res)` works for report downloads. */
-const createRes = () => {
-  const res = new PassThrough() as PassThrough & Record<string, unknown>;
-  res.status = vi.fn(() => res);
-  res.json = vi.fn(() => res);
-  res.send = vi.fn(() => res);
-  res.setHeader = vi.fn(() => res);
-  return res as unknown as Response & {
-    status: ReturnType<typeof vi.fn>;
-    json: ReturnType<typeof vi.fn>;
-    send: ReturnType<typeof vi.fn>;
-    setHeader: ReturnType<typeof vi.fn>;
-  };
-};
 
 const call = async (routeKey: string, request: FakeRequest = {}) => {
   const handler = allHandlers.get(routeKey);
   if (!handler) throw new Error(`Route not registered: ${routeKey}`);
-  const res = createRes();
+  const res = makeStreamRes();
   await handler({ params: {}, query: {}, body: undefined, ...request } as unknown as Request, res);
   return res;
 };
@@ -345,7 +312,7 @@ describe('BFF controllers', () => {
     it('requests a CSV stream and pipes it to the client', async () => {
       const csv = Readable.from([Buffer.from('a,b\n1,2\n')]);
       requestSpy.mockResolvedValue({ status: 200, data: csv } as AxiosResponse);
-      const res = createRes();
+      const res = makeStreamRes();
       const chunks: Buffer[] = [];
       res.on('data', (chunk: Buffer) => chunks.push(chunk));
 

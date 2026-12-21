@@ -1,45 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import axios, { AxiosError, type AxiosResponse } from 'axios';
 import { routes as retrievalAgentRoutes } from '../../../server/controllers/retrieval-agent-controller';
+import { collectHandlers, makeReq as makeBaseReq, makeRes } from '../../utils/bffControllerHarness';
 
-type Handler = (req: unknown, res: unknown) => Promise<unknown> | unknown;
-type Verb = 'get' | 'post' | 'put' | 'patch' | 'delete';
-
-const collectHandlers = (register: (router: never) => void): Map<string, Handler> => {
-  const handlers = new Map<string, Handler>();
-  const router = {} as Record<Verb, (path: string, handler: Handler) => void>;
-  (['get', 'post', 'put', 'patch', 'delete'] as Verb[]).forEach((verb) => {
-    router[verb] = (path, handler) => {
-      handlers.set(`${verb.toUpperCase()} ${path}`, handler);
-    };
-  });
-  register(router as never);
-  return handlers;
-};
-
-const makeRes = () => {
-  const res = {
-    statusCode: 200,
-    body: undefined as unknown,
-    status: vi.fn((code: number) => {
-      res.statusCode = code;
-      return res;
-    }),
-    json: vi.fn((body: unknown) => {
-      res.body = body;
-      return res;
-    }),
-  };
-  return res;
-};
-
-const makeReq = (overrides: Record<string, unknown> = {}) => ({
-  headers: {},
-  params: {},
-  query: {},
-  body: undefined,
-  ...overrides,
-});
+const makeReq = (overrides: Record<string, unknown> = {}) =>
+  makeBaseReq({ headers: {}, ...overrides });
 
 const callAt = (spy: ReturnType<typeof vi.spyOn>, index = 0) =>
   spy.mock.calls[index]?.[0] as {

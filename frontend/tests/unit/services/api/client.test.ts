@@ -226,6 +226,48 @@ describe('apiClient additional requirements', () => {
     errorLogSpy.mockRestore();
   });
 
+  it('redacts request-error and no-response agent interceptor logs without status: undefined', async () => {
+    const errorLogSpy = vi.spyOn(logUtil, 'error').mockImplementation(() => undefined);
+    const requestRejected = (apiClient.interceptors.request as any).handlers[0].rejected;
+    const responseRejected = (apiClient.interceptors.response as any).handlers[0].rejected;
+
+    const reqErr = {
+      message: `failed with ${SENSITIVE_CHAT_MARKERS.query} ${SENSITIVE_CHAT_MARKERS.token}`,
+      config: { method: 'post', url: 'http://localhost:3000/api/retrieval/agent/search' },
+    };
+    await expect(requestRejected(reqErr)).rejects.toBe(reqErr);
+    expect(errorLogSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        message: 'Retrieval agent request error',
+        data: { method: 'POST', route: '/api/retrieval/agent/search' },
+      })
+    );
+    expect(errorLogSpy.mock.calls[0]?.[0]?.data).not.toHaveProperty('status');
+
+    const noResponseErr = {
+      message: `network failure ${SENSITIVE_CHAT_MARKERS.query}`,
+      request: {},
+      config: {
+        method: 'get',
+        url: `http://localhost:3000/api/retrieval/agent/search/result/${SENSITIVE_CHAT_MARKERS.queryId}`,
+      },
+    };
+    await expect(responseRejected(noResponseErr)).rejects.toBe(noResponseErr);
+    expect(errorLogSpy).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        message: 'No response received from server',
+        data: { method: 'GET', route: '/api/retrieval/agent/search/result/:query_id' },
+      })
+    );
+    expect(errorLogSpy.mock.calls[1]?.[0]?.data).not.toHaveProperty('status');
+
+    const serialized = JSON.stringify(errorLogSpy.mock.calls);
+    Object.values(SENSITIVE_CHAT_MARKERS).forEach((marker) => {
+      expect(serialized).not.toContain(marker);
+    });
+    errorLogSpy.mockRestore();
+  });
+
   it('keeps non-chat error logging with response payload unchanged', async () => {
     const errorLogSpy = vi.spyOn(logUtil, 'error').mockImplementation(() => undefined);
     server.use(

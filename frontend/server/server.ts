@@ -11,6 +11,7 @@ import { routes as retrievalAgentRoutes } from './controllers/retrieval-agent-co
 import { routes as validationRoutes } from './controllers/validation-controller';
 import { log4js, logUtil } from '../src/utils/logger';
 import { resolveBffHost } from './bind-host';
+import { createErrorHandler } from './middleware/error-handler';
 
 const logger = log4js.getLogger('bff.server');
 
@@ -51,12 +52,7 @@ app.get('/health', (_req, res) => {
 });
 
 // Error handling middleware
-app.use((err: Error & { status?: number }, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
-  logUtil.error({ logger, message: 'BFF Error', data: err.message });
-  res.status((err as { status?: number }).status || 500).json({
-    error: err.message || 'Internal server error',
-  });
-});
+app.use(createErrorHandler(logger));
 
 // Start server
 app.listen(PORT, HOST, () => {

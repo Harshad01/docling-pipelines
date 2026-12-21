@@ -225,7 +225,7 @@ describe('handleProxyError', () => {
     expect(json).toHaveBeenCalledWith({ error: 'Failed to list flows' });
   });
 
-  it('logs only safe metadata for sensitive retrieval-agent errors while relaying status and body', async () => {
+  it('logs only safe metadata for redacted retrieval-agent errors while relaying status and body', async () => {
     const errorLogSpy = vi.spyOn(logUtil, 'error').mockImplementation(() => undefined);
     const { res, status, json } = createRes();
     const err = new AxiosError(
@@ -248,6 +248,7 @@ describe('handleProxyError', () => {
       err,
       logger,
       fallbackMessage: 'Failed to fetch retrieval agent search result',
+      redactAs: { method: 'GET', route: '/v2/retrieval/agent/search/result/:query_id' },
     });
 
     expect(status).toHaveBeenCalledWith(500);
@@ -256,7 +257,7 @@ describe('handleProxyError', () => {
     const logged = errorLogSpy.mock.calls[0]?.[0];
     expect(logged?.message).toBe('Failed to fetch retrieval agent search result');
     expect(logged?.data).toEqual({
-      method: 'POST',
+      method: 'GET',
       route: '/v2/retrieval/agent/search/result/:query_id',
       status: 500,
     });
@@ -266,7 +267,7 @@ describe('handleProxyError', () => {
     });
   });
 
-  it('redacts sensitive chat logs when caller passes sensitive: true even without a response url', async () => {
+  it('redacts sensitive chat logs when redactAs is set even without a response url', async () => {
     const errorLogSpy = vi.spyOn(logUtil, 'error').mockImplementation(() => undefined);
     const { res, status, json } = createRes();
     const err = new AxiosError(
@@ -279,9 +280,7 @@ describe('handleProxyError', () => {
       err,
       logger,
       fallbackMessage: 'Failed to submit retrieval agent search',
-      sensitive: true,
-      method: 'POST',
-      routeTemplate: '/v2/retrieval/agent/search',
+      redactAs: { method: 'POST', route: '/v2/retrieval/agent/search' },
     });
 
     expect(status).toHaveBeenCalledWith(500);
@@ -293,6 +292,31 @@ describe('handleProxyError', () => {
       status: undefined,
     });
     expect(JSON.stringify(logged)).not.toContain(SENSITIVE_CHAT_MARKERS.token);
+  });
+
+  it('redacts InvalidPathSegmentError warn logs when redactAs is set', async () => {
+    const warnLogSpy = vi.spyOn(logUtil, 'warn').mockImplementation(() => undefined);
+    const { res, status, json } = createRes();
+
+    await handleProxyError({
+      res,
+      err: new InvalidPathSegmentError('..'),
+      logger,
+      fallbackMessage: 'Failed to fetch retrieval agent search result',
+      redactAs: { method: 'GET', route: '/v2/retrieval/agent/search/result/:query_id' },
+    });
+
+    expect(status).toHaveBeenCalledWith(400);
+    expect(json).toHaveBeenCalledWith({ error: 'Invalid request path' });
+    expect(warnLogSpy).toHaveBeenCalledWith({
+      logger,
+      message: 'Invalid request path',
+      data: {
+        method: 'GET',
+        route: '/v2/retrieval/agent/search/result/:query_id',
+        status: 400,
+      },
+    });
   });
 
   it('still logs status and body for non-chat upstream errors', async () => {

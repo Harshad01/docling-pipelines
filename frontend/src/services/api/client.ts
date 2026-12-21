@@ -145,7 +145,7 @@ apiClient.interceptors.request.use(
       logUtil.error({
         logger,
         message: 'Retrieval agent request error',
-        data: { method: error.config?.method?.toUpperCase(), route: agentRoute, status: undefined },
+        data: { method: error.config?.method?.toUpperCase(), route: agentRoute },
       });
     } else {
       logUtil.error({
@@ -235,10 +235,13 @@ apiClient.interceptors.response.use(
         data: {
           method: error.config?.method?.toUpperCase(),
           route: agentRoute,
-          status: error.response?.status,
+          ...(error.response ? { status: error.response.status } : {}),
         },
       });
-    } else if (error.response) {
+      return Promise.reject(error);
+    }
+
+    if (error.response) {
       logUtil.error({
         logger,
         message: 'Response error',

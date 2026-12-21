@@ -1,5 +1,6 @@
 import type { Request, Response, Router } from 'express';
 import { log4js } from '../../src/utils/logger';
+import { RETRIEVAL_AGENT_ROUTES } from '../../src/utils/retrievalAgentRoute';
 import { handleProxyError, proxyRequest } from '../utils/proxy';
 import { routeParam } from '../utils/query';
 
@@ -20,9 +21,10 @@ const submitAgentSearch = async (req: Request, res: Response): Promise<void> => 
       err,
       logger,
       fallbackMessage: 'Failed to submit retrieval agent search',
-      sensitive: true,
-      method: 'POST',
-      routeTemplate: '/v2/retrieval/agent/search',
+      redactAs: {
+        method: 'POST',
+        route: RETRIEVAL_AGENT_ROUTES.backendSubmit,
+      },
     });
   }
 };
@@ -42,9 +44,10 @@ const getAgentSearchResult = async (req: Request, res: Response): Promise<void> 
       err,
       logger,
       fallbackMessage: 'Failed to fetch retrieval agent search result',
-      sensitive: true,
-      method: 'GET',
-      routeTemplate: '/v2/retrieval/agent/search/result/:query_id',
+      redactAs: {
+        method: 'GET',
+        route: RETRIEVAL_AGENT_ROUTES.backendPoll,
+      },
     });
   }
 };

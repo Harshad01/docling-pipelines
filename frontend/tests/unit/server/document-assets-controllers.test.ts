@@ -2,58 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import axios from 'axios';
 import { routes as documentLibraryRoutes } from '../../../server/controllers/document-library-controller';
 import { routes as documentSetRoutes } from '../../../server/controllers/document-set-controller';
-
-type Handler = (req: unknown, res: unknown) => Promise<unknown> | unknown;
-type Verb = 'get' | 'post' | 'put' | 'patch' | 'delete';
-
-const collectHandlers = (register: (router: never) => void): Map<string, Handler> => {
-  const handlers = new Map<string, Handler>();
-  const router = {} as Record<Verb, (path: string, handler: Handler) => void>;
-  (['get', 'post', 'put', 'patch', 'delete'] as Verb[]).forEach((verb) => {
-    router[verb] = (path, handler) => {
-      handlers.set(`${verb.toUpperCase()} ${path}`, handler);
-    };
-  });
-  register(router as never);
-  return handlers;
-};
-
-const makeRes = () => {
-  const res = {
-    statusCode: 200,
-    body: undefined as unknown,
-    sent: false,
-    status: vi.fn((code: number) => {
-      res.statusCode = code;
-      return res;
-    }),
-    json: vi.fn((body: unknown) => {
-      res.body = body;
-      return res;
-    }),
-    send: vi.fn(() => {
-      res.sent = true;
-      return res;
-    }),
-  };
-  return res;
-};
-
-const BROWSER_HEADERS = {
-  cookie: 'docpipe_access_token=sess-1',
-  'x-requested-with': 'XMLHttpRequest',
-  'x-transaction-id': 'tx-asset-1',
-  'x-forwarded-for': '203.0.113.5',
-  'x-forwarded-proto': 'https',
-};
-
-const makeReq = (overrides: Record<string, unknown> = {}) => ({
-  headers: BROWSER_HEADERS,
-  params: {},
-  query: {},
-  body: undefined,
-  ...overrides,
-});
+import { collectHandlers, makeReq, makeRes } from '../../utils/bffControllerHarness';
 
 const lastCall = (spy: ReturnType<typeof vi.spyOn>) =>
   spy.mock.calls[spy.mock.calls.length - 1]?.[0] as {
