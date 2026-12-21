@@ -1,0 +1,611 @@
+/**
+ * Normalized Redux state for document libraries, document sets, data cards,
+ * derivatives, containing-library lookups, and ephemeral retrieval-agent chat.
+ */
+
+import { createAsyncThunk, createSlice } from '@reduxjs/toolkit';
+import {
+  getDocumentLibraries,
+  getDocumentLibrary,
+  getDocumentSet,
+  getDocumentSetDataCard,
+  getDocumentSetDerivatives,
+  getDocumentSetLibraries,
+  getDocumentSets,
+  getLibraryDocumentSets,
+} from '@/services/api/actions/document-assets-actions';
+import {
+  isAbortError,
+  normalizeApiError,
+  toCanonicalDocumentSet,
+  toCanonicalSetFromSummary,
+  toLibraryMemberMeta,
+} from '@/services/api/mappers/document-assets-mapper';
+import type {
+  CanonicalDocumentSet,
+  ChatSessionState,
+  ContainingLibrariesState,
+  DataCardResponse,
+  DocumentAssetsState,
+  DocumentLibraryResponse,
+  DocumentSetDerivativesResponse,
+  LibraryMembersState,
+  NormalizedApiError,
+  PagedIdListState,
+  ResourceRequestState,
+  ResourceValueState,
+} from '@/types';
+
+const DEFAULT_PAGE_LIMIT = 100;
+
+const emptyPagedList = (limit = DEFAULT_PAGE_LIMIT, offset = 0): PagedIdListState => ({
+  status: 'idle',
+  ids: [],
+  limit,
+  offset,
+  total: null,
+  error: null,
+  requestId: null,
+});
+
+const emptyRequestState = (): ResourceRequestState => ({
+  status: 'idle',
+  error: null,
+  requestId: null,
+});
+
+const emptyValueState = <T>(): ResourceValueState<T> => ({
+  status: 'idle',
+  data: null,
+  error: null,
+  requestId: null,
+});
+
+const emptyLibraryMembers = (): LibraryMembersState => ({
+  status: 'idle',
+  ids: [],
+  memberMetaBySetId: {},
+  stale: false,
+  error: null,
+  requestId: null,
+});
+
+const emptyContainingLibraries = (
+  documentSetId: string,
+  projectId: string | null,
+  limit = DEFAULT_PAGE_LIMIT,
+  offset = 0
+): ContainingLibrariesState => ({
+  status: 'idle',
+  documentSetId,
+  projectId,
+  ids: [],
+  limit,
+  offset,
+  stale: false,
+  error: null,
+  requestId: null,
+});
+
+export const initialChatSession = (generation = 0): ChatSessionState => ({
+  sessionKey: null,
+  principalKey: null,
+  libraryId: null,
+  generation,
+  turns: [],
+  pendingTurnId: null,
+  isPolling: false,
+});
+
+export const containingLibrariesCacheKey = (
+  documentSetId: string,
+  projectId?: string | null
+): string => `${encodeURIComponent(documentSetId)}::${projectId ? encodeURIComponent(projectId) : '__all__'}`;
+
+export const initialDocumentAssetsState: DocumentAssetsState = {
+  libraries: {},
+  sets: {},
+  projectLibraries: {},
+  projectSets: {},
+  libraryDetail: {},
+  libraryMembers: {},
+  membershipMutations: {},
+  setDetail: {},
+  dataCards: {},
+  derivatives: {},
+  containingLibraries: {},
+  chat: initialChatSession(),
+};
+
+const mergeCanonicalSet = (
+  existing: CanonicalDocumentSet | undefined,
+  incoming: CanonicalDocumentSet
+): CanonicalDocumentSet => {
+  if (!existing) {
+    return incoming;
+  }
+  return { ...existing, ...incoming };
+};
+
+const rejectOrIgnoreAbort = (
+  error: unknown,
+  rejectWithValue: (value: NormalizedApiError) => unknown
+): unknown => {
+  if (isAbortError(error)) {
+    return rejectWithValue({
+      status: null,
+      code: 'aborted',
+      message: 'Request cancelled',
+      retriable: false,
+    });
+  }
+  return rejectWithValue(normalizeApiError(error));
+};
+
+const isAbortedMeta = (action: { meta: { aborted?: boolean; requestStatus?: string }; payload?: unknown }): boolean =>
+  Boolean(action.meta.aborted) || (action.payload as NormalizedApiError | undefined)?.code === 'aborted';
+
+export const fetchProjectLibraries = createAsyncThunk<
+  DocumentLibraryResponse[],
+  { projectId: string; limit?: number; offset?: number },
+  { rejectValue: NormalizedApiError }
+>('documentAssets/fetchProjectLibraries', async ({ projectId, limit, offset }, { signal, rejectWithValue }) => {
+  try {
+    const response = await getDocumentLibraries({ projectId, limit, offset, signal });
+    return response.data;
+  } catch (error) {
+    return rejectOrIgnoreAbort(error, rejectWithValue) as ReturnType<typeof rejectWithValue>;
+  }
+});
+
+export const fetchProjectSets = createAsyncThunk<
+  { items: CanonicalDocumentSet[]; total: number; limit: number; offset: number },
+  { projectId: string; limit?: number; offset?: number },
+  { rejectValue: NormalizedApiError }
+>('documentAssets/fetchProjectSets', async ({ projectId, limit, offset }, { signal, rejectWithValue }) => {
+  try {
+    const response = await getDocumentSets({ projectId, limit, offset, signal });
+    return {
+      items: response.data.items.map(toCanonicalDocumentSet),
+      total: response.data.total,
+      limit: response.data.limit,
+      offset: response.data.offset,
+    };
+  } catch (error) {
+    return rejectOrIgnoreAbort(error, rejectWithValue) as ReturnType<typeof rejectWithValue>;
+  }
+});
+
+export const fetchLibrary = createAsyncThunk<
+  DocumentLibraryResponse,
+  { libraryId: string },
+  { rejectValue: NormalizedApiError }
+>('documentAssets/fetchLibrary', async ({ libraryId }, { signal, rejectWithValue }) => {
+  try {
+    const response = await getDocumentLibrary(libraryId, { signal });
+    return response.data;
+  } catch (error) {
+    return rejectOrIgnoreAbort(error, rejectWithValue) as ReturnType<typeof rejectWithValue>;
+  }
+});
+
+export const fetchLibrarySets = createAsyncThunk<
+  {
+    libraryId: string;
+    canonicalSets: CanonicalDocumentSet[];
+    members: ReturnType<typeof toLibraryMemberMeta>[];
+  },
+  { libraryId: string },
+  { rejectValue: NormalizedApiError }
+>('documentAssets/fetchLibrarySets', async ({ libraryId }, { signal, rejectWithValue }) => {
+  try {
+    const response = await getLibraryDocumentSets(libraryId, { signal });
+    const valid = response.data.document_sets.filter((item) => item.id !== null);
+    return {
+      libraryId,
+      canonicalSets: valid.map(toCanonicalSetFromSummary),
+      members: valid.map(toLibraryMemberMeta),
+    };
+  } catch (error) {
+    return rejectOrIgnoreAbort(error, rejectWithValue) as ReturnType<typeof rejectWithValue>;
+  }
+});
+
+export const fetchDocumentSet = createAsyncThunk<
+  CanonicalDocumentSet,
+  { documentSetId: string },
+  { rejectValue: NormalizedApiError }
+>('documentAssets/fetchDocumentSet', async ({ documentSetId }, { signal, rejectWithValue }) => {
+  try {
+    const response = await getDocumentSet(documentSetId, { signal });
+    return toCanonicalDocumentSet(response.data);
+  } catch (error) {
+    return rejectOrIgnoreAbort(error, rejectWithValue) as ReturnType<typeof rejectWithValue>;
+  }
+});
+
+export const fetchDataCard = createAsyncThunk<
+  DataCardResponse,
+  { documentSetId: string },
+  { rejectValue: NormalizedApiError }
+>('documentAssets/fetchDataCard', async ({ documentSetId }, { signal, rejectWithValue }) => {
+  try {
+    const response = await getDocumentSetDataCard(documentSetId, { signal });
+    return response.data;
+  } catch (error) {
+    return rejectOrIgnoreAbort(error, rejectWithValue) as ReturnType<typeof rejectWithValue>;
+  }
+});
+
+export const fetchSetDerivatives = createAsyncThunk<
+  DocumentSetDerivativesResponse,
+  { documentSetId: string },
+  { rejectValue: NormalizedApiError }
+>('documentAssets/fetchSetDerivatives', async ({ documentSetId }, { signal, rejectWithValue }) => {
+  try {
+    const response = await getDocumentSetDerivatives(documentSetId, { signal });
+    return response.data;
+  } catch (error) {
+    return rejectOrIgnoreAbort(error, rejectWithValue) as ReturnType<typeof rejectWithValue>;
+  }
+});
+
+export const fetchContainingLibraries = createAsyncThunk<
+  DocumentLibraryResponse[],
+  { documentSetId: string; projectId?: string | null; limit?: number; offset?: number },
+  { rejectValue: NormalizedApiError }
+>('documentAssets/fetchContainingLibraries', async ({ documentSetId, projectId, limit, offset }, { signal, rejectWithValue }) => {
+  try {
+    const response = await getDocumentSetLibraries(documentSetId, {
+      projectId: projectId ?? undefined,
+      limit,
+      offset,
+      signal,
+    });
+    return response.data;
+  } catch (error) {
+    return rejectOrIgnoreAbort(error, rejectWithValue) as ReturnType<typeof rejectWithValue>;
+  }
+});
+
+const documentAssetsSlice = createSlice({
+  name: 'documentAssets',
+  initialState: initialDocumentAssetsState,
+  reducers: {},
+  extraReducers: (builder) => {
+    builder
+      .addCase(fetchProjectLibraries.pending, (state, action) => {
+        const { projectId, limit = DEFAULT_PAGE_LIMIT, offset = 0 } = action.meta.arg;
+        const entry = state.projectLibraries[projectId] ?? emptyPagedList(limit, offset);
+        entry.status = 'loading';
+        entry.limit = limit;
+        entry.offset = offset;
+        entry.error = null;
+        entry.requestId = action.meta.requestId;
+        state.projectLibraries[projectId] = entry;
+      })
+      .addCase(fetchProjectLibraries.fulfilled, (state, action) => {
+        const { projectId } = action.meta.arg;
+        const entry = state.projectLibraries[projectId];
+        if (!entry || entry.requestId !== action.meta.requestId) {
+          return;
+        }
+        const ids: string[] = [];
+        for (const library of action.payload) {
+          if (library.library_id === null) {
+            continue;
+          }
+          state.libraries[library.library_id] = library;
+          ids.push(library.library_id);
+        }
+        entry.status = 'loaded';
+        entry.ids = ids;
+        entry.total = ids.length;
+        entry.error = null;
+      })
+      .addCase(fetchProjectLibraries.rejected, (state, action) => {
+        const { projectId } = action.meta.arg;
+        const entry = state.projectLibraries[projectId];
+        if (!entry || entry.requestId !== action.meta.requestId) {
+          return;
+        }
+        if (isAbortedMeta(action)) {
+          entry.status = entry.ids.length > 0 ? 'loaded' : 'idle';
+          entry.error = null;
+          return;
+        }
+        entry.status = 'error';
+        entry.error = action.payload ?? null;
+      })
+      .addCase(fetchProjectSets.pending, (state, action) => {
+        const { projectId, limit = DEFAULT_PAGE_LIMIT, offset = 0 } = action.meta.arg;
+        const entry = state.projectSets[projectId] ?? emptyPagedList(limit, offset);
+        entry.status = 'loading';
+        entry.limit = limit;
+        entry.offset = offset;
+        entry.error = null;
+        entry.requestId = action.meta.requestId;
+        state.projectSets[projectId] = entry;
+      })
+      .addCase(fetchProjectSets.fulfilled, (state, action) => {
+        const { projectId } = action.meta.arg;
+        const entry = state.projectSets[projectId];
+        if (!entry || entry.requestId !== action.meta.requestId) {
+          return;
+        }
+        const ids: string[] = [];
+        for (const setRecord of action.payload.items) {
+          state.sets[setRecord.id] = mergeCanonicalSet(state.sets[setRecord.id], setRecord);
+          ids.push(setRecord.id);
+        }
+        entry.status = 'loaded';
+        entry.ids = ids;
+        entry.limit = action.payload.limit;
+        entry.offset = action.payload.offset;
+        entry.total = action.payload.total;
+        entry.error = null;
+      })
+      .addCase(fetchProjectSets.rejected, (state, action) => {
+        const { projectId } = action.meta.arg;
+        const entry = state.projectSets[projectId];
+        if (!entry || entry.requestId !== action.meta.requestId) {
+          return;
+        }
+        if (isAbortedMeta(action)) {
+          entry.status = entry.ids.length > 0 ? 'loaded' : 'idle';
+          entry.error = null;
+          return;
+        }
+        entry.status = 'error';
+        entry.error = action.payload ?? null;
+      })
+      .addCase(fetchLibrary.pending, (state, action) => {
+        const { libraryId } = action.meta.arg;
+        const entry = state.libraryDetail[libraryId] ?? emptyRequestState();
+        entry.status = 'loading';
+        entry.error = null;
+        entry.requestId = action.meta.requestId;
+        state.libraryDetail[libraryId] = entry;
+      })
+      .addCase(fetchLibrary.fulfilled, (state, action) => {
+        const { libraryId } = action.meta.arg;
+        const entry = state.libraryDetail[libraryId];
+        if (!entry || entry.requestId !== action.meta.requestId) {
+          return;
+        }
+        if (action.payload.library_id !== null) {
+          state.libraries[action.payload.library_id] = action.payload;
+        }
+        entry.status = 'loaded';
+        entry.error = null;
+      })
+      .addCase(fetchLibrary.rejected, (state, action) => {
+        const { libraryId } = action.meta.arg;
+        const entry = state.libraryDetail[libraryId];
+        if (!entry || entry.requestId !== action.meta.requestId) {
+          return;
+        }
+        if (isAbortedMeta(action)) {
+          entry.status = state.libraries[libraryId] ? 'loaded' : 'idle';
+          entry.error = null;
+          return;
+        }
+        entry.status = 'error';
+        entry.error = action.payload ?? null;
+      })
+      .addCase(fetchLibrarySets.pending, (state, action) => {
+        const { libraryId } = action.meta.arg;
+        const entry = state.libraryMembers[libraryId] ?? emptyLibraryMembers();
+        entry.status = 'loading';
+        entry.error = null;
+        entry.requestId = action.meta.requestId;
+        state.libraryMembers[libraryId] = entry;
+      })
+      .addCase(fetchLibrarySets.fulfilled, (state, action) => {
+        const { libraryId, canonicalSets, members } = action.payload;
+        const entry = state.libraryMembers[libraryId];
+        if (!entry || entry.requestId !== action.meta.requestId) {
+          return;
+        }
+        for (const setRecord of canonicalSets) {
+          state.sets[setRecord.id] = mergeCanonicalSet(state.sets[setRecord.id], setRecord);
+        }
+        const memberMetaBySetId: LibraryMembersState['memberMetaBySetId'] = {};
+        const ids: string[] = [];
+        for (const member of members) {
+          memberMetaBySetId[member.id] = member;
+          ids.push(member.id);
+        }
+        entry.status = 'loaded';
+        entry.ids = ids;
+        entry.memberMetaBySetId = memberMetaBySetId;
+        entry.stale = false;
+        entry.error = null;
+        const library = state.libraries[libraryId];
+        if (library) {
+          library.document_set_ids = [...ids];
+        }
+      })
+      .addCase(fetchLibrarySets.rejected, (state, action) => {
+        const { libraryId } = action.meta.arg;
+        const entry = state.libraryMembers[libraryId];
+        if (!entry || entry.requestId !== action.meta.requestId) {
+          return;
+        }
+        if (isAbortedMeta(action)) {
+          entry.status = entry.ids.length > 0 ? 'loaded' : 'idle';
+          entry.error = null;
+          return;
+        }
+        entry.status = 'error';
+        entry.error = action.payload ?? null;
+      })
+      .addCase(fetchDocumentSet.pending, (state, action) => {
+        const { documentSetId } = action.meta.arg;
+        const entry = state.setDetail[documentSetId] ?? emptyRequestState();
+        entry.status = 'loading';
+        entry.error = null;
+        entry.requestId = action.meta.requestId;
+        state.setDetail[documentSetId] = entry;
+      })
+      .addCase(fetchDocumentSet.fulfilled, (state, action) => {
+        const { documentSetId } = action.meta.arg;
+        const entry = state.setDetail[documentSetId];
+        if (!entry || entry.requestId !== action.meta.requestId) {
+          return;
+        }
+        state.sets[action.payload.id] = mergeCanonicalSet(state.sets[action.payload.id], action.payload);
+        entry.status = 'loaded';
+        entry.error = null;
+      })
+      .addCase(fetchDocumentSet.rejected, (state, action) => {
+        const { documentSetId } = action.meta.arg;
+        const entry = state.setDetail[documentSetId];
+        if (!entry || entry.requestId !== action.meta.requestId) {
+          return;
+        }
+        if (isAbortedMeta(action)) {
+          entry.status = state.sets[documentSetId] ? 'loaded' : 'idle';
+          entry.error = null;
+          return;
+        }
+        entry.status = 'error';
+        entry.error = action.payload ?? null;
+      })
+      .addCase(fetchDataCard.pending, (state, action) => {
+        const { documentSetId } = action.meta.arg;
+        const entry = state.dataCards[documentSetId] ?? emptyValueState<DataCardResponse>();
+        entry.status = 'loading';
+        entry.error = null;
+        entry.requestId = action.meta.requestId;
+        state.dataCards[documentSetId] = entry;
+      })
+      .addCase(fetchDataCard.fulfilled, (state, action) => {
+        const { documentSetId } = action.meta.arg;
+        const entry = state.dataCards[documentSetId];
+        if (!entry || entry.requestId !== action.meta.requestId) {
+          return;
+        }
+        entry.status = 'loaded';
+        entry.data = action.payload;
+        entry.error = null;
+      })
+      .addCase(fetchDataCard.rejected, (state, action) => {
+        const { documentSetId } = action.meta.arg;
+        const entry = state.dataCards[documentSetId];
+        if (!entry || entry.requestId !== action.meta.requestId) {
+          return;
+        }
+        if (isAbortedMeta(action)) {
+          entry.status = entry.data ? 'loaded' : 'idle';
+          entry.error = null;
+          return;
+        }
+        entry.status = 'error';
+        entry.error = action.payload ?? null;
+      })
+      .addCase(fetchSetDerivatives.pending, (state, action) => {
+        const { documentSetId } = action.meta.arg;
+        const entry = state.derivatives[documentSetId] ?? emptyValueState<DocumentSetDerivativesResponse>();
+        entry.status = 'loading';
+        entry.error = null;
+        entry.requestId = action.meta.requestId;
+        state.derivatives[documentSetId] = entry;
+      })
+      .addCase(fetchSetDerivatives.fulfilled, (state, action) => {
+        const { documentSetId } = action.meta.arg;
+        const entry = state.derivatives[documentSetId];
+        if (!entry || entry.requestId !== action.meta.requestId) {
+          return;
+        }
+        entry.status = 'loaded';
+        entry.data = action.payload;
+        entry.error = null;
+      })
+      .addCase(fetchSetDerivatives.rejected, (state, action) => {
+        const { documentSetId } = action.meta.arg;
+        const entry = state.derivatives[documentSetId];
+        if (!entry || entry.requestId !== action.meta.requestId) {
+          return;
+        }
+        if (isAbortedMeta(action)) {
+          entry.status = entry.data ? 'loaded' : 'idle';
+          entry.error = null;
+          return;
+        }
+        entry.status = 'error';
+        entry.error = action.payload ?? null;
+      })
+      .addCase(fetchContainingLibraries.pending, (state, action) => {
+        const { documentSetId, projectId = null, limit = DEFAULT_PAGE_LIMIT, offset = 0 } = action.meta.arg;
+        const key = containingLibrariesCacheKey(documentSetId, projectId);
+        const entry = state.containingLibraries[key] ?? emptyContainingLibraries(documentSetId, projectId, limit, offset);
+        entry.status = 'loading';
+        entry.limit = limit;
+        entry.offset = offset;
+        entry.error = null;
+        entry.requestId = action.meta.requestId;
+        state.containingLibraries[key] = entry;
+      })
+      .addCase(fetchContainingLibraries.fulfilled, (state, action) => {
+        const { documentSetId, projectId = null } = action.meta.arg;
+        const key = containingLibrariesCacheKey(documentSetId, projectId);
+        const entry = state.containingLibraries[key];
+        if (!entry || entry.requestId !== action.meta.requestId) {
+          return;
+        }
+        const ids: string[] = [];
+        for (const library of action.payload) {
+          if (library.library_id === null) {
+            continue;
+          }
+          state.libraries[library.library_id] = library;
+          ids.push(library.library_id);
+        }
+        entry.status = 'loaded';
+        entry.ids = ids;
+        entry.stale = false;
+        entry.error = null;
+      })
+      .addCase(fetchContainingLibraries.rejected, (state, action) => {
+        const { documentSetId, projectId = null } = action.meta.arg;
+        const key = containingLibrariesCacheKey(documentSetId, projectId);
+        const entry = state.containingLibraries[key];
+        if (!entry || entry.requestId !== action.meta.requestId) {
+          return;
+        }
+        if (isAbortedMeta(action)) {
+          entry.status = entry.ids.length > 0 ? 'loaded' : 'idle';
+          entry.error = null;
+          return;
+        }
+        entry.status = 'error';
+        entry.error = action.payload ?? null;
+      });
+  },
+});
+
+export const selectProjectLibraries = (
+  state: { documentAssets: DocumentAssetsState },
+  projectId: string
+): PagedIdListState => state.documentAssets.projectLibraries[projectId] ?? emptyPagedList();
+
+export const selectProjectSets = (
+  state: { documentAssets: DocumentAssetsState },
+  projectId: string
+): PagedIdListState => state.documentAssets.projectSets[projectId] ?? emptyPagedList();
+
+export const selectLibraryMembers = (
+  state: { documentAssets: DocumentAssetsState },
+  libraryId: string
+): LibraryMembersState => state.documentAssets.libraryMembers[libraryId] ?? emptyLibraryMembers();
+
+export const selectContainingLibraries = (
+  state: { documentAssets: DocumentAssetsState },
+  documentSetId: string,
+  projectId?: string | null
+): ContainingLibrariesState =>
+  state.documentAssets.containingLibraries[containingLibrariesCacheKey(documentSetId, projectId)] ??
+  emptyContainingLibraries(documentSetId, projectId ?? null);
+
+export default documentAssetsSlice.reducer;

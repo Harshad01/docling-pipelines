@@ -8,6 +8,7 @@ import operatorsReducer from '@/slices/operatorsSlice';
 import flowReducer from '@/slices/flowSlice';
 import jobRunReducer from '@/slices/jobRunSlice';
 import assetsReducer from '@/slices/assetsSlice';
+import documentAssetsReducer from '@/slices/documentAssetsSlice';
 import projectsReducer from '@/slices/projectsSlice';
 import notificationsReducer from '@/slices/notificationsSlice';
 import authReducer, { clearSession, logoutUser } from '@/slices/authSlice';
@@ -17,6 +18,7 @@ const combinedReducer = combineReducers({
   flow: flowReducer,
   jobRun: jobRunReducer,
   assets: assetsReducer,
+  documentAssets: documentAssetsReducer,
   projects: projectsReducer,
   notifications: notificationsReducer,
   auth: authReducer,
@@ -44,6 +46,7 @@ export function rootReducer(
         flow: undefined,
         jobRun: undefined,
         assets: undefined,
+        documentAssets: undefined,
         projects: undefined,
         notifications: undefined,
       },
