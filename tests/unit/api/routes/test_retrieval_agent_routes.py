@@ -38,6 +38,8 @@ from docpipe.api.routes.retrieval_agent import get_library_exists, retrieval_age
 from docpipe.core.assets.document_libraries.application.services.document_library_service import (
     DocumentLibraryService,
 )
+from docpipe.core.operators.graph.domain.read_contract import GraphId
+from docpipe.core.retrieval.application.evidence_assembly import graph_fact_to_public_dict
 from docpipe.core.retrieval.application.job_queue import SearchJobQueue
 from docpipe.core.retrieval.domain.agent_run import (
     AgentBudget,
@@ -50,6 +52,7 @@ from docpipe.core.retrieval.domain.agent_run import (
 )
 from docpipe.exceptions.docpipe_exceptions import DocpipeException
 from docpipe.utils.infrastructure.config_utils import DocpipeConfigLoader
+from tests.unit.core.operators.graph.domain.boundary_fixtures import make_fact
 from tests.unit.core.retrieval.fake_clock import FakeClock
 
 SUBMIT = "/v2/retrieval/agent/search"
@@ -58,6 +61,10 @@ LIBRARY = "library-1"
 ENABLED = {"enabled": True, "agent": {"enabled": True}}
 JWT_SECRET = "s" * 40  # pragma: allowlist secret
 GENERIC_NOT_FOUND = "The requested resource was not found."
+
+
+def make_graph_fact_dict() -> dict[str, Any]:
+    return graph_fact_to_public_dict(fact=make_fact(fact_id="fact-accepted", graph_id=GraphId("graph-target")))
 
 
 def finished_result(
@@ -454,7 +461,7 @@ class TestPoll:
         assert info["graph_coverage"] == empty_coverage
 
     def test_graph_arm_passes_evidence_and_partial_status_through(self, make_client):
-        evidence = [{"graph_id": "graph-target", "fact_id": "fact-accepted"}]
+        evidence = [make_graph_fact_dict()]
         coverage = {"incomplete": True, "reasons": ["fanout_limit"], "calls": []}
         result = finished_result(
             status=AgentRunStatus.PARTIAL, graph_evidence=evidence, graph_coverage=coverage, generated_text=None
@@ -518,8 +525,8 @@ class TestPoll:
     @pytest.mark.parametrize(
         ("evidence", "coverage"),
         [
-            ([{"graph_id": "g1"}], None),
-            (None, {"incomplete": False}),
+            ([], None),
+            (None, {"incomplete": False, "reasons": [], "calls": []}),
         ],
     )
     def test_half_set_graph_fields_raise_validation_error(self, evidence, coverage):

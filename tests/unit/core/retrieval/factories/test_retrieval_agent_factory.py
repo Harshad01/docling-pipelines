@@ -10,7 +10,7 @@ import pytest
 
 from docpipe.core.adapters.llm_adapter_factory import LLMAdapterFactory
 from docpipe.core.retrieval.agent.agent_runner import RetrievalAgentRunner
-from docpipe.core.retrieval.agent.extension import AgentExtension
+from docpipe.core.retrieval.agent.extension import AgentExtension, ExtensionRun
 from docpipe.core.retrieval.factories.retrieval_agent_factory import RetrievalAgentFactory
 from docpipe.utils.infrastructure.config_utils import DocpipeConfigLoader
 from tests.unit.core.retrieval.agent.fake_llm import ScriptedLLM
@@ -62,7 +62,7 @@ def test_a_configured_agent_is_built_with_the_expanded_provider_config_and_the_c
 
 
 def test_the_extension_is_passed_to_the_runner(create_adapter):
-    extension = AgentExtension(prompt_fragment="x", tools_for_run=lambda request: [])
+    extension = AgentExtension(start_run=lambda request, deadline: ExtensionRun())
 
     assert create(extension=extension)._extension is extension
 

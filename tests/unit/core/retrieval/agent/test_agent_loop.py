@@ -25,7 +25,7 @@ from tests.unit.core.retrieval.fake_clock import FakeClock
 SYNTHESIS = "Answer now."
 
 
-def run_loop(llm, tools, *, clock=None, **limit_overrides):
+def run_loop(llm, tools, *, clock=None, before_synthesis=None, started_at=None, **limit_overrides):
     loop = AgentLoop(llm=llm, limits=limits(**limit_overrides), clock=clock or FakeClock())
     return asyncio.run(
         loop.run(
@@ -33,6 +33,8 @@ def run_loop(llm, tools, *, clock=None, **limit_overrides):
             user_prompt="question?",
             synthesis_prompt=SYNTHESIS,
             tools=[t.agent_tool for t in tools],
+            before_synthesis=before_synthesis,
+            started_at=started_at,
         )
     )
 
@@ -319,3 +321,71 @@ class TestResultSize:
         assert len(first["items"]) == 3
         assert second == {"items": [], "incomplete": True, "reasons": ["output_limit"]}
         assert [len(record.items) for record in result.records] == [3, 0]
+
+
+class TestBeforeSynthesis:
+    def test_the_hook_sees_what_the_tools_delivered_and_true_lets_the_answer_call_happen(self):
+        seen = []
+
+        def hook(records, deadline):
+            seen.append(records)
+            return True
+
+        llm = ScriptedLLM(asks(call("vector_search")), says(None), says("Final."))
+
+        result = run_loop(llm, [FakeTool()], before_synthesis=hook)
+
+        assert [[record.tool for record in records] for records in seen] == [["vector_search"]]
+        assert (result.answer, llm.calls) == ("Final.", 3)
+
+    def test_false_skips_the_answer_call_and_ends_incomplete(self):
+        llm = ScriptedLLM(asks(call("vector_search")), says(None), says("Never asked."))
+
+        result = run_loop(llm, [FakeTool()], before_synthesis=lambda records, deadline: False)
+
+        assert (result.answer, result.incomplete, llm.calls) == (None, True, 2)
+
+    def test_the_hook_gets_the_time_the_run_has_left_not_a_fresh_call_deadline(self):
+        clock = FakeClock()
+        deadlines = []
+        llm = ScriptedLLM(asks(call("vector_search")), says(None), says("Final."))
+        llm.on_call = lambda: clock.advance(seconds=119.5) if llm.calls == 2 else None
+
+        def hook(records, deadline):
+            deadlines.append(deadline)
+            return True
+
+        run_loop(llm, [FakeTool()], clock=clock, before_synthesis=hook)
+
+        (deadline,) = deadlines
+        assert 0 < deadline.remaining() <= 0.5
+
+    def test_a_run_that_started_before_the_loop_counts_that_time(self):
+        clock = FakeClock()
+        clock.advance(seconds=100)
+        llm = ScriptedLLM(says("Done."))
+
+        result = run_loop(llm, [FakeTool()], clock=clock, started_at=clock() - 10)
+
+        assert result.budget.elapsed_ms == 10_000
+
+    def test_a_model_that_answers_during_exploration_never_reaches_the_hook(self):
+        calls = []
+
+        def hook(records, deadline):
+            calls.append(1)
+            return True
+
+        llm = ScriptedLLM(says("At once."))
+
+        run_loop(llm, [FakeTool()], before_synthesis=hook)
+
+        assert calls == []
+
+    def test_the_reasons_of_a_delivered_result_are_kept_on_its_record(self):
+        search = FakeTool(outcome=ToolOutcome(items=[hit_item("d1")], incomplete=True, reasons=("result_limit",)))
+        llm = ScriptedLLM(asks(call("vector_search")), says("Done."))
+
+        result = run_loop(llm, [search])
+
+        assert result.records[0].reasons == ("result_limit",)

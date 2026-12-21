@@ -4,12 +4,14 @@
 """Unit tests for the real run callback: the baseline loop over a fake model and a fake vector store."""
 
 import asyncio
+import time
 
 from docpipe.core.retrieval.agent.agent_runner import RetrievalAgentRunner
-from docpipe.core.retrieval.agent.extension import AgentExtension
+from docpipe.core.retrieval.agent.extension import AgentExtension, ExtensionDelivery, ExtensionRun
 from docpipe.core.retrieval.application.vector_retriever import VectorRetriever
 from docpipe.core.retrieval.domain.agent_run import AgentRunRequest, AgentRunStatus, VectorHit
 from tests.unit.core.retrieval.agent.fake_llm import FakeTool, ScriptedLLM, asks, call, limits, says
+from tests.unit.core.retrieval.fake_clock import FakeClock
 from tests.unit.core.retrieval.vector_fakes import (
     CALLER,
     FakeEmbedder,
@@ -43,7 +45,7 @@ class RescoringSearcher(FakeSearcher):
         ]
 
 
-def runner(llm, *, derivatives=None, searcher=None, extension=None, **limit_overrides):
+def runner(llm, *, derivatives=None, searcher=None, extension=None, clock=time.monotonic, **limit_overrides):
     retriever = VectorRetriever(
         resolver=FakeResolver(*(derivatives or [derivative(vector_store(), set_id="set-1")])),
         connections=connections(),
@@ -51,7 +53,9 @@ def runner(llm, *, derivatives=None, searcher=None, extension=None, **limit_over
         embedder=FakeEmbedder(),
         searchers={"opensearch": searcher or FakeSearcher(hits={"index-1": [hit("d1", 0.9), hit("d2", 0.5)]})},
     )
-    return RetrievalAgentRunner(llm=llm, retriever=retriever, limits=limits(**limit_overrides), extension=extension)
+    return RetrievalAgentRunner(
+        llm=llm, retriever=retriever, limits=limits(**limit_overrides), extension=extension, clock=clock
+    )
 
 
 def run(subject, request=REQUEST):
@@ -132,7 +136,11 @@ class TestBaselineRun:
 class TestExtensionSeam:
     @staticmethod
     def extension(extra: FakeTool) -> AgentExtension:
-        return AgentExtension(prompt_fragment="Extra tools exist.", tools_for_run=lambda request: [extra.agent_tool])
+        class Run(ExtensionRun):
+            def tools(self, *, baseline):
+                return [*baseline, extra.agent_tool]
+
+        return AgentExtension(start_run=lambda request, deadline: Run(prompt_fragment="Extra tools exist."))
 
     def test_an_extension_adds_a_tool_and_a_prompt_fragment_to_the_baseline(self):
         extra = FakeTool("find_entities")
@@ -148,14 +156,14 @@ class TestExtensionSeam:
         ]
         assert request["messages"][0]["content"].endswith("Extra tools exist.")
 
-    def test_an_extension_tool_is_traced_and_its_documents_can_be_cited(self):
+    def test_an_extension_tool_is_traced_but_its_records_do_not_make_documents_citable(self):
         extra = FakeTool("get_facts")
         llm = ScriptedLLM(asks(call("get_facts")), says("Fact [doc:d1]."))
 
         result = run(runner(llm, extension=self.extension(extra)))
 
         assert [step.tool for step in result.trace] == ["get_facts"]
-        assert (result.generated_text, result.status) == ("Fact [doc:d1].", AgentRunStatus.SUCCESS)
+        assert (result.generated_text, result.status) == ("Fact.", AgentRunStatus.PARTIAL)
         assert result.results == []
 
     def test_both_arms_share_the_baseline_tools_and_prompt(self):
@@ -169,3 +177,109 @@ class TestExtensionSeam:
         assert graph["messages"][0]["content"].startswith(baseline["messages"][0]["content"])
         assert graph["messages"][1] == baseline["messages"][1]
         assert graph["kwargs"].keys() == baseline["kwargs"].keys()
+
+
+class TestRunHooks:
+    @staticmethod
+    def extension(run: ExtensionRun) -> AgentExtension:
+        return AgentExtension(start_run=lambda request, deadline: run)
+
+    def test_the_run_is_closed_once_after_a_finished_run(self):
+        closed = []
+
+        class Run(ExtensionRun):
+            def close(self):
+                closed.append(True)
+
+        run(runner(ScriptedLLM(says("Done.")), extension=self.extension(Run())))
+
+        assert closed == [True]
+
+    def test_the_run_is_closed_when_the_loop_raises(self):
+        closed = []
+
+        class Run(ExtensionRun):
+            def before_synthesis(self, *, records, deadline):
+                raise RuntimeError("boom")
+
+            def close(self):
+                closed.append(True)
+
+        llm = ScriptedLLM(asks(call("vector_search", arguments={"query": "a"})), says("x"), fallback=asks())
+        try:
+            run(runner(llm, max_llm_calls=2, extension=self.extension(Run())))
+        except RuntimeError:
+            pass
+
+        assert closed == [True]
+
+    def test_before_synthesis_false_skips_the_final_answer_call(self):
+        class Run(ExtensionRun):
+            def before_synthesis(self, *, records, deadline):
+                return False
+
+        llm = ScriptedLLM(asks(call("vector_search", arguments={"query": "a"})), says("Never asked."), fallback=asks())
+
+        result = run(runner(llm, max_llm_calls=2, extension=self.extension(Run())))
+
+        assert (result.generated_text, result.status) == (None, AgentRunStatus.PARTIAL)
+        assert llm.calls == 1
+
+    def test_finish_can_replace_the_answer_add_citable_chunks_and_set_the_graph_fields(self):
+        class Run(ExtensionRun):
+            def finish(self, *, answer, records, incomplete, deadline):
+                return ExtensionDelivery(
+                    answer="Summary [doc:g1] [chunk:g1:2] [chunk:g1:3].",
+                    incomplete=True,
+                    citable_document_ids=frozenset({"g1"}),
+                    citable_chunks=frozenset({("g1", 2)}),
+                    graph_evidence=[{"fact_id": "f"}],
+                    graph_coverage={"incomplete": True, "reasons": ["source_unavailable"], "calls": []},
+                )
+
+        result = run(runner(ScriptedLLM(says("Original.")), extension=self.extension(Run())))
+
+        assert result.generated_text == "Summary [doc:g1] [chunk:g1:2]."
+        assert result.status == AgentRunStatus.PARTIAL
+        assert result.graph_evidence == [{"fact_id": "f"}]
+        assert result.graph_coverage["reasons"] == ["source_unavailable"]
+
+    def test_a_graph_only_answer_without_an_answer_text_is_partial_not_an_error(self):
+        class Run(ExtensionRun):
+            def finish(self, *, answer, records, incomplete, deadline):
+                return ExtensionDelivery(
+                    answer=None, incomplete=True, graph_evidence=[{"fact_id": "f"}], graph_coverage={"incomplete": True}
+                )
+
+        result = run(runner(ScriptedLLM(says("Original.")), extension=self.extension(Run())))
+
+        assert (result.generated_text, result.results, result.status) == (None, [], AgentRunStatus.PARTIAL)
+
+    def test_the_extension_works_within_the_time_the_run_has_left_and_that_time_counts_in_the_budget(self):
+        clock = FakeClock()
+        deadlines = {}
+
+        class Run(ExtensionRun):
+            def finish(self, *, answer, records, incomplete, deadline):
+                deadlines["finish"] = deadline
+                clock.advance(seconds=1)
+                return super().finish(answer=answer, records=records, incomplete=incomplete, deadline=deadline)
+
+        def start_run(request, deadline):
+            deadlines["start"] = deadline
+            clock.advance(seconds=2)
+            return Run()
+
+        result = run(
+            runner(
+                ScriptedLLM(says("Done.")),
+                extension=AgentExtension(start_run=start_run),
+                clock=clock,
+                max_elapsed_ms=4_000,
+                synthesis_reserve_ms=1_000,
+            )
+        )
+
+        assert deadlines["start"].remaining() <= 4.0
+        assert deadlines["finish"].remaining() <= 2.0
+        assert result.budget.elapsed_ms == 3_000
