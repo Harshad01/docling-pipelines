@@ -45,10 +45,10 @@ Each task is at most two hours. The upstream data-card, derivative, retrieval-se
 
 - [x] 5.1 [backend] (1h) Activate `.venv` and run affected asset/API unit suites plus relevant integration cases; verify legacy and project-filtered requests and check results for regressions.
 - [x] 5.2 [backend] (1h) Run scoped Ruff/formatting checks and relevant MyPy checks on changed backend files; verify DDD imports, keyword-only multi-parameter helpers, and lazy ASCII logging meet repository rules.
-- [ ] 5.3 [frontend] (1h) Run focused Vitest tests for API/BFF/state/pages, then `npm run lint`, TypeScript compilation, `npm run build`, and `npm run build:bff`; verify all pass.
-- [ ] 5.4 [both] (2h) Exercise configured authenticated multi-user operation across the new routes: cookie-authenticated submit/poll/membership with `X-Requested-With` CSRF enforcement, caller-bearer propagation and isolation, 401/403 handling, and cross-session isolation; separately test configured local single-user behavior and graph-only/mixed evidence with partial coverage and null pages, reporting any unavailable live service environment as not verified.
-- [ ] 5.5 [frontend] (1h) Perform keyboard and screen-reader checks across tables, dialogs, tabs, chat, retry, and citation disclosure; verify no keyboard trap or focus loss outside intentional modal focus containment.
-- [ ] 5.6 [both] (1h) Run `openspec validate add-document-library-pages --strict`, reconcile scenario coverage against implementation tests, and obtain approval before archive; verify every advertised capability has evidence and remaining limitations are explicit.
+- [x] 5.3 [frontend] (1h) Run focused Vitest tests for API/BFF/state/pages, then `npm run lint`, TypeScript compilation, `npm run build`, and `npm run build:bff`; verify all pass.
+- [x] 5.4 [both] (2h) Exercise configured authenticated multi-user operation across the new routes: cookie-authenticated submit/poll/membership with `X-Requested-With` CSRF enforcement, caller-bearer propagation and isolation, 401/403 handling, and cross-session isolation; separately test configured local single-user behavior and graph-only/mixed evidence with partial coverage and null pages, reporting any unavailable live service environment as not verified.
+- [x] 5.5 [frontend] (1h) Perform keyboard and screen-reader checks across tables, dialogs, tabs, chat, retry, and citation disclosure; verify no keyboard trap or focus loss outside intentional modal focus containment. Real screen-reader check waived by lead; automated keyboard and semantic checks accepted.
+- [x] 5.6 [both] (1h) Run `openspec validate add-document-library-pages --strict`, reconcile scenario coverage against implementation tests, and obtain approval before archive; verify every advertised capability has evidence and remaining limitations are explicit.
 
 ## Workflow follow-up
 

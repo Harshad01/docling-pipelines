@@ -33,6 +33,49 @@ function renderSet(entry: string, preloadedState?: object) {
 }
 
 describe('DocumentSet provenance and read-only data card', () => {
+  it('marks an incomplete card and its nullable descriptive fields unavailable', async () => {
+    server.use(
+      http.get('/api/document-sets/set-empty', () =>
+        HttpResponse.json(documentSetFixture({ id: 'set-empty', name: 'Empty Set' }))
+      ),
+      http.get('/api/document-sets/set-empty/data-card', () =>
+        HttpResponse.json(dataCardFixture({
+          curator: null,
+          purpose: null,
+          summary: null,
+          language: null,
+          collection_criteria: null,
+          flows: [{
+            type: 'docpipe_flow',
+            details: {
+              id: null,
+              name: null,
+              jobs: [
+                { id: 'job-empty', name: null, documents: null, runs: [] },
+                {
+                  id: 'job-no-details',
+                  name: null,
+                  documents: null,
+                  runs: [{ id: null, executed_at: null, duration: null, operators: [] }],
+                },
+              ],
+            },
+          }],
+        }))
+      ),
+      http.get('/api/document-sets/set-empty/derivatives', () =>
+        HttpResponse.json({ vector_stores: [], graph_stores: [], conflicts: [] })
+      ),
+      http.get('/api/document-sets/set-empty/document-libraries', () => HttpResponse.json([]))
+    );
+
+    renderSet('/document-sets/set-empty');
+
+    expect(await screen.findByText('No recorded sources.')).toBeInTheDocument();
+    expect(screen.getByText('No recorded operators.')).toBeInTheDocument();
+    expect(screen.getAllByText('Not provided')).toHaveLength(5);
+  });
+
   it('renders nested provenance, sources, operators in order, and no editing controls', async () => {
     server.use(
       http.get('/api/document-sets/set-1', () => HttpResponse.json(documentSetFixture())),
