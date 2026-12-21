@@ -16,6 +16,7 @@ from docpipe.api.dependencies import (
     get_document_library_service,
     get_document_set_attachment_repository,
     get_document_set_data_store,
+    get_document_set_project_service,
     get_document_set_repository,
     get_document_set_service,
     get_flow_repository,
@@ -24,7 +25,7 @@ from docpipe.api.dependencies import (
     get_job_stats_service,
     get_project_repository,
 )
-from docpipe.exceptions.docpipe_exceptions import ProjectNotFoundException
+from docpipe.exceptions.docpipe_exceptions import DocpipeException, ProjectNotFoundException
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -334,7 +335,9 @@ class TestGetDocumentLibraryService:
 
         mock_repo = MagicMock()
 
-        result = get_document_library_service(repository=mock_repo, project_repository=MagicMock())
+        result = get_document_library_service(
+            repository=mock_repo, project_repository=MagicMock(), document_set_projects=MagicMock()
+        )
 
         assert isinstance(result, DocumentLibraryService)
 
@@ -342,9 +345,40 @@ class TestGetDocumentLibraryService:
         project_repository = MagicMock()
         project_repository.exists.return_value = False
         library_repository = MagicMock()
-        service = get_document_library_service(repository=library_repository, project_repository=project_repository)
+        service = get_document_library_service(
+            repository=library_repository, project_repository=project_repository, document_set_projects=MagicMock()
+        )
 
         with pytest.raises(ProjectNotFoundException):
             service.create_library(name="Support Library", project_id="99999999-9999-4999-8999-999999999999")
 
         library_repository.save.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# get_document_set_project_service
+# ---------------------------------------------------------------------------
+
+
+class TestGetDocumentSetProjectService:
+    """get_document_set_project_service wires the three repositories it reads."""
+
+    def test_returns_the_service_and_the_library_service_uses_it_for_the_set_filter(self):
+        from docpipe.core.assets.document_sets.application.services.document_set_project_service import (
+            DocumentSetProjectService,
+        )
+
+        document_sets = MagicMock()
+        document_sets.find_by_id.return_value = None
+
+        projects = get_document_set_project_service(
+            document_set_repository=document_sets, flow_repository=MagicMock(), project_repository=MagicMock()
+        )
+        library_service = get_document_library_service(
+            repository=MagicMock(), project_repository=MagicMock(), document_set_projects=projects
+        )
+
+        assert isinstance(projects, DocumentSetProjectService)
+        with pytest.raises(DocpipeException) as error:
+            library_service.list_libraries(document_set_id="99999999-9999-4999-8999-999999999999")
+        assert error.value.status_code == 404

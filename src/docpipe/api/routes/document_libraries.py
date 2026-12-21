@@ -113,6 +113,28 @@ NameQuery = Annotated[
     ),
 ]
 
+ProjectIdQuery = Annotated[
+    str | None,
+    Query(
+        description="Keep only libraries assigned to this project (UUID). Libraries without a project are left out.",
+        min_length=UUID_LENGTH,
+        max_length=UUID_LENGTH,
+        pattern=UUID_PATTERN,
+        examples=["550e8400-e29b-41d4-a716-446655440000"],
+    ),
+]
+
+DocumentSetIdQuery = Annotated[
+    str | None,
+    Query(
+        description="Keep only libraries that contain this document set (UUID)",
+        min_length=UUID_LENGTH,
+        max_length=UUID_LENGTH,
+        pattern=UUID_PATTERN,
+        examples=["550e8400-e29b-41d4-a716-446655440000"],
+    ),
+]
+
 
 # Dependency functions for parameter extraction
 def get_library_id(library_id: LibraryIdPath) -> str:
@@ -151,17 +173,23 @@ def get_pagination_params(
 
 def get_filter_params(
     name: NameQuery = None,
+    project_id: ProjectIdQuery = None,
+    document_set_id: DocumentSetIdQuery = None,
 ) -> dict:
     """Extract and validate filter parameters.
 
     Args:
         name: Library name filter
+        project_id: Project the libraries must be assigned to
+        document_set_id: Document set the libraries must contain
 
     Returns:
         Dictionary of filter parameters
     """
     return {
         "name": name,
+        "project_id": project_id,
+        "document_set_id": document_set_id,
     }
 
 
@@ -344,12 +372,17 @@ def get_library(
     **Query Parameters:**
     - `limit` (optional): Maximum number of libraries to return (default: 100, max: 1000)
     - `offset` (optional): Number of libraries to skip (default: 0)
+    - `project_id` (optional): UUID of a project. Returns only libraries assigned to it; libraries without a project are left out.
+    - `document_set_id` (optional): UUID of a document set. Returns only libraries that contain it.
+
+    The two filters combine with AND and are applied before `limit` and `offset`.
 
     **Response:**
     - Returns list of libraries with metadata
 
     **Error Responses:**
-    - `400 Bad Request`: Invalid query parameters
+    - `400 Bad Request`: Invalid query parameters, including a malformed `project_id` or `document_set_id`
+    - `404 Not Found`: `project_id` or `document_set_id` names a resource that does not exist
     - `500 Internal Server Error`: Database or storage error
     """,
     responses={
@@ -358,6 +391,10 @@ def get_library(
         },
         400: {
             "description": "Invalid query parameters",
+            "model": ErrorResponse,
+        },
+        404: {
+            "description": "Project or document set not found",
             "model": ErrorResponse,
         },
         500: {
@@ -388,12 +425,20 @@ def list_libraries(
     """
     limit, offset = pagination
 
-    logger.info("Listing libraries: limit=%s, offset=%s", limit, offset)
+    logger.info(
+        "Listing libraries: limit=%s, offset=%s, project_id=%s, document_set_id=%s",
+        limit,
+        offset,
+        filters["project_id"],
+        filters["document_set_id"],
+    )
 
     # Get libraries via service
     libraries = service.list_libraries(
         limit=limit,
         offset=offset,
+        project_id=filters["project_id"],
+        document_set_id=filters["document_set_id"],
     )
 
     # Convert to response DTOs

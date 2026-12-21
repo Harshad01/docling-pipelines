@@ -24,6 +24,9 @@ from docpipe.core.assets.document_libraries.application.services.document_librar
 )
 from docpipe.core.assets.document_libraries.domain.models.document_library import DocumentLibrary
 from docpipe.core.assets.document_sets.application.services.data_card_service import DataCardService
+from docpipe.core.assets.document_sets.application.services.document_set_project_service import (
+    DocumentSetProjectService,
+)
 from docpipe.core.assets.document_sets.application.services.document_set_service import DocumentSetService
 from docpipe.core.assets.document_sets.domain.models.document_set import DocumentSet
 from docpipe.core.assets.document_sets.domain.ports.data_store import DocumentSetStorage as DocumentSetDataStore
@@ -266,20 +269,49 @@ def get_document_library_repository() -> AssetRepository[DocumentLibrary]:
     return AssetRepositoryFactory.create_repository(asset_type=DocumentLibrary)
 
 
+def get_document_set_project_service(
+    document_set_repository: AssetRepository[DocumentSet] = Depends(get_document_set_repository),  # noqa: B008
+    flow_repository: AssetRepository[Flow] = Depends(get_flow_repository),  # noqa: B008
+    project_repository: ProjectRepository = Depends(get_project_repository),  # noqa: B008
+) -> DocumentSetProjectService:
+    """Dependency provider for the reader of document set project associations.
+
+    Args:
+        document_set_repository: Injected document set repository
+        flow_repository: Injected flow repository, the source of each producing flow's project
+        project_repository: Injected project repository
+
+    Returns:
+        DocumentSetProjectService: Service instance with injected repositories
+    """
+    return DocumentSetProjectService(
+        document_set_repository=document_set_repository,
+        flow_repository=flow_repository,
+        project_repository=project_repository,
+    )
+
+
 def get_document_library_service(
     repository: AssetRepository[DocumentLibrary] = Depends(get_document_library_repository),  # noqa: B008
     project_repository: ProjectRepository = Depends(get_project_repository),  # noqa: B008
+    document_set_projects: DocumentSetProjectService = Depends(get_document_set_project_service),  # noqa: B008
 ) -> DocumentLibraryService:
     """Dependency provider for document library service.
 
     Args:
         repository: Injected repository instance
         project_repository: Injected project repository, used to check the project of a new library
+        document_set_projects: Injected reader of document set projects, used by the library filters and by
+            the same-project check when sets are added to a library that has a project
 
     Returns:
         DocumentLibraryService: Service instance with injected repositories
     """
-    return DocumentLibraryService(repository=repository, project_repository=project_repository)
+    return DocumentLibraryService(
+        repository=repository,
+        project_repository=project_repository,
+        document_set_projects=document_set_projects,
+    )
 
 
 def get_derivative_resolver(

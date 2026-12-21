@@ -16,6 +16,9 @@ from docpipe.exceptions.error_codes import ErrorCode
 from docpipe.utils.infrastructure.logging import get_logger
 
 if TYPE_CHECKING:
+    from docpipe.core.assets.document_sets.application.services.document_set_project_service import (
+        DocumentSetProjectService,
+    )
     from docpipe.core.assets.document_sets.application.services.document_set_service import (
         DocumentSetService,
     )
@@ -59,6 +62,7 @@ class DocumentLibraryService(AssetService[DocumentLibrary]):
         repository: AssetRepository[DocumentLibrary],
         document_set_service: "DocumentSetService | None" = None,
         project_repository: ProjectRepository | None = None,
+        document_set_projects: "DocumentSetProjectService | None" = None,
     ):
         """Initialize the service with a document library repository.
 
@@ -66,10 +70,13 @@ class DocumentLibraryService(AssetService[DocumentLibrary]):
             repository: Repository implementation for persistence
             document_set_service: Optional document set service for relationship validation
             project_repository: Optional project repository. Required only for requests that name a project.
+            document_set_projects: Optional reader of the projects a document set belongs to. Required only
+                for requests that filter by document set or add sets to a library that has a project.
         """
         super().__init__(repository=repository)
         self.document_set_service = document_set_service
         self._project_repository = project_repository
+        self._document_set_projects = document_set_projects
         logger.debug("DocumentLibraryService initialized with repository: %s", type(repository).__name__)
 
     def _require_project(self, *, project_id: str) -> None:
@@ -87,6 +94,16 @@ class DocumentLibraryService(AssetService[DocumentLibrary]):
             )
         if not self._project_repository.exists(project_id=project_id):
             raise ProjectNotFoundException(project_id=project_id)
+
+    def _require_document_set_projects(self) -> "DocumentSetProjectService":
+        """Return the document set project reader, or fail with a 500 when it is not configured."""
+        if self._document_set_projects is None:
+            raise DocpipeException(
+                "Document set project lookup is not configured for the document library service",
+                status_code=500,
+                error_code=ErrorCode.DOCUMENT_LIBRARY_STORAGE_ERROR,
+            )
+        return self._document_set_projects
 
     def _validate_library_id(self, *, library_id: str) -> str:
         """Validate that library_id is not None, empty, or whitespace.
@@ -334,17 +351,26 @@ class DocumentLibraryService(AssetService[DocumentLibrary]):
         *,
         limit: int | None = None,
         offset: int | None = None,
+        project_id: str | None = None,
+        document_set_id: str | None = None,
     ) -> list[DocumentLibrary]:
-        """Retrieve all document libraries with optional pagination.
+        """Retrieve document libraries with optional filters and pagination.
+
+        The filters are applied before the page is cut, so the offset counts matching libraries only.
+        A project filter leaves out libraries that have no project.
 
         Args:
             limit: Maximum number of libraries to return (None for all)
             offset: Number of libraries to skip (for pagination)
+            project_id: Keep only libraries assigned to this existing project
+            document_set_id: Keep only libraries that contain this existing document set
 
         Returns:
             List of document libraries ordered by creation date (newest first)
 
         Raises:
+            ProjectNotFoundException: If project_id names a project that does not exist
+            DocpipeException: With status 404 if document_set_id does not exist
             DocumentLibraryStorageException: If retrieval fails
 
         Example:
@@ -357,9 +383,26 @@ class DocumentLibraryService(AssetService[DocumentLibrary]):
             >>> # Get second page
             >>> page2 = service.list_libraries(limit=10, offset=10)
         """
-        libraries = self._repository.list_all(limit=limit, offset=offset)
+        if project_id is None and document_set_id is None:
+            libraries = self._repository.list_all(limit=limit, offset=offset)
+            logger.info("Retrieved %d libraries", len(libraries))
+            return libraries
 
-        logger.info("Retrieved %d libraries", len(libraries))
+        if project_id is not None:
+            self._require_project(project_id=project_id)
+        if document_set_id is not None:
+            self._require_document_set_projects().require_document_set(document_set_id=document_set_id)
+
+        matching = [
+            library
+            for library in self._repository.find_all()
+            if (project_id is None or library.project_id == project_id)
+            and (document_set_id is None or document_set_id in library.document_set_ids)
+        ]
+        start = offset or 0
+        libraries = matching[start:] if limit is None else matching[start : start + limit]
+
+        logger.info("Retrieved %d of %d matching libraries", len(libraries), len(matching))
         return libraries
 
     def add_document_set(self, *, library_id: str, document_set_id: str) -> DocumentLibrary:

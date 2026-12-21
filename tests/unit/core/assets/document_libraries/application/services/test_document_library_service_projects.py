@@ -88,3 +88,33 @@ class TestCreateWithProject:
             service.create_library(name="Shared Name", project_id=other.project_id)
 
         assert error.value.status_code == 409
+
+
+class TestListFilterConfiguration:
+    def test_a_project_filter_without_a_project_repository_is_a_server_error(
+        self, library_repository: DuckDBAssetRepository
+    ) -> None:
+        service = DocumentLibraryService(repository=library_repository)
+
+        with pytest.raises(DocpipeException) as error:
+            service.list_libraries(project_id=UNKNOWN_PROJECT)
+
+        assert error.value.status_code == 500
+
+    def test_a_set_filter_without_the_set_project_reader_is_a_server_error(
+        self, library_repository: DuckDBAssetRepository
+    ) -> None:
+        service = DocumentLibraryService(repository=library_repository)
+
+        with pytest.raises(DocpipeException) as error:
+            service.list_libraries(document_set_id=UNKNOWN_PROJECT)
+
+        assert error.value.status_code == 500
+
+    def test_without_filters_the_list_needs_no_project_collaborators(
+        self, library_repository: DuckDBAssetRepository
+    ) -> None:
+        service = DocumentLibraryService(repository=library_repository)
+        service.create_library(name="Plain Library")
+
+        assert [library.name for library in service.list_libraries(limit=10, offset=0)] == ["Plain Library"]
