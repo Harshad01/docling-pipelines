@@ -90,6 +90,7 @@ class TestDomainToResponse:
             "created_by": "alice",
             "href": "https://example.org/library",
             "document_set_ids": [SET_ID_A],
+            "project_id": None,
         }
 
 
