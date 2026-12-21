@@ -1,4 +1,4 @@
-import React from 'react';
+import type React from 'react';
 import { useIntl } from 'react-intl';
 import { Link } from 'react-router-dom';
 import { Button, InlineLoading, InlineNotification } from '@carbon/react';

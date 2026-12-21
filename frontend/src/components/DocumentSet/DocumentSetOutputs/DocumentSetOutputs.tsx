@@ -1,4 +1,5 @@
-import React, { useMemo } from 'react';
+import type React from 'react';
+import { useMemo } from 'react';
 import { useIntl } from 'react-intl';
 import { Button, InlineNotification, Tag } from '@carbon/react';
 import { Renew } from '@carbon/icons-react';

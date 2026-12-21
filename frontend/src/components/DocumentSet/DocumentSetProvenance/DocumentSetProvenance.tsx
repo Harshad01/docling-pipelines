@@ -1,4 +1,4 @@
-import React from 'react';
+import type React from 'react';
 import { useIntl } from 'react-intl';
 import { Link } from 'react-router-dom';
 import { Tag } from '@carbon/react';
@@ -167,7 +167,7 @@ export function DocumentSetProvenance({
                                 {op.name ?? unavailable}
                                 {' ('}
                                 {op.type ?? unavailable}
-                                {')'}
+                                )
                               </li>
                             ))}
                           </ol>

@@ -1,4 +1,4 @@
-import React from 'react';
+import type React from 'react';
 import { useIntl } from 'react-intl';
 import { Button, InlineLoading, InlineNotification, Tag } from '@carbon/react';
 import { Renew } from '@carbon/icons-react';
