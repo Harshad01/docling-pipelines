@@ -14,15 +14,26 @@ import {
 import { Renew } from '@carbon/icons-react';
 import { ErrorEmptyState, NotFoundEmptyState } from '@carbon/ibm-products';
 import { PageLayout } from '@/components';
+import { LibraryOverview } from '@/components/DocumentLibrary';
 import { useAppDispatch, useAppSelector, useTheme } from '@/hooks';
 import { makeSelectProject } from '@/selectors';
 import { getProject } from '@/services/api';
 import * as projectMapper from '@/services/api/mappers/project-mapper';
-import { fetchLibrary } from '@/slices/documentAssetsSlice';
+import { fetchLibrary, fetchLibrarySets } from '@/slices/documentAssetsSlice';
 import { setProject } from '@/slices/projectsSlice';
+import type { LibraryMembersState } from '@/types';
 import { classifyAssetError } from '@/utils/documentAssetHelpers';
 import { messages } from './DocumentLibrary.messages';
 import styles from './DocumentLibrary.module.scss';
+
+const EMPTY_MEMBERS: LibraryMembersState = {
+  status: 'idle',
+  ids: [],
+  memberMetaBySetId: {},
+  stale: false,
+  error: null,
+  requestId: null,
+};
 
 export function DocumentLibrary(): React.JSX.Element {
   const intl = useIntl();
@@ -34,6 +45,7 @@ export function DocumentLibrary(): React.JSX.Element {
 
   const library = useAppSelector((state) => state.documentAssets.libraries[libraryId]);
   const detailState = useAppSelector((state) => state.documentAssets.libraryDetail[libraryId]);
+  const membersState = useAppSelector((state) => state.documentAssets.libraryMembers[libraryId]) ?? EMPTY_MEMBERS;
 
   const effectiveProjectId = projectIdParam ?? library?.project_id ?? null;
   const project = useAppSelector(makeSelectProject(effectiveProjectId));
@@ -43,10 +55,25 @@ export function DocumentLibrary(): React.JSX.Element {
     return dispatch(fetchLibrary({ libraryId }));
   }, [dispatch, libraryId]);
 
+  const loadMembers = useCallback(() => {
+    if (!libraryId) { return undefined; }
+    return dispatch(fetchLibrarySets({ libraryId }));
+  }, [dispatch, libraryId]);
+
   useEffect(() => {
     const request = loadLibrary();
     return () => { request?.abort(); };
   }, [loadLibrary]);
+
+  const loadedLibraryId = library?.library_id ?? null;
+  const loadedLibraryProjectId = library?.project_id ?? null;
+
+  useEffect(() => {
+    if (!loadedLibraryId) { return undefined; }
+    if (projectIdParam && loadedLibraryProjectId !== projectIdParam) { return undefined; }
+    const request = loadMembers();
+    return () => { request?.abort(); };
+  }, [loadMembers, loadedLibraryId, loadedLibraryProjectId, projectIdParam]);
 
   useEffect(() => {
     if (!effectiveProjectId || project) { return; }
@@ -181,10 +208,19 @@ export function DocumentLibrary(): React.JSX.Element {
               <Tab>{intl.formatMessage(messages.chatTab)}</Tab>
             </TabList>
             <TabPanels>
-              <TabPanel />
+              <TabPanel>
+                <LibraryOverview
+                  library={library}
+                  libraryId={libraryId}
+                  membersState={membersState}
+                  onRefreshMembers={() => { void loadMembers(); }}
+                />
+              </TabPanel>
               <TabPanel>
                 <p className={styles.placeholderText}>
-                  {intl.formatMessage(messages.chatPlaceholder)}
+                  {membersState.status === 'loaded' && membersState.ids.length === 0
+                    ? intl.formatMessage(messages.chatNoSets)
+                    : intl.formatMessage(messages.chatPlaceholder)}
                 </p>
               </TabPanel>
             </TabPanels>

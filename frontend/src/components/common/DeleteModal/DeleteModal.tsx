@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   ComposedModal,
   InlineLoading,
+  InlineNotification,
   ModalHeader,
   ModalBody,
   ModalFooter,
@@ -26,6 +27,16 @@ interface DeleteModalProps {
    * Delete button and close only after the operation resolves.
    */
   readonly onDelete: () => Promise<void>;
+  /** Optional custom heading (defaults to "Delete <assetType>"). */
+  readonly title?: string;
+  /** Optional custom body copy (defaults to permanent delete warning). */
+  readonly body?: React.ReactNode;
+  /** Optional custom confirm button label (defaults to "Delete"). */
+  readonly confirmLabel?: string;
+  /** Optional custom loading label while confirming (defaults to "Deleting..."). */
+  readonly confirmingLabel?: string;
+  /** Optional inline error shown inside the modal when confirmation fails. */
+  readonly error?: string | null;
 }
 
 /**
@@ -43,6 +54,11 @@ export function DeleteModal({
   assetName,
   onCancel,
   onDelete,
+  title,
+  body,
+  confirmLabel,
+  confirmingLabel,
+  error = null,
 }: DeleteModalProps): React.JSX.Element {
   const intl = useIntl();
   const [deleting, setDeleting] = useState(false);
@@ -59,6 +75,13 @@ export function DeleteModal({
       });
   };
 
+  const resolvedTitle = title ?? intl.formatMessage(messages.title, { asset_type: assetType });
+  const resolvedBody = body ?? intl.formatMessage(messages.body, {
+    asset_name: <strong>{assetName}</strong>,
+  });
+  const resolvedConfirm = confirmLabel ?? intl.formatMessage(messages.delete);
+  const resolvedConfirming = confirmingLabel ?? intl.formatMessage(messages.deleting);
+
   return (
     <ComposedModal
       open={open}
@@ -67,20 +90,24 @@ export function DeleteModal({
       preventCloseOnClickOutside
       containerClassName={styles.modal}
     >
-      <ModalHeader title={intl.formatMessage(messages.title, { asset_type: assetType })} buttonOnClick={onCancel} />
+      <ModalHeader title={resolvedTitle} buttonOnClick={onCancel} />
       <ModalBody className={styles.body}>
-        <p>
-          {intl.formatMessage(messages.body, {
-            asset_name: <strong>{assetName}</strong>,
-          })}
-        </p>
+        <p>{resolvedBody}</p>
+        {error && (
+          <InlineNotification
+            kind="error"
+            lowContrast
+            hideCloseButton
+            title={error}
+          />
+        )}
       </ModalBody>
       <ModalFooter className={styles.footer}>
         <Button kind="secondary" onClick={onCancel} disabled={deleting} className={styles.footerBtn}>
           {intl.formatMessage(messages.cancel)}
         </Button>
         <Button kind="danger" onClick={handleConfirm} disabled={deleting} className={styles.footerBtn}>
-          {deleting ? <InlineLoading description={intl.formatMessage(messages.deleting)} /> : intl.formatMessage(messages.delete)}
+          {deleting ? <InlineLoading description={resolvedConfirming} /> : resolvedConfirm}
         </Button>
       </ModalFooter>
     </ComposedModal>
