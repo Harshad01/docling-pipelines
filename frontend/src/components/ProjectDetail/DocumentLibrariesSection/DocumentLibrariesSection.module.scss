@@ -1,0 +1,63 @@
+@use '@carbon/react/scss/spacing' as *;
+@use '@carbon/react/scss/type' as *;
+@use '@carbon/react/scss/theme' as *;
+
+.section {
+  margin-top: $spacing-07;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: $spacing-04;
+}
+
+.heading {
+  @include type-style('heading-03');
+  color: $text-primary;
+  margin: 0;
+}
+
+.libraryLink {
+  color: $link-primary;
+  text-decoration: none;
+
+  &:hover {
+    text-decoration: underline;
+  }
+
+  &:focus-visible {
+    outline: $spacing-01 solid $focus;
+    outline-offset: $spacing-01;
+  }
+}
+
+.mutedText {
+  color: $text-secondary;
+}
+
+.errorNotice {
+  margin-bottom: $spacing-04;
+}
+
+.emptyState {
+  align-items: flex-start;
+  text-align: left;
+  padding: $spacing-05 0;
+}
+
+.paginationBar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: $spacing-03;
+  padding: $spacing-03 $spacing-04;
+  background-color: $layer-01;
+  border-top: 1px solid $border-subtle-01;
+}
+
+.pageIndicator {
+  @include type-style('body-compact-01');
+  color: $text-secondary;
+}
