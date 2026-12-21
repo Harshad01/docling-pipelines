@@ -12,7 +12,7 @@ Each task is at most two hours. The upstream data-card, derivative, retrieval-se
 - [x] 1.6 [backend] (1h) Add project filtering before set pagination without changing the envelope or page-count `total`; verify offsets are applied to matching sets and invalid projects never fall back to global rows.
 - [x] 1.7 [backend] (2h) Enforce same-project bulk-add in the shared library application service before any write; verify mixed valid/invalid requests leave membership unchanged, legacy behavior remains, and removal works after producer changes.
 - [x] 1.8 [backend] (1h) Add containing-library GET with project filtering and library-list pagination bounds; verify DTO-only responses, no-members empty array, malformed/unknown IDs, and preserved set data.
-- [ ] 1.9 [backend] (1h) Add lifecycle regression coverage confirming project deletion does not newly delete libraries/sets or reassign libraries; verify legacy library records and memberships remain readable.
+- [x] 1.9 [backend] (1h) Add lifecycle regression coverage confirming project deletion does not newly delete libraries/sets or reassign libraries; verify legacy library records and memberships remain readable.
 - [ ] 1.10 [backend] (1h) Update `docs/api/REST_API_SERVER.md` and `docs/guides/USER_GUIDE_DOCUMENT_LIBRARIES.md` for project fields/filtering and compatibility; verify relative links, examples, and documented response shapes.
 
 ## 2. BFF and typed API client
