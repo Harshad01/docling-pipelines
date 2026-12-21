@@ -2,11 +2,8 @@ import type React from 'react';
 import { useId } from 'react';
 import { useIntl } from 'react-intl';
 import { Accordion, AccordionItem } from '@carbon/react';
-import type {
-  GraphEvidenceEntry,
-  GraphEvidenceItem,
-  VectorResultResponse,
-} from '@/types';
+import { DefinitionItem } from '@/components/DocumentAssets';
+import type { GraphEvidenceEntry, GraphEvidenceItem, VectorResultResponse } from '@/types';
 import { safeHttpUrl } from './evidenceHelpers';
 import { messages } from './EvidenceDisclosure.messages';
 import styles from './EvidenceDisclosure.module.scss';
@@ -28,53 +25,89 @@ function renderLocation(location: string): React.JSX.Element {
   );
 }
 
+function buildEntryKey(factId: string, entry: GraphEvidenceEntry): string {
+  const start = entry.quote_start ?? 'na';
+  const end = entry.quote_end ?? 'na';
+  return `${factId}:${entry.document_id}:${entry.chunk_sequence_number}:${start}:${end}:${entry.quote}`;
+}
+
+function buildVectorGroupKey(group: VectorResultResponse, index: number): string {
+  const setId = group.metadata?.document_set_id;
+  return setId ? `vector-group:${setId}` : `vector-group:${index}`;
+}
+
 function GraphEntryCard({ entry }: { readonly entry: GraphEvidenceEntry }): React.JSX.Element {
   const intl = useIntl();
-  const hasPages = Array.isArray(entry.pages) && entry.pages.length > 0;
-  const pageText = hasPages
-    ? entry.pages!.join(', ')
-    : intl.formatMessage(messages.pageUnavailable);
+  const pages = Array.isArray(entry.pages) && entry.pages.length > 0 ? entry.pages : null;
+  const pageText = pages ? pages.join(', ') : intl.formatMessage(messages.pageUnavailable);
+  const pageValueClass = pages ? styles.metaValue : `${styles.metaValue} ${styles.mutedText}`;
 
   return (
     <li className={styles.entryCard}>
       <dl className={styles.metaGrid}>
-        <div className={styles.metaItem}>
-          <dt className={styles.metaTerm}>{intl.formatMessage(messages.labelDocumentId)}</dt>
-          <dd className={styles.metaValue}>{entry.document_id}</dd>
-        </div>
-        <div className={styles.metaItem}>
-          <dt className={styles.metaTerm}>{intl.formatMessage(messages.labelChunk)}</dt>
-          <dd className={styles.metaValue}>{String(entry.chunk_sequence_number)}</dd>
-        </div>
-        <div className={styles.metaItem}>
-          <dt className={styles.metaTerm}>{intl.formatMessage(messages.labelPages)}</dt>
-          <dd className={hasPages ? styles.metaValue : `${styles.metaValue} ${styles.mutedText}`}>
-            {pageText}
-          </dd>
-        </div>
+        <DefinitionItem
+          term={intl.formatMessage(messages.labelDocumentId)}
+          className={styles.metaItem}
+          termClassName={styles.metaTerm}
+          valueClassName={styles.metaValue}
+        >
+          {entry.document_id}
+        </DefinitionItem>
+        <DefinitionItem
+          term={intl.formatMessage(messages.labelChunk)}
+          className={styles.metaItem}
+          termClassName={styles.metaTerm}
+          valueClassName={styles.metaValue}
+        >
+          {String(entry.chunk_sequence_number)}
+        </DefinitionItem>
+        <DefinitionItem
+          term={intl.formatMessage(messages.labelPages)}
+          className={styles.metaItem}
+          termClassName={styles.metaTerm}
+          valueClassName={pageValueClass}
+        >
+          {pageText}
+        </DefinitionItem>
         {entry.document_name && (
-          <div className={styles.metaItem}>
-            <dt className={styles.metaTerm}>{intl.formatMessage(messages.labelDocumentName)}</dt>
-            <dd className={styles.metaValue}>{entry.document_name}</dd>
-          </div>
+          <DefinitionItem
+            term={intl.formatMessage(messages.labelDocumentName)}
+            className={styles.metaItem}
+            termClassName={styles.metaTerm}
+            valueClassName={styles.metaValue}
+          >
+            {entry.document_name}
+          </DefinitionItem>
         )}
         {entry.source_refs.length > 0 && (
-          <div className={styles.metaItem}>
-            <dt className={styles.metaTerm}>{intl.formatMessage(messages.labelSourceRefs)}</dt>
-            <dd className={styles.metaValue}>{entry.source_refs.join(', ')}</dd>
-          </div>
+          <DefinitionItem
+            term={intl.formatMessage(messages.labelSourceRefs)}
+            className={styles.metaItem}
+            termClassName={styles.metaTerm}
+            valueClassName={styles.metaValue}
+          >
+            {entry.source_refs.join(', ')}
+          </DefinitionItem>
         )}
         {entry.document_location && (
-          <div className={styles.metaItem}>
-            <dt className={styles.metaTerm}>{intl.formatMessage(messages.labelLocation)}</dt>
-            <dd className={styles.metaValue}>{renderLocation(entry.document_location)}</dd>
-          </div>
+          <DefinitionItem
+            term={intl.formatMessage(messages.labelLocation)}
+            className={styles.metaItem}
+            termClassName={styles.metaTerm}
+            valueClassName={styles.metaValue}
+          >
+            {renderLocation(entry.document_location)}
+          </DefinitionItem>
         )}
         {entry.quote && (
-          <div className={styles.metaItem}>
-            <dt className={styles.metaTerm}>{intl.formatMessage(messages.labelQuote)}</dt>
-            <dd className={styles.metaValue}>{entry.quote}</dd>
-          </div>
+          <DefinitionItem
+            term={intl.formatMessage(messages.labelQuote)}
+            className={styles.metaItem}
+            termClassName={styles.metaTerm}
+            valueClassName={styles.metaValue}
+          >
+            {entry.quote}
+          </DefinitionItem>
         )}
       </dl>
     </li>
@@ -107,9 +140,9 @@ export function EvidenceDisclosure({
                 <h3 id={vectorHeadingId} className={styles.sectionHeading}>
                   {intl.formatMessage(messages.vectorResultsHeading)}
                 </h3>
-                {vectorGroups.map((group) => (
-                  <div key={group.metadata.document_set_id} className={styles.group}>
-                    {group.metadata.document_set_id && (
+                {vectorGroups.map((group, groupIndex) => (
+                  <div key={buildVectorGroupKey(group, groupIndex)} className={styles.group}>
+                    {group.metadata?.document_set_id && (
                       <p className={styles.groupLabel}>
                         {intl.formatMessage(messages.documentSetLabel)}
                         {': '}
@@ -127,7 +160,7 @@ export function EvidenceDisclosure({
                         </thead>
                         <tbody>
                           {group.data.map((hit) => (
-                            <tr key={`${group.metadata.document_set_id}-${hit.document_id}-${hit.score}-${hit.text ?? ''}`}>
+                            <tr key={`${group.metadata?.document_set_id ?? 'set'}:${hit.document_id}:${hit.score}:${hit.text ?? ''}`}>
                               <td>{hit.document_id}</td>
                               <td>{String(hit.score)}</td>
                               <td>{hit.text ?? ''}</td>
@@ -148,13 +181,13 @@ export function EvidenceDisclosure({
                 </h3>
                 <ul className={styles.graphList}>
                   {graphEvidence.map((item) => (
-                    <li key={`${item.graph_id}-${item.fact_id}`} className={styles.graphItem}>
+                    <li key={`${item.graph_id}:${item.fact_id}`} className={styles.graphItem}>
                       {item.statement && <p className={styles.statement}>{item.statement}</p>}
                       {item.evidence.length > 0 && (
                         <ul className={styles.entryList}>
                           {item.evidence.map((entry) => (
                             <GraphEntryCard
-                              key={`${item.fact_id}-${entry.document_id}-${entry.chunk_sequence_number}-${entry.quote_start ?? 'na'}-${entry.quote_end ?? 'na'}-${entry.quote}`}
+                              key={buildEntryKey(item.fact_id, entry)}
                               entry={entry}
                             />
                           ))}

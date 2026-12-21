@@ -29,30 +29,6 @@ export const messages = defineMessages({
     id: 'src.components.DocumentLibrary.AddDocumentSetsModal.loadError',
     defaultMessage: 'Failed to load eligible document sets',
   },
-  unauthorizedTitle: {
-    id: 'src.components.DocumentLibrary.AddDocumentSetsModal.unauthorizedTitle',
-    defaultMessage: 'Sign in required',
-  },
-  forbiddenTitle: {
-    id: 'src.components.DocumentLibrary.AddDocumentSetsModal.forbiddenTitle',
-    defaultMessage: 'Access denied',
-  },
-  retry: {
-    id: 'src.components.DocumentLibrary.AddDocumentSetsModal.retry',
-    defaultMessage: 'Retry',
-  },
-  previousPage: {
-    id: 'src.components.DocumentLibrary.AddDocumentSetsModal.previousPage',
-    defaultMessage: 'Previous page',
-  },
-  nextPage: {
-    id: 'src.components.DocumentLibrary.AddDocumentSetsModal.nextPage',
-    defaultMessage: 'Next page',
-  },
-  pageLabel: {
-    id: 'src.components.DocumentLibrary.AddDocumentSetsModal.pageLabel',
-    defaultMessage: 'Page {page}',
-  },
   addErrorTitle: {
     id: 'src.components.DocumentLibrary.AddDocumentSetsModal.addErrorTitle',
     defaultMessage: 'Failed to add document sets',

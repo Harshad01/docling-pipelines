@@ -105,24 +105,12 @@ export const messages = defineMessages({
     id: 'src.components.DocumentLibrary.LibraryOverview.errorTitle',
     defaultMessage: 'Failed to load document sets',
   },
-  unauthorizedTitle: {
-    id: 'src.components.DocumentLibrary.LibraryOverview.unauthorizedTitle',
-    defaultMessage: 'Sign in required',
-  },
   unauthorizedSubtitle: {
     id: 'src.components.DocumentLibrary.LibraryOverview.unauthorizedSubtitle',
     defaultMessage: 'Sign in to view document sets in this library.',
   },
-  forbiddenTitle: {
-    id: 'src.components.DocumentLibrary.LibraryOverview.forbiddenTitle',
-    defaultMessage: 'Access denied',
-  },
   forbiddenSubtitle: {
     id: 'src.components.DocumentLibrary.LibraryOverview.forbiddenSubtitle',
     defaultMessage: 'You do not have permission to view document sets in this library.',
-  },
-  retry: {
-    id: 'src.components.DocumentLibrary.LibraryOverview.retry',
-    defaultMessage: 'Retry',
   },
 });

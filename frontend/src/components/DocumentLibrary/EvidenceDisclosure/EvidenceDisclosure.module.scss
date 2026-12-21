@@ -1,6 +1,7 @@
 @use '@carbon/react/scss/spacing' as *;
 @use '@carbon/react/scss/type' as *;
 @use '@carbon/react/scss/theme' as *;
+@use '../../DocumentAssets/section' as *;
 
 .wrapper {
   min-width: 0;
@@ -143,16 +144,6 @@
 }
 
 .safeLink {
-  color: $link-primary;
-  text-decoration: none;
+  @include asset-link;
   overflow-wrap: anywhere;
-
-  &:hover {
-    text-decoration: underline;
-  }
-
-  &:focus-visible {
-    outline: $spacing-01 solid $focus;
-    outline-offset: $spacing-01;
-  }
 }

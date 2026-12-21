@@ -1,6 +1,7 @@
 @use '@carbon/react/scss/spacing' as *;
 @use '@carbon/react/scss/type' as *;
 @use '@carbon/react/scss/theme' as *;
+@use '../../DocumentAssets/section' as *;
 
 .overview {
   display: flex;
@@ -9,15 +10,11 @@
 }
 
 .detailsSection {
-  background-color: $layer-01;
-  border: 1px solid $border-subtle-01;
-  padding: $spacing-05;
+  @include asset-section;
 }
 
 .sectionHeading {
-  @include type-style('heading-03');
-  color: $text-primary;
-  margin: 0 0 $spacing-04;
+  @include asset-heading;
 }
 
 .detailsGrid {
@@ -72,25 +69,15 @@
 }
 
 .setLink {
-  color: $link-primary;
-  text-decoration: none;
-
-  &:hover {
-    text-decoration: underline;
-  }
-
-  &:focus-visible {
-    outline: $spacing-01 solid $focus;
-    outline-offset: $spacing-01;
-  }
+  @include asset-link;
 }
 
 .mutedText {
-  color: $text-secondary;
+  @include asset-muted;
 }
 
-.errorNotice {
-  margin-bottom: $spacing-04;
+.notice {
+  @include asset-notice;
 }
 
 .emptyState {

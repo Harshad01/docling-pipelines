@@ -1,27 +1,16 @@
 import type React from 'react';
 import { useMemo, useRef, useState } from 'react';
 import { useIntl } from 'react-intl';
-import { Link } from 'react-router-dom';
-import { Button, InlineNotification, Tag } from '@carbon/react';
-import { Add, Renew, TrashCan } from '@carbon/icons-react';
-import { NoDataEmptyState } from '@carbon/ibm-products';
-import {
-  DeleteModal,
-  SharedDataTable,
-  type SharedDataTableHeader,
-  type SharedDataTableRow,
-} from '@/components/common';
-import { generateRoute } from '@/config';
-import { useAppDispatch, useAppSelector, useTheme } from '@/hooks';
+import { Button, Tag } from '@carbon/react';
+import { Add, Renew } from '@carbon/icons-react';
+import { DeleteModal } from '@/components/common';
+import { DefinitionItem, documentAssetMessages } from '@/components/DocumentAssets';
+import { useAppDispatch } from '@/hooks';
 import { removeLibrarySets } from '@/slices/documentAssetsSlice';
-import type {
-  CanonicalDocumentSet,
-  DocumentLibraryResponse,
-  LibraryMembersState,
-  NormalizedApiError,
-} from '@/types';
-import { classifyAssetError } from '@/utils/documentAssetHelpers';
+import type { CanonicalDocumentSet, DocumentLibraryResponse, LibraryMembersState } from '@/types';
+import { getErrorMessage } from '@/utils/documentAssetHelpers';
 import { AddDocumentSetsModal } from '../AddDocumentSetsModal';
+import { LibrarySetsSection } from './LibrarySetsSection';
 import { messages } from './LibraryOverview.messages';
 import styles from './LibraryOverview.module.scss';
 
@@ -32,12 +21,6 @@ interface LibraryOverviewProps {
   readonly onRefreshMembers: () => void;
 }
 
-interface MemberViewRow {
-  set: CanonicalDocumentSet;
-  documentCount: number | null;
-  derivativeAvailable: boolean | null;
-}
-
 export function LibraryOverview({
   library,
   libraryId,
@@ -45,55 +28,18 @@ export function LibraryOverview({
   onRefreshMembers,
 }: LibraryOverviewProps): React.JSX.Element {
   const intl = useIntl();
-  const { isDarkMode } = useTheme();
   const dispatch = useAppDispatch();
 
-  const setsById = useAppSelector((state) => state.documentAssets.sets);
   const addButtonRef = useRef<HTMLButtonElement | null>(null);
+  const removeTriggerRef = useRef<HTMLButtonElement | null>(null);
   const [addOpen, setAddOpen] = useState(false);
   const [removeTarget, setRemoveTarget] = useState<CanonicalDocumentSet | null>(null);
   const [removeError, setRemoveError] = useState<string | null>(null);
-  const removeTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   const isLoading = membersState.status === 'idle' || membersState.status === 'loading';
   const existingMemberIds = useMemo(() => new Set(membersState.ids), [membersState.ids]);
-
-  const memberRows: MemberViewRow[] = useMemo(() => (
-    membersState.ids.map((id) => {
-      const setRecord = setsById[id] ?? { id, name: id, description: null };
-      const meta = membersState.memberMetaBySetId[id];
-      return {
-        set: setRecord,
-        documentCount: meta?.documents?.count ?? null,
-        derivativeAvailable: meta?.is_derivative_available ?? null,
-      };
-    })
-  ), [membersState.ids, membersState.memberMetaBySetId, setsById]);
-
-  const memberMap = useMemo(() => (
-    new Map(memberRows.map((row) => [row.set.id, row]))
-  ), [memberRows]);
-
-  const headers: SharedDataTableHeader[] = useMemo(() => [
-    { key: 'name', header: intl.formatMessage(messages.headerName) },
-    { key: 'description', header: intl.formatMessage(messages.headerDescription) },
-    { key: 'documents', header: intl.formatMessage(messages.headerDocuments) },
-    { key: 'derivatives', header: intl.formatMessage(messages.headerDerivatives) },
-    { key: 'actions', header: intl.formatMessage(messages.headerActions) },
-  ], [intl]);
-
-  const tableRows: SharedDataTableRow[] = useMemo(() => memberRows.map((row) => ({
-    id: row.set.id,
-    name: row.set.name ?? row.set.id,
-    description: row.set.description ?? intl.formatMessage(messages.notProvided),
-    documents: row.documentCount !== null ? String(row.documentCount) : intl.formatMessage(messages.notProvided),
-    derivatives: row.derivativeAvailable === true
-      ? intl.formatMessage(messages.derivativesAvailable)
-      : row.derivativeAvailable === false
-        ? intl.formatMessage(messages.derivativesUnavailable)
-        : intl.formatMessage(messages.derivativesUnknown),
-    actions: null,
-  })), [intl, memberRows]);
+  const tags = library.tags ?? [];
+  const notProvided = intl.formatMessage(messages.notProvided);
 
   const handleCloseAdd = (): void => {
     setAddOpen(false);
@@ -106,133 +52,23 @@ export function LibraryOverview({
     removeTriggerRef.current?.focus();
   };
 
+  const handleRequestRemove = (setRecord: CanonicalDocumentSet, trigger: HTMLButtonElement): void => {
+    removeTriggerRef.current = trigger;
+    setRemoveError(null);
+    setRemoveTarget(setRecord);
+  };
+
   const handleConfirmRemove = async (): Promise<void> => {
     if (!removeTarget) { return; }
     setRemoveError(null);
     try {
       await dispatch(removeLibrarySets({ libraryId, documentSetIds: [removeTarget.id] })).unwrap();
       setRemoveTarget(null);
-      setRemoveError(null);
       addButtonRef.current?.focus();
     } catch (err) {
-      const apiErr = err as NormalizedApiError | undefined;
-      setRemoveError(apiErr?.message ?? intl.formatMessage(messages.removeErrorFallback));
-      throw err;
+      setRemoveError(getErrorMessage(err, intl.formatMessage(messages.removeErrorFallback)));
     }
   };
-
-  const renderDerivativeTag = (available: boolean | null): React.JSX.Element => {
-    if (available === true) {
-      return <Tag type="green" size="sm">{intl.formatMessage(messages.derivativesAvailable)}</Tag>;
-    }
-    if (available === false) {
-      return <Tag type="red" size="sm">{intl.formatMessage(messages.derivativesUnavailable)}</Tag>;
-    }
-    return <Tag type="gray" size="sm">{intl.formatMessage(messages.derivativesUnknown)}</Tag>;
-  };
-
-  const renderSetsContent = (): React.JSX.Element => {
-    if (membersState.status === 'error') {
-      const kind = classifyAssetError(membersState.error);
-      const title = kind === 'unauthorized'
-        ? intl.formatMessage(messages.unauthorizedTitle)
-        : kind === 'forbidden'
-          ? intl.formatMessage(messages.forbiddenTitle)
-          : intl.formatMessage(messages.errorTitle);
-      const subtitle = kind === 'unauthorized'
-        ? intl.formatMessage(messages.unauthorizedSubtitle)
-        : kind === 'forbidden'
-          ? intl.formatMessage(messages.forbiddenSubtitle)
-          : membersState.error?.message;
-      return (
-        <div>
-          <InlineNotification
-            kind="error"
-            lowContrast
-            hideCloseButton
-            className={styles.errorNotice}
-            title={title}
-            subtitle={subtitle}
-          />
-          {kind === 'error' && (
-            <Button kind="tertiary" size="sm" renderIcon={Renew} onClick={onRefreshMembers}>
-              {intl.formatMessage(messages.retry)}
-            </Button>
-          )}
-        </div>
-      );
-    }
-
-    if (!isLoading && memberRows.length === 0) {
-      return (
-        <NoDataEmptyState
-          className={styles.emptyState}
-          illustrationTheme={isDarkMode ? 'dark' : 'light'}
-          illustrationPosition="top"
-          size="sm"
-          title={intl.formatMessage(messages.emptyTitle)}
-          subtitle={intl.formatMessage(messages.emptySubtitle)}
-          action={library.project_id ? {
-            text: intl.formatMessage(messages.addDocumentSets),
-            onClick: () => { setAddOpen(true); },
-            renderIcon: Add,
-            kind: 'tertiary',
-          } : undefined}
-        />
-      );
-    }
-
-    return (
-      <SharedDataTable
-        headers={headers}
-        rows={tableRows}
-        loading={isLoading}
-        size="md"
-        renderCell={(cell, row) => {
-          const item = memberMap.get(row.id);
-          if (!item) { return undefined; }
-          if (cell.info.header === 'name') {
-            return (
-              <Link
-                to={generateRoute.documentSet(item.set.id, library.project_id)}
-                className={styles.setLink}
-              >
-                {item.set.name ?? item.set.id}
-              </Link>
-            );
-          }
-          if (cell.info.header === 'description' && !item.set.description) {
-            return <span className={styles.mutedText}>{intl.formatMessage(messages.notProvided)}</span>;
-          }
-          if (cell.info.header === 'derivatives') {
-            return renderDerivativeTag(item.derivativeAvailable);
-          }
-          if (cell.info.header === 'actions') {
-            return (
-              <Button
-                kind="ghost"
-                size="sm"
-                hasIconOnly
-                renderIcon={TrashCan}
-                iconDescription={intl.formatMessage(messages.removeActionLabel, {
-                  name: item.set.name ?? item.set.id,
-                })}
-                onClick={(event: React.MouseEvent<HTMLButtonElement>) => {
-                  removeTriggerRef.current = event.currentTarget;
-                  setRemoveError(null);
-                  setRemoveTarget(item.set);
-                }}
-              />
-            );
-          }
-          return undefined;
-        }}
-      />
-    );
-  };
-
-  const tags = library.tags ?? [];
-  const notProvided = intl.formatMessage(messages.notProvided);
 
   return (
     <div className={styles.overview}>
@@ -241,30 +77,44 @@ export function LibraryOverview({
           {intl.formatMessage(messages.detailsHeading)}
         </h2>
         <dl className={styles.detailsGrid}>
-          <div className={styles.detailItem}>
-            <dt className={styles.detailTerm}>{intl.formatMessage(messages.labelDescription)}</dt>
-            <dd className={styles.detailValue}>{library.description ?? notProvided}</dd>
-          </div>
-          <div className={styles.detailItem}>
-            <dt className={styles.detailTerm}>{intl.formatMessage(messages.labelPurpose)}</dt>
-            <dd className={styles.detailValue}>{library.purpose ?? notProvided}</dd>
-          </div>
-          <div className={styles.detailItem}>
-            <dt className={styles.detailTerm}>{intl.formatMessage(messages.labelCreatedBy)}</dt>
-            <dd className={styles.detailValue}>{library.created_by ?? notProvided}</dd>
-          </div>
-          <div className={styles.detailItem}>
-            <dt className={styles.detailTerm}>{intl.formatMessage(messages.labelTags)}</dt>
-            <dd className={styles.detailValue}>
-              {tags.length > 0 ? (
-                <div className={styles.tagsRow}>
-                  {tags.map((tag) => <Tag key={tag} type="blue" size="sm">{tag}</Tag>)}
-                </div>
-              ) : (
-                <span className={styles.mutedText}>{notProvided}</span>
-              )}
-            </dd>
-          </div>
+          <DefinitionItem
+            term={intl.formatMessage(messages.labelDescription)}
+            className={styles.detailItem}
+            termClassName={styles.detailTerm}
+            valueClassName={styles.detailValue}
+          >
+            {library.description ?? notProvided}
+          </DefinitionItem>
+          <DefinitionItem
+            term={intl.formatMessage(messages.labelPurpose)}
+            className={styles.detailItem}
+            termClassName={styles.detailTerm}
+            valueClassName={styles.detailValue}
+          >
+            {library.purpose ?? notProvided}
+          </DefinitionItem>
+          <DefinitionItem
+            term={intl.formatMessage(messages.labelCreatedBy)}
+            className={styles.detailItem}
+            termClassName={styles.detailTerm}
+            valueClassName={styles.detailValue}
+          >
+            {library.created_by ?? notProvided}
+          </DefinitionItem>
+          <DefinitionItem
+            term={intl.formatMessage(messages.labelTags)}
+            className={styles.detailItem}
+            termClassName={styles.detailTerm}
+            valueClassName={styles.detailValue}
+          >
+            {tags.length > 0 ? (
+              <div className={styles.tagsRow}>
+                {tags.map((tag) => <Tag key={tag} type="blue" size="sm">{tag}</Tag>)}
+              </div>
+            ) : (
+              <span className={styles.mutedText}>{notProvided}</span>
+            )}
+          </DefinitionItem>
         </dl>
       </section>
 
@@ -295,16 +145,20 @@ export function LibraryOverview({
             </Button>
           </div>
         </div>
-        {renderSetsContent()}
+        <LibrarySetsSection
+          projectId={library.project_id}
+          membersState={membersState}
+          isLoading={isLoading}
+          onRefresh={onRefreshMembers}
+          onOpenAdd={() => { setAddOpen(true); }}
+          onRequestRemove={handleRequestRemove}
+        />
       </section>
 
-      {library.project_id && addOpen && (
+      {library.project_id && library.library_id && addOpen && (
         <AddDocumentSetsModal
-          open
-          libraryId={libraryId}
-          projectId={library.project_id}
+          library={library}
           existingMemberIds={existingMemberIds}
-          launcherRef={addButtonRef}
           onClose={handleCloseAdd}
         />
       )}
@@ -312,7 +166,7 @@ export function LibraryOverview({
       {removeTarget !== null && (
         <DeleteModal
           open
-          assetType="Document set"
+          assetType={intl.formatMessage(documentAssetMessages.documentSetAssetType)}
           assetName={removeTarget.name ?? removeTarget.id}
           title={intl.formatMessage(messages.removeTitle)}
           body={intl.formatMessage(messages.removeBody, {

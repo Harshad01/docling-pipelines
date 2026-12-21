@@ -1,8 +1,8 @@
 import type React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useIntl } from 'react-intl';
-import { Button, InlineLoading, InlineNotification, TextArea } from '@carbon/react';
-import { Renew, Reset, Send } from '@carbon/icons-react';
+import { Button, InlineNotification, TextArea } from '@carbon/react';
+import { Reset, Send } from '@carbon/icons-react';
 import { useAppDispatch, useAppSelector, useAuth } from '@/hooks';
 import {
   activateChatSession,
@@ -11,85 +11,13 @@ import {
   runAgentTurn,
   selectChatSession,
 } from '@/slices/documentAssetsSlice';
-import type {
-  AgentSearchResponse,
-  ChatTurn,
-  GraphCoverageReasonCode,
-  NormalizedApiError,
-} from '@/types';
-import { EvidenceDisclosure } from '../EvidenceDisclosure';
+import { ChatTurnBody } from './ChatTurnBody';
 import { messages } from './LibraryChat.messages';
 import styles from './LibraryChat.module.scss';
 
 interface LibraryChatProps {
   readonly libraryId: string;
   readonly isEmptyLibrary: boolean;
-}
-
-const REASON_MESSAGES: Readonly<Record<GraphCoverageReasonCode, typeof messages.reasonResultLimit>> = {
-  result_limit: messages.reasonResultLimit,
-  fanout_limit: messages.reasonFanoutLimit,
-  candidate_limit: messages.reasonCandidateLimit,
-  output_limit: messages.reasonOutputLimit,
-  deadline: messages.reasonDeadline,
-  unavailable: messages.reasonUnavailable,
-  source_unavailable: messages.reasonSourceUnavailable,
-};
-
-function hasAnswerEvidence(answer: AgentSearchResponse): boolean {
-  const hasVector = answer.results.some((group) => group.data.length > 0);
-  const hasGraph = (answer.additional_info?.graph_evidence?.length ?? 0) > 0;
-  return hasVector || hasGraph;
-}
-
-function getTurnErrorText(
-  intl: ReturnType<typeof useIntl>,
-  error: NormalizedApiError | null
-): { title: string; subtitle: string; isExpired: boolean } {
-  switch (error?.status) {
-    case 400:
-      return {
-        title: intl.formatMessage(messages.validationErrorTitle),
-        subtitle: error.message,
-        isExpired: false,
-      };
-    case 401:
-      return {
-        title: intl.formatMessage(messages.signInRequiredTitle),
-        subtitle: intl.formatMessage(messages.signInRequiredSubtitle),
-        isExpired: false,
-      };
-    case 403:
-      return {
-        title: intl.formatMessage(messages.accessDeniedTitle),
-        subtitle: intl.formatMessage(messages.accessDeniedSubtitle),
-        isExpired: false,
-      };
-    case 404:
-      return {
-        title: intl.formatMessage(messages.resultExpiredTitle),
-        subtitle: intl.formatMessage(messages.resultExpiredSubtitle),
-        isExpired: true,
-      };
-    case 501:
-      return {
-        title: intl.formatMessage(messages.serviceDisabledTitle),
-        subtitle: intl.formatMessage(messages.serviceDisabledSubtitle),
-        isExpired: false,
-      };
-    case 503:
-      return {
-        title: intl.formatMessage(messages.serviceBusyTitle),
-        subtitle: intl.formatMessage(messages.serviceBusySubtitle),
-        isExpired: false,
-      };
-    default:
-      return {
-        title: intl.formatMessage(messages.serverErrorTitle),
-        subtitle: error?.message ?? intl.formatMessage(messages.serverErrorTitle),
-        isExpired: false,
-      };
-  }
 }
 
 export function LibraryChat({ libraryId, isEmptyLibrary }: LibraryChatProps): React.JSX.Element {
@@ -163,96 +91,6 @@ export function LibraryChat({ libraryId, isEmptyLibrary }: LibraryChatProps): Re
     return '';
   }, [chat.turns, intl]);
 
-  const formatReason = (code: GraphCoverageReasonCode): string => {
-    const descriptor = REASON_MESSAGES[code];
-    if (descriptor) {
-      return intl.formatMessage(descriptor);
-    }
-    return intl.formatMessage(messages.reasonUnknown, { code });
-  };
-
-  const renderAnswerBody = (turn: ChatTurn): React.JSX.Element | null => {
-    if (turn.status === 'submitting') {
-      return <InlineLoading description={intl.formatMessage(messages.submittingStatus)} />;
-    }
-    if (turn.status === 'pending') {
-      return <InlineLoading description={intl.formatMessage(messages.pollingStatus)} />;
-    }
-    if (turn.status === 'cancelled') {
-      return <p className={styles.mutedText}>{intl.formatMessage(messages.cancelledStatus)}</p>;
-    }
-    if (turn.status === 'failed') {
-      const { title, subtitle, isExpired } = getTurnErrorText(intl, turn.error);
-      return (
-        <div className={styles.turnSection}>
-          <InlineNotification
-            kind="error"
-            lowContrast
-            hideCloseButton
-            title={title}
-            subtitle={subtitle}
-          />
-          {!isEmptyLibrary && turn.error?.status !== 401 && turn.error?.status !== 403 && (
-            <div className={styles.errorActions}>
-              <Button
-                kind="tertiary"
-                size="sm"
-                renderIcon={Renew}
-                disabled={hasPendingTurn}
-                onClick={() => { submitQuestion(turn.query, false); }}
-              >
-                {intl.formatMessage(isExpired ? messages.submitAgainButton : messages.retryButton)}
-              </Button>
-            </div>
-          )}
-        </div>
-      );
-    }
-
-    const { answer } = turn;
-    if (!answer) { return null; }
-
-    const hasText = Boolean(answer.generated_text && answer.generated_text.trim().length > 0);
-    const hasEvidence = hasAnswerEvidence(answer);
-    const coverage = answer.additional_info?.graph_coverage;
-    const isIncomplete = answer.status === 'partial' || coverage?.incomplete === true;
-    const reasons = coverage?.reasons ?? [];
-
-    return (
-      <div className={styles.turnSection}>
-        {isIncomplete && (
-          <div className={styles.incompleteBlock}>
-            <InlineNotification
-              kind="warning"
-              lowContrast
-              hideCloseButton
-              title={intl.formatMessage(messages.incompleteTitle)}
-              subtitle={intl.formatMessage(messages.incompleteSubtitle)}
-            />
-            {reasons.length > 0 && (
-              <ul className={styles.reasonList} aria-label={intl.formatMessage(messages.incompleteReasonsLabel)}>
-                {reasons.map((code) => (
-                  <li key={code}>{formatReason(code)}</li>
-                ))}
-              </ul>
-            )}
-          </div>
-        )}
-        {hasText ? (
-          <p className={styles.answerText}>{answer.generated_text}</p>
-        ) : hasEvidence ? (
-          <p className={styles.mutedText}>{intl.formatMessage(messages.evidenceOnlyState)}</p>
-        ) : (
-          <p className={styles.mutedText}>{intl.formatMessage(messages.noAnswerState)}</p>
-        )}
-        <EvidenceDisclosure
-          results={answer.results}
-          graphEvidence={answer.additional_info?.graph_evidence}
-        />
-      </div>
-    );
-  };
-
   if (!authLoading && (!isAuthenticated || principalKey === null)) {
     return (
       <section className={styles.chat} aria-labelledby="library-chat-heading">
@@ -320,7 +158,12 @@ export function LibraryChat({ libraryId, isEmptyLibrary }: LibraryChatProps): Re
               </div>
               <div className={styles.turnSection}>
                 <span className={styles.turnLabel}>{intl.formatMessage(messages.assistantLabel)}</span>
-                {renderAnswerBody(turn)}
+                <ChatTurnBody
+                  turn={turn}
+                  isEmptyLibrary={isEmptyLibrary}
+                  hasPendingTurn={hasPendingTurn}
+                  onRetry={(query) => { submitQuestion(query, false); }}
+                />
               </div>
             </li>
           ))}

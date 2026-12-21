@@ -1,9 +1,10 @@
 @use '@carbon/react/scss/spacing' as *;
 @use '@carbon/react/scss/type' as *;
 @use '@carbon/react/scss/theme' as *;
+@use '../../DocumentAssets/section' as *;
 
 .notice {
-  margin-bottom: $spacing-04;
+  @include asset-notice;
 }
 
 .candidateList {
@@ -28,20 +29,7 @@
 }
 
 .emptyText {
+  @include asset-muted;
   @include type-style('body-01');
-  color: $text-secondary;
   margin: $spacing-04 0;
-}
-
-.paginationBar {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: $spacing-03;
-  margin-top: $spacing-05;
-}
-
-.pageIndicator {
-  @include type-style('body-compact-01');
-  color: $text-secondary;
 }
