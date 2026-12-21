@@ -87,6 +87,25 @@ describe('DocumentLibrary keyboard operation', () => {
     expect(screen.getByRole('link', { name: 'Support Set' })).toBeInTheDocument();
   });
 
+  it('keeps Add disabled until a set is selected and enables it from the keyboard', async () => {
+    const user = userEvent.setup();
+    useLibraryHandlers();
+    renderLibrary();
+    await screen.findByRole('link', { name: 'Support Set' });
+
+    await user.click(screen.getByRole('button', { name: 'Add document sets' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Add document sets' });
+    const confirmAdd = within(dialog).getByRole('button', { name: 'Add' });
+    expect(confirmAdd).toBeDisabled();
+
+    const candidate = await within(dialog).findByRole('checkbox', { name: /Candidate Set/i });
+    candidate.focus();
+    await user.keyboard(' ');
+
+    expect(candidate).toBeChecked();
+    expect(confirmAdd).toBeEnabled();
+  });
+
   it('opens the Remove dialog from the keyboard and moves focus into it', async () => {
     const user = userEvent.setup();
     useLibraryHandlers();
