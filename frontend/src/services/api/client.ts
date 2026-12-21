@@ -9,6 +9,7 @@
 import axios, { type AxiosInstance, type AxiosError, type InternalAxiosRequestConfig, type AxiosResponse } from 'axios';
 import { createIntl, createIntlCache, type IntlShape } from 'react-intl';
 import { log4js, logUtil } from '@/utils/logger';
+import { getRetrievalAgentRouteTemplate } from '@/utils/retrievalAgentRoute';
 import { DEFAULT_LOCALE } from '@/i18n';
 import { addNotification } from '@/slices/notificationsSlice';
 import { messages } from './client.messages';
@@ -139,11 +140,20 @@ apiClient.interceptors.request.use(
     return config;
   },
   (error: AxiosError) => {
-    logUtil.error({
-      logger,
-      message: 'Request error',
-      data: { method: error.config?.method, url: error.config?.url, error: error.message },
-    });
+    const agentRoute = getRetrievalAgentRouteTemplate(error.config?.url);
+    if (agentRoute !== null) {
+      logUtil.error({
+        logger,
+        message: 'Retrieval agent request error',
+        data: { method: error.config?.method?.toUpperCase(), route: agentRoute, status: undefined },
+      });
+    } else {
+      logUtil.error({
+        logger,
+        message: 'Request error',
+        data: { method: error.config?.method, url: error.config?.url, error: error.message },
+      });
+    }
     return Promise.reject(error);
   }
 );
@@ -217,7 +227,18 @@ apiClient.interceptors.response.use(
       );
     }
 
-    if (error.response) {
+    const agentRoute = getRetrievalAgentRouteTemplate(error.config?.url);
+    if (agentRoute !== null) {
+      logUtil.error({
+        logger,
+        message: error.response ? 'Retrieval agent response error' : 'No response received from server',
+        data: {
+          method: error.config?.method?.toUpperCase(),
+          route: agentRoute,
+          status: error.response?.status,
+        },
+      });
+    } else if (error.response) {
       logUtil.error({
         logger,
         message: 'Response error',
