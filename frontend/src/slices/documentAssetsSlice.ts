@@ -3,7 +3,7 @@
  * derivatives, containing-library lookups, and ephemeral retrieval-agent chat.
  */
 
-import { createAsyncThunk, createSlice } from '@reduxjs/toolkit';
+import { createAsyncThunk, createSlice, type PayloadAction } from '@reduxjs/toolkit';
 import {
   addLibraryDocumentSets,
   getDocumentLibraries,
@@ -16,6 +16,7 @@ import {
   getLibraryDocumentSets,
   removeLibraryDocumentSets,
 } from '@/services/api/actions/document-assets-actions';
+import { pollAgentResult, submitAgentQuestion } from '@/services/api/actions/retrieval-agent-actions';
 import {
   isAbortError,
   normalizeApiError,
@@ -24,6 +25,7 @@ import {
   toLibraryMemberMeta,
 } from '@/services/api/mappers/document-assets-mapper';
 import type {
+  AgentSearchResponse,
   CanonicalDocumentSet,
   ChatSessionState,
   ContainingLibrariesState,
@@ -39,6 +41,7 @@ import type {
 } from '@/types';
 
 const DEFAULT_PAGE_LIMIT = 100;
+const DEFAULT_POLL_INTERVAL_MS = 1000;
 
 const emptyPagedList = (limit = DEFAULT_PAGE_LIMIT, offset = 0): PagedIdListState => ({
   status: 'idle',
@@ -103,6 +106,32 @@ export const containingLibrariesCacheKey = (
   documentSetId: string,
   projectId?: string | null
 ): string => `${encodeURIComponent(documentSetId)}::${projectId ? encodeURIComponent(projectId) : '__all__'}`;
+
+export const buildChatSessionKey = (principalKey: string, libraryId: string): string =>
+  `${encodeURIComponent(principalKey)}::${encodeURIComponent(libraryId)}`;
+
+const delayWithAbort = (ms: number, signal: AbortSignal): Promise<void> =>
+  new Promise((resolve, reject) => {
+    if (signal.aborted) {
+      reject(new DOMException('Aborted', 'AbortError'));
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = (): void => {
+      clearTimeout(timer);
+      reject(new DOMException('Aborted', 'AbortError'));
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+  });
+
+const isActiveChatGeneration = (
+  chat: ChatSessionState,
+  sessionKey: string,
+  generation: number
+): boolean => chat.sessionKey === sessionKey && chat.generation === generation;
 
 export const initialDocumentAssetsState: DocumentAssetsState = {
   libraries: {},
@@ -325,10 +354,109 @@ export const removeLibrarySets = createAsyncThunk<
   }
 });
 
+interface ChatTurnRef {
+  sessionKey: string;
+  generation: number;
+  turnId: string;
+}
+
 const documentAssetsSlice = createSlice({
   name: 'documentAssets',
   initialState: initialDocumentAssetsState,
-  reducers: {},
+  reducers: {
+    activateChatSession: (
+      state,
+      action: PayloadAction<{ principalKey: string; libraryId: string }>
+    ) => {
+      const { principalKey, libraryId } = action.payload;
+      const nextKey = buildChatSessionKey(principalKey, libraryId);
+      if (state.chat.sessionKey === nextKey) {
+        return;
+      }
+      state.chat = {
+        sessionKey: nextKey,
+        principalKey,
+        libraryId,
+        generation: state.chat.generation + 1,
+        turns: [],
+        pendingTurnId: null,
+        isPolling: false,
+      };
+    },
+    resetChatSession: (state) => {
+      state.chat.generation += 1;
+      state.chat.turns = [];
+      state.chat.pendingTurnId = null;
+      state.chat.isPolling = false;
+    },
+    clearChatSession: (state) => {
+      state.chat = initialChatSession(state.chat.generation + 1);
+    },
+    chatTurnStarted: (state, action: PayloadAction<ChatTurnRef & { query: string }>) => {
+      const { sessionKey, generation, turnId, query } = action.payload;
+      if (!isActiveChatGeneration(state.chat, sessionKey, generation)) {
+        return;
+      }
+      state.chat.turns.push({
+        turnId,
+        query,
+        queryId: null,
+        status: 'submitting',
+        answer: null,
+        error: null,
+      });
+      state.chat.pendingTurnId = turnId;
+      state.chat.isPolling = false;
+    },
+    chatTurnAccepted: (state, action: PayloadAction<ChatTurnRef & { queryId: string }>) => {
+      const { sessionKey, generation, turnId, queryId } = action.payload;
+      if (!isActiveChatGeneration(state.chat, sessionKey, generation)) {
+        return;
+      }
+      const turn = state.chat.turns.find((item) => item.turnId === turnId);
+      if (!turn) {
+        return;
+      }
+      turn.queryId = queryId;
+      turn.status = 'pending';
+      state.chat.isPolling = true;
+    },
+    chatTurnCompleted: (
+      state,
+      action: PayloadAction<ChatTurnRef & { answer: AgentSearchResponse }>
+    ) => {
+      const { sessionKey, generation, turnId, answer } = action.payload;
+      if (!isActiveChatGeneration(state.chat, sessionKey, generation)) {
+        return;
+      }
+      const turn = state.chat.turns.find((item) => item.turnId === turnId);
+      if (!turn) {
+        return;
+      }
+      turn.status = 'completed';
+      turn.answer = answer;
+      turn.error = null;
+      state.chat.pendingTurnId = null;
+      state.chat.isPolling = false;
+    },
+    chatTurnFailed: (
+      state,
+      action: PayloadAction<ChatTurnRef & { error: NormalizedApiError }>
+    ) => {
+      const { sessionKey, generation, turnId, error } = action.payload;
+      if (!isActiveChatGeneration(state.chat, sessionKey, generation)) {
+        return;
+      }
+      const turn = state.chat.turns.find((item) => item.turnId === turnId);
+      if (!turn) {
+        return;
+      }
+      turn.status = 'failed';
+      turn.error = error;
+      state.chat.pendingTurnId = null;
+      state.chat.isPolling = false;
+    },
+  },
   extraReducers: (builder) => {
     builder
       .addCase(fetchProjectLibraries.pending, (state, action) => {
@@ -708,6 +836,93 @@ const documentAssetsSlice = createSlice({
   },
 });
 
+export const {
+  activateChatSession,
+  resetChatSession,
+  clearChatSession,
+} = documentAssetsSlice.actions;
+
+const {
+  chatTurnStarted,
+  chatTurnAccepted,
+  chatTurnCompleted,
+  chatTurnFailed,
+} = documentAssetsSlice.actions;
+
+export interface RunAgentTurnArgs {
+  principalKey: string;
+  libraryId: string;
+  query: string;
+  pollIntervalMs?: number;
+}
+
+export const runAgentTurn = createAsyncThunk<
+  void,
+  RunAgentTurnArgs,
+  { state: { documentAssets: DocumentAssetsState } }
+>(
+  'documentAssets/runAgentTurn',
+  async (
+    { principalKey, libraryId, query, pollIntervalMs = DEFAULT_POLL_INTERVAL_MS },
+    { dispatch, getState, signal, requestId }
+  ) => {
+    const trimmed = query.trim();
+    if (!trimmed) {
+      return;
+    }
+
+    const sessionKey = buildChatSessionKey(principalKey, libraryId);
+    const initialChat = getState().documentAssets.chat;
+    if (initialChat.sessionKey !== sessionKey || initialChat.pendingTurnId !== null) {
+      return;
+    }
+
+    const { generation } = initialChat;
+    const turnRef: ChatTurnRef = { sessionKey, generation, turnId: requestId };
+    dispatch(chatTurnStarted({ ...turnRef, query: trimmed }));
+
+    const isStillCurrent = (): boolean =>
+      !signal.aborted && isActiveChatGeneration(getState().documentAssets.chat, sessionKey, generation);
+
+    try {
+      const submitRes = await submitAgentQuestion(
+        { document_library_id: libraryId, query: trimmed },
+        { signal }
+      );
+      if (!isStillCurrent()) {
+        return;
+      }
+
+      const { query_id: queryId } = submitRes.data;
+      dispatch(chatTurnAccepted({ ...turnRef, queryId }));
+
+      while (isStillCurrent()) {
+        const pollRes = await pollAgentResult(queryId, { signal });
+        if (!isStillCurrent()) {
+          return;
+        }
+        if (pollRes.status === 200) {
+          dispatch(
+            chatTurnCompleted({
+              ...turnRef,
+              answer: pollRes.data as AgentSearchResponse,
+            })
+          );
+          return;
+        }
+        if (pollIntervalMs > 0) {
+          await delayWithAbort(pollIntervalMs, signal);
+        }
+      }
+    } catch (error) {
+      if (isAbortError(error) || !isStillCurrent()) {
+        return;
+      }
+      dispatch(chatTurnFailed({ ...turnRef, error: normalizeApiError(error) }));
+    }
+  }
+);
+
 export const selectProjectLibraries = (
   state: { documentAssets: DocumentAssetsState },
   projectId: string
@@ -730,5 +945,9 @@ export const selectContainingLibraries = (
 ): ContainingLibrariesState =>
   state.documentAssets.containingLibraries[containingLibrariesCacheKey(documentSetId, projectId)] ??
   emptyContainingLibraries(documentSetId, projectId ?? null);
+
+export const selectChatSession = (
+  state: { documentAssets: DocumentAssetsState }
+): ChatSessionState => state.documentAssets.chat;
 
 export default documentAssetsSlice.reducer;

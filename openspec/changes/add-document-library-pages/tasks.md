@@ -27,7 +27,7 @@ Each task is at most two hours. The upstream data-card, derivative, retrieval-se
 
 - [x] 3.1 [frontend] (2h) Add normalized library/set maps and project-scoped lists with separate pagination/loading/error/request IDs; verify shared sets stay canonical and project-switch/late-response tests cannot mix rows.
 - [x] 3.2 [frontend] (1h) Add membership actions and targeted invalidation for containing-library and member-listing (`is_derivative_available`) state; verify failures preserve confirmed rows and successful mutations refresh affected views.
-- [ ] 3.3 [frontend] (2h) Add ephemeral principal/library session state, one pending turn, sequential polling, and session generation guards; verify reset, identity/library change, late results, no persistence, and no unsupported history fields.
+- [x] 3.3 [frontend] (2h) Add ephemeral principal/library session state, one pending turn, sequential polling, and session generation guards; verify reset, identity/library change, late results, no persistence, and no unsupported history fields.
 
 ## 4. Project and document asset pages
 
