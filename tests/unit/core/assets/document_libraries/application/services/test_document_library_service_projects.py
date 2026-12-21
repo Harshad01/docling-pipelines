@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from docpipe.core.assets.common.adapters.repositories.duckdb_asset_repository import DuckDBAssetRepository
+from docpipe.core.assets.common.adapters.repositories.local_asset_repository import LocalAssetRepository
 from docpipe.core.assets.document_libraries.application.services.document_library_service import (
     DocumentLibraryService,
 )
@@ -15,19 +16,14 @@ from docpipe.core.assets.document_libraries.domain.models.document_library impor
 from docpipe.core.projects.adapters.repositories.local.local_project_repository import LocalProjectRepository
 from docpipe.core.projects.domain.models.project import Project
 from docpipe.exceptions.docpipe_exceptions import DocpipeException, ProjectNotFoundException
-from docpipe.storage.duck_db import DuckDBKeyValueStorage
+from tests.unit.core.assets.document_sets.project_builders import duckdb_repository
 
 UNKNOWN_PROJECT = "99999999-9999-4999-8999-999999999999"
 
 
 @pytest.fixture
 def library_repository(tmp_path: Path) -> DuckDBAssetRepository:
-    database_path = str(tmp_path / "libraries.duckdb")
-    return DuckDBAssetRepository(
-        asset_type=DocumentLibrary,
-        key_value_storage=DuckDBKeyValueStorage(database_path=database_path),
-        database_path=database_path,
-    )
+    return duckdb_repository(tmp_path, asset_type=DocumentLibrary, name="libraries")
 
 
 @pytest.fixture
@@ -121,6 +117,28 @@ class TestListFilterConfiguration:
         service.create_library(name="Plain Library")
 
         assert [library.name for library in service.list_libraries(limit=10, offset=0)] == ["Plain Library"]
+
+
+class TestFilteredListOnFileStorage:
+    def test_the_pages_follow_the_order_of_the_unfiltered_list(
+        self, tmp_path: Path, project: Project, project_repository: LocalProjectRepository
+    ) -> None:
+        repository = LocalAssetRepository(asset_type=DocumentLibrary, storage_path=str(tmp_path / "local-libraries"))
+        service = DocumentLibraryService(repository=repository, project_repository=project_repository)
+        for name in ["Delta", "Alpha", "Echo", "Bravo", "Foxtrot", "Charlie"]:
+            service.create_library(name=name, project_id=project.project_id)
+            service.create_library(name=f"Legacy {name}")
+        in_project = [
+            library.library_id for library in service.list_libraries() if library.project_id == project.project_id
+        ]
+
+        def page(*, limit: int | None = None, offset: int | None = None) -> list[str]:
+            listed = service.list_libraries(project_id=project.project_id, limit=limit, offset=offset)
+            return [library.library_id for library in listed]
+
+        assert page() == in_project
+        assert page(limit=2, offset=1) == in_project[1:3]
+        assert page(limit=3, offset=4) == in_project[4:]
 
 
 class TestBulkAddConfiguration:

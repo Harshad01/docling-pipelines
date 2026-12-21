@@ -398,7 +398,7 @@ class DocumentLibraryService(AssetService[DocumentLibrary]):
 
         matching = [
             library
-            for library in self._repository.find_all()
+            for library in self._repository.list_all()
             if (project_id is None or library.project_id == project_id)
             and (document_set_id is None or document_set_id in library.document_set_ids)
         ]

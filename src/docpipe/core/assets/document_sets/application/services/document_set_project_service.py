@@ -18,9 +18,6 @@ from docpipe.core.assets.flows.domain.models.flow import Flow
 from docpipe.core.projects.domain.ports.project_repository import ProjectRepository
 from docpipe.exceptions.docpipe_exceptions import DocpipeException, ProjectNotFoundException
 from docpipe.exceptions.error_codes import ErrorCode
-from docpipe.utils.infrastructure.logging import get_logger
-
-logger = get_logger(__name__)
 
 
 class DocumentSetProjectService:
@@ -68,7 +65,8 @@ class DocumentSetProjectService:
     def list_document_sets(self, *, project_id: str, limit: int, offset: int) -> list[DocumentSet]:
         """Return one page of the document sets that belong to a project.
 
-        The project filter is applied before the page is cut, so the offset counts matching sets only.
+        The sets keep the order of the unfiltered listing (newest first). The project filter is applied
+        before the page is cut, so the offset counts matching sets only.
 
         Raises:
             ProjectNotFoundException: If the project does not exist. Other sets are never returned instead.
@@ -77,7 +75,7 @@ class DocumentSetProjectService:
         flow_projects = self._flow_projects()
         matching = [
             document_set
-            for document_set in self._document_sets.find_all()
+            for document_set in self._document_sets.list_all()
             if project_id in self._project_ids(document_set=document_set, flow_projects=flow_projects)
         ]
         return matching[offset : offset + limit]
@@ -127,11 +125,16 @@ class DocumentSetProjectService:
         return project_ids
 
     def _flow_projects(self) -> dict[str, str]:
-        """Map each live flow ID that belongs to a project to that project.
+        """Map each live flow ID to its project, for flows owned by a project that still exists.
 
         The flows are listed once instead of looked up by the IDs of the card, because an inline flow is
-        recorded by name and must never be used as a storage key.
+        recorded by name and must never be used as a storage key. A flow owned by a space, or by a
+        project that was deleted, belongs to no project. A flow without a container kind still counts,
+        as the project listing does.
         """
+        existing_projects = {project.project_id for project in self._projects.find_all()}
         return {
-            flow.asset_id: flow.container_id for flow in self._flows.find_all() if flow.asset_id and flow.container_id
+            flow.asset_id: flow.container_id
+            for flow in self._flows.find_all()
+            if flow.asset_id and flow.container_id in existing_projects and flow.container_kind != "space"
         }

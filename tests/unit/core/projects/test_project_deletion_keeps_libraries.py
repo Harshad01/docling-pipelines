@@ -13,7 +13,6 @@ from unittest.mock import Mock
 
 import pytest
 
-from docpipe.core.assets.common.adapters.repositories.duckdb_asset_repository import DuckDBAssetRepository
 from docpipe.core.assets.common.adapters.repositories.local_asset_repository import LocalAssetRepository
 from docpipe.core.assets.document_libraries.application.services.document_library_service import (
     DocumentLibraryService,
@@ -22,13 +21,6 @@ from docpipe.core.assets.document_libraries.domain.models.document_library impor
 from docpipe.core.assets.document_sets.application.services.document_set_project_service import (
     DocumentSetProjectService,
 )
-from docpipe.core.assets.document_sets.domain.models.data_card import (
-    DataCard,
-    DataCardFlow,
-    DataCardFlowDetails,
-    DataCardJob,
-    DataCardRun,
-)
 from docpipe.core.assets.document_sets.domain.models.document_set import DocumentSet
 from docpipe.core.assets.flows.application.services.flow_service import FlowService
 from docpipe.core.assets.flows.domain.models.flow import Flow
@@ -36,18 +28,8 @@ from docpipe.core.job_management.domain.ports.job_stats_service import JobStatsS
 from docpipe.core.models.actor_context import SYSTEM_ACTOR
 from docpipe.core.projects.adapters.repositories.local.local_project_repository import LocalProjectRepository
 from docpipe.core.projects.application.services.project_service import ProjectService
-from docpipe.core.projects.domain.models.project import Project
 from docpipe.exceptions.docpipe_exceptions import ProjectNotFoundException
-from docpipe.storage.duck_db import DuckDBKeyValueStorage
-
-
-def duckdb_repository(tmp_path: Path, *, asset_type: type, name: str) -> DuckDBAssetRepository:
-    database_path = str(tmp_path / f"{name}.duckdb")
-    return DuckDBAssetRepository(
-        asset_type=asset_type,
-        key_value_storage=DuckDBKeyValueStorage(database_path=database_path),
-        database_path=database_path,
-    )
+from tests.unit.core.assets.document_sets.project_builders import duckdb_repository, make_project, make_set
 
 
 class World:
@@ -70,23 +52,15 @@ class World:
             flow_service=FlowService(repository=self.flows),
             job_stats_service=Mock(spec=JobStatsService),
         )
-        self.doomed = self.projects.save(project=Project(name="Doomed")).project_id
-        self.survivor = self.projects.save(project=Project(name="Survivor")).project_id
-        self.doomed_set = self.produced_set(name="Doomed set", project_id=self.doomed)
-        self.survivor_set = self.produced_set(name="Survivor set", project_id=self.survivor)
+        self.doomed = make_project(self.projects, name="Doomed")
+        self.survivor = make_project(self.projects, name="Survivor")
+        self.doomed_set = make_set(self.sets, self.flows, name="Doomed set", project_id=self.doomed)
+        self.survivor_set = make_set(self.sets, self.flows, name="Survivor set", project_id=self.survivor)
         self.doomed_library = self.library(name="Doomed library", project_id=self.doomed, members=[self.doomed_set])
         self.survivor_library = self.library(
             name="Survivor library", project_id=self.survivor, members=[self.survivor_set]
         )
         self.legacy_library = self.library(name="Legacy library", project_id=None, members=[self.doomed_set])
-
-    def produced_set(self, *, name: str, project_id: str) -> str:
-        flow = self.flows.save(
-            asset=Flow(name=f"{name} flow", definition={"doc_type": "pipeline"}, container_id=project_id)
-        )
-        details = DataCardFlowDetails(id=flow.asset_id, jobs=[DataCardJob(id="job", runs=[DataCardRun(id="run")])])
-        card = DataCard(flows=[DataCardFlow(type="docpipe_flow", details=details)])
-        return self.sets.save(asset=DocumentSet(name=name, data_card=card)).asset_id
 
     def library(self, *, name: str, project_id: str | None, members: list[str]) -> str:
         library = DocumentLibrary(name=name, project_id=project_id, document_set_ids=members)

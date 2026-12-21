@@ -10,18 +10,9 @@ tests follow openspec/changes/add-document-library-pages/specs/backend/document-
 from pathlib import Path
 
 import pytest
-from fastapi import FastAPI
-from fastapi.exceptions import RequestValidationError
 from fastapi.testclient import TestClient
-from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from docpipe.api.dependencies import get_document_library_service
-from docpipe.api.middleware.error_handler import (
-    docpipe_exception_handler,
-    generic_exception_handler,
-    http_exception_handler,
-    validation_exception_handler,
-)
 from docpipe.api.routes.document_libraries import document_libraries_router
 from docpipe.core.assets.common.adapters.repositories.duckdb_asset_repository import DuckDBAssetRepository
 from docpipe.core.assets.common.adapters.repositories.local_asset_repository import LocalAssetRepository
@@ -32,22 +23,19 @@ from docpipe.core.assets.document_libraries.domain.models.document_library impor
 from docpipe.core.assets.document_sets.application.services.document_set_project_service import (
     DocumentSetProjectService,
 )
-from docpipe.core.assets.document_sets.domain.models.data_card import (
-    DataCard,
-    DataCardFlow,
-    DataCardFlowDetails,
-    DataCardJob,
-    DataCardRun,
-)
 from docpipe.core.assets.document_sets.domain.models.document_set import DocumentSet
 from docpipe.core.assets.flows.domain.models.flow import Flow
 from docpipe.core.projects.adapters.repositories.local.local_project_repository import LocalProjectRepository
-from docpipe.core.projects.domain.models.project import Project
-from docpipe.exceptions.docpipe_exceptions import DocpipeException
-from docpipe.storage.duck_db import DuckDBKeyValueStorage
+from tests.unit.api.routes.project_route_app import build_app
+from tests.unit.core.assets.document_sets.project_builders import (
+    UNKNOWN,
+    duckdb_repository,
+    make_project,
+    make_set,
+    make_set_in_projects,
+)
 
 BASE = "/document-libraries"
-UNKNOWN = "99999999-9999-4999-8999-999999999999"
 
 
 @pytest.fixture
@@ -57,22 +45,12 @@ def project_repository(tmp_path: Path) -> LocalProjectRepository:
 
 @pytest.fixture
 def library_repository(tmp_path: Path) -> DuckDBAssetRepository:
-    database_path = str(tmp_path / "libraries.duckdb")
-    return DuckDBAssetRepository(
-        asset_type=DocumentLibrary,
-        key_value_storage=DuckDBKeyValueStorage(database_path=database_path),
-        database_path=database_path,
-    )
+    return duckdb_repository(tmp_path, asset_type=DocumentLibrary, name="libraries")
 
 
 @pytest.fixture
 def set_repository(tmp_path: Path) -> DuckDBAssetRepository:
-    database_path = str(tmp_path / "sets.duckdb")
-    return DuckDBAssetRepository(
-        asset_type=DocumentSet,
-        key_value_storage=DuckDBKeyValueStorage(database_path=database_path),
-        database_path=database_path,
-    )
+    return duckdb_repository(tmp_path, asset_type=DocumentSet, name="sets")
 
 
 @pytest.fixture
@@ -96,30 +74,9 @@ def client(
             project_repository=project_repository,
         ),
     )
-    app = FastAPI()
-    app.include_router(document_libraries_router)
-    app.add_exception_handler(DocpipeException, docpipe_exception_handler)
-    app.add_exception_handler(StarletteHTTPException, http_exception_handler)
-    app.add_exception_handler(RequestValidationError, validation_exception_handler)
-    app.add_exception_handler(Exception, generic_exception_handler)
+    app = build_app(document_libraries_router)
     app.dependency_overrides[get_document_library_service] = lambda: service
     return TestClient(app, raise_server_exceptions=False)
-
-
-def make_project(repository: LocalProjectRepository, *, name: str) -> str:
-    return repository.save(project=Project(name=name)).project_id
-
-
-def make_set(
-    repository: DuckDBAssetRepository, flows: LocalAssetRepository, *, name: str, project_id: str | None = None
-) -> str:
-    """Save a set; with a project, its card records a run of a flow that lives in that project."""
-    card = None
-    if project_id is not None:
-        flow = flows.save(asset=Flow(name=f"{name} flow", definition={"doc_type": "pipeline"}, container_id=project_id))
-        details = DataCardFlowDetails(id=flow.asset_id, jobs=[DataCardJob(id="job", runs=[DataCardRun(id="run")])])
-        card = DataCard(flows=[DataCardFlow(type="docpipe_flow", details=details)])
-    return repository.save(asset=DocumentSet(name=name, data_card=card)).asset_id
 
 
 class TestCreate:
@@ -175,6 +132,23 @@ class TestPatch:
         assert response.status_code == 400
         reloaded = client.get(f"{BASE}/{library_id}").json()
         assert (reloaded["project_id"], reloaded["description"]) == (project_id, None)
+
+    def test_a_rejected_patch_keeps_the_members(
+        self,
+        client: TestClient,
+        project_repository: LocalProjectRepository,
+        set_repository: DuckDBAssetRepository,
+        flow_repository: LocalAssetRepository,
+    ) -> None:
+        project_id = make_project(project_repository, name="Support")
+        member = make_set(set_repository, flow_repository, name="Member", project_id=project_id)
+        library_id = client.post(BASE, json={"name": "Support Library", "project_id": project_id}).json()["library_id"]
+        client.put(f"{BASE}/{library_id}/document-sets", params={"document_sets_ids": member})
+
+        response = client.patch(f"{BASE}/{library_id}", json={"project_id": UNKNOWN, "document_set_ids": []})
+
+        assert response.status_code == 400
+        assert client.get(f"{BASE}/{library_id}").json()["document_set_ids"] == [member]
 
     @pytest.mark.parametrize("value", [None, "not-a-uuid"])
     def test_any_project_value_is_rejected(self, client: TestClient, value: object) -> None:
@@ -261,6 +235,15 @@ class TestListFilters:
         assert self.names(client.get(BASE, params={**params, "limit": 1, "offset": 1})) == everything[1:2]
         assert self.names(client.get(BASE, params={**params, "offset": 3})) == []
 
+    def test_both_filters_and_pagination_combine(self, client: TestClient, seeded: dict) -> None:
+        params = {"project_id": seeded["support"], "document_set_id": seeded["shared"]}
+        everything = self.names(client.get(BASE, params=params))
+
+        assert len(everything) == 2
+        assert self.names(client.get(BASE, params={**params, "limit": 1, "offset": 1})) == everything[1:]
+        assert self.names(client.get(BASE, params={**params, "limit": 1})) == everything[:1]
+        assert self.names(client.get(BASE, params={**params, "offset": 2})) == []
+
     def test_no_match_returns_an_empty_array(self, client: TestClient, seeded: dict) -> None:
         params = {"project_id": seeded["billing"], "document_set_id": seeded["shared"]}
         response = client.get(BASE, params=params)
@@ -294,8 +277,18 @@ class TestBulkAdd:
         """A project library and a legacy library, with sets produced in two projects and one unassigned."""
         support = make_project(project_repository, name="Support")
         billing = make_project(project_repository, name="Billing")
+        sales = make_project(project_repository, name="Sales")
         return {
             "support": support,
+            "shared": make_set_in_projects(
+                set_repository, flow_repository, name="Shared", project_ids=[support, billing]
+            ),
+            "billing_library": client.post(BASE, json={"name": "Billing Library", "project_id": billing}).json()[
+                "library_id"
+            ],
+            "sales_library": client.post(BASE, json={"name": "Sales Library", "project_id": sales}).json()[
+                "library_id"
+            ],
             "mine_1": make_set(set_repository, flow_repository, name="Mine 1", project_id=support),
             "mine_2": make_set(set_repository, flow_repository, name="Mine 2", project_id=support),
             "theirs": make_set(set_repository, flow_repository, name="Theirs", project_id=billing),
@@ -317,6 +310,27 @@ class TestBulkAdd:
 
         assert response.status_code == 204
         assert sorted(self.members(client, world["library"])) == sorted([world["mine_1"], world["mine_2"]])
+
+    def test_a_set_shared_by_two_projects_is_accepted_by_each_and_rejected_by_a_third(
+        self, client: TestClient, world: dict
+    ) -> None:
+        assert self.add(client, world["library"], world["shared"]).status_code == 204
+        assert self.add(client, world["billing_library"], world["shared"]).status_code == 204
+
+        rejected = self.add(client, world["sales_library"], world["shared"])
+
+        assert rejected.status_code == 400
+        assert self.members(client, world["sales_library"]) == []
+
+    def test_a_set_already_in_the_library_returns_400_and_adds_nothing_else(
+        self, client: TestClient, world: dict
+    ) -> None:
+        self.add(client, world["library"], world["mine_1"])
+
+        response = self.add(client, world["library"], world["mine_2"], world["mine_1"])
+
+        assert response.status_code == 400
+        assert self.members(client, world["library"]) == [world["mine_1"]]
 
     def test_a_mixed_request_returns_400_and_adds_nothing(self, client: TestClient, world: dict) -> None:
         response = self.add(client, world["library"], world["mine_1"], world["theirs"], world["orphan"])

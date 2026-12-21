@@ -11,10 +11,7 @@ from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
-from fastapi import FastAPI
-from fastapi.exceptions import RequestValidationError
 from fastapi.testclient import TestClient
-from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from docpipe.api.dependencies import (
     get_document_library_service,
@@ -22,12 +19,6 @@ from docpipe.api.dependencies import (
     get_document_set_service,
 )
 from docpipe.api.dto.document_library_dto import DocumentLibrary as DocumentLibraryResponse
-from docpipe.api.middleware.error_handler import (
-    docpipe_exception_handler,
-    generic_exception_handler,
-    http_exception_handler,
-    validation_exception_handler,
-)
 from docpipe.api.routes.document_sets import document_sets_router
 from docpipe.core.assets.common.adapters.repositories.duckdb_asset_repository import DuckDBAssetRepository
 from docpipe.core.assets.common.adapters.repositories.local_asset_repository import LocalAssetRepository
@@ -39,22 +30,13 @@ from docpipe.core.assets.document_sets.application.services.document_set_project
     DocumentSetProjectService,
 )
 from docpipe.core.assets.document_sets.application.services.document_set_service import DocumentSetService
-from docpipe.core.assets.document_sets.domain.models.data_card import (
-    DataCard,
-    DataCardFlow,
-    DataCardFlowDetails,
-    DataCardJob,
-    DataCardRun,
-)
 from docpipe.core.assets.document_sets.domain.models.document_set import DocumentSet
 from docpipe.core.assets.flows.domain.models.flow import Flow
 from docpipe.core.projects.adapters.repositories.local.local_project_repository import LocalProjectRepository
-from docpipe.core.projects.domain.models.project import Project
-from docpipe.exceptions.docpipe_exceptions import DocpipeException
-from docpipe.storage.duck_db import DuckDBKeyValueStorage
+from tests.unit.api.routes.project_route_app import build_app
+from tests.unit.core.assets.document_sets.project_builders import UNKNOWN, duckdb_repository, make_project, make_set
 
 BASE = "/document-sets"
-UNKNOWN = "99999999-9999-4999-8999-999999999999"
 
 
 @pytest.fixture
@@ -64,22 +46,12 @@ def project_repository(tmp_path: Path) -> LocalProjectRepository:
 
 @pytest.fixture
 def set_repository(tmp_path: Path) -> DuckDBAssetRepository:
-    database_path = str(tmp_path / "sets.duckdb")
-    return DuckDBAssetRepository(
-        asset_type=DocumentSet,
-        key_value_storage=DuckDBKeyValueStorage(database_path=database_path),
-        database_path=database_path,
-    )
+    return duckdb_repository(tmp_path, asset_type=DocumentSet, name="sets")
 
 
 @pytest.fixture
 def library_repository(tmp_path: Path) -> DuckDBAssetRepository:
-    database_path = str(tmp_path / "libraries.duckdb")
-    return DuckDBAssetRepository(
-        asset_type=DocumentLibrary,
-        key_value_storage=DuckDBKeyValueStorage(database_path=database_path),
-        database_path=database_path,
-    )
+    return duckdb_repository(tmp_path, asset_type=DocumentLibrary, name="libraries")
 
 
 @pytest.fixture
@@ -109,32 +81,11 @@ def client(
         project_repository=project_repository,
         document_set_projects=project_service,
     )
-    app = FastAPI()
-    app.include_router(document_sets_router)
-    app.add_exception_handler(DocpipeException, docpipe_exception_handler)
-    app.add_exception_handler(StarletteHTTPException, http_exception_handler)
-    app.add_exception_handler(RequestValidationError, validation_exception_handler)
-    app.add_exception_handler(Exception, generic_exception_handler)
+    app = build_app(document_sets_router)
     app.dependency_overrides[get_document_set_service] = lambda: set_service
     app.dependency_overrides[get_document_set_project_service] = lambda: project_service
     app.dependency_overrides[get_document_library_service] = lambda: library_service
     return TestClient(app, raise_server_exceptions=False)
-
-
-def make_project(repository: LocalProjectRepository, *, name: str) -> str:
-    return repository.save(project=Project(name=name)).project_id
-
-
-def make_set(
-    repository: DuckDBAssetRepository, flows: LocalAssetRepository, *, name: str, project_id: str | None = None
-) -> str:
-    """Save a set; with a project, its card records a run of a flow that lives in that project."""
-    card = None
-    if project_id is not None:
-        flow = flows.save(asset=Flow(name=f"{name} flow", definition={"doc_type": "pipeline"}, container_id=project_id))
-        details = DataCardFlowDetails(id=flow.asset_id, jobs=[DataCardJob(id="job", runs=[DataCardRun(id="run")])])
-        card = DataCard(flows=[DataCardFlow(type="docpipe_flow", details=details)])
-    return repository.save(asset=DocumentSet(name=name, data_card=card)).asset_id
 
 
 def listed_ids(response) -> list[str]:
