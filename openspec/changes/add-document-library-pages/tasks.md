@@ -39,7 +39,7 @@ Each task is at most two hours. The upstream data-card, derivative, retrieval-se
 - [x] 4.6 [frontend] (2h) Build Chat using existing Carbon primitives and `useAuth` auth context; verify cookie-authenticated submit/poll (`withCredentials` and `X-Requested-With` on submit), blank/pending gating, independent questions, no-answer checks over text plus both evidence kinds, graph-coverage partial notices, preserved 401/403 handling, 501/503, and explicit retry without duplicate submissions.
 - [x] 4.7 [frontend] (1h) Add returned-evidence inspection and safe text/link rendering; verify graph-only and mixed vector/graph fixtures expose only returned authorized document/chunk/page identities with partial coverage and null pages, absent citation fields stay absent, unsafe markup/URL schemes remain inert, and no document/graph browsing API is called.
 - [x] 4.8 [frontend] (2h) Add localizable strings and token-only SCSS modules; verify white/dark themes, narrow layouts, semantic tables, tab arrow navigation, live announcements, and visible focus.
-- [ ] 4.9 [frontend] (1h) Update `docs/guides/UI_USER_GUIDE.md` and library user guide with page navigation, independent-session limits, local polling stop semantics, and excluded features; verify examples and relative links.
+- [x] 4.9 [frontend] (1h) Update `docs/guides/UI_USER_GUIDE.md` and library user guide with page navigation, independent-session limits, local polling stop semantics, and excluded features; verify examples and relative links.
 
 ## 5. Integration validation
 

@@ -394,6 +394,23 @@ pass through without added credentials so local single-user mode and backend `40
 For retrieval-agent routes, proxy and API-client error logs record only the HTTP method, route template, status, and
 a fixed safe message, omitting request/response payloads, query or answer text, evidence, cookies, and tokens.
 
+## Web UI Pages
+
+The web UI exposes project-scoped document library and document-set views under `/ui`:
+
+- **Project detail** (`/ui/projects/:project_id`): lists project-assigned libraries in the **Document libraries** section with refresh and pagination.
+- **Document library** (`/ui/document-libraries/:library_id?project_id=:project_id`): provides read-only details and membership controls on **Overview** (**Add document sets** and **Remove**), and single-session retrieval-agent querying on **Chat**.
+- **Document set** (`/ui/document-sets/:document_set_id`, with optional `?project_id=:project_id`): shows read-only provenance, **Outputs** (vector and graph stores with returned `connection` labels and `retrievable` status), descriptive data-card fields, three-state ACL state, and containing libraries.
+
+Chat behavior and limits:
+
+- **Independent questions**: each request sends only `document_library_id` and `query`. Earlier turns remain visible in memory during the current session but are not sent as conversation history.
+- **Session scope**: one in-memory session per signed-in user and library, with at most one pending question at a time and no browser persistence.
+- **Local polling stop semantics**: leaving **Chat**, starting a **New session**, signing out, changing identity, changing libraries, or reloading aborts local polling, clears the session, and discards late responses. It does not cancel server-side execution that is already running.
+- **Safe evidence and retries**: **Sources** separates **Vector results** and **Graph evidence**, leaves null pages as unavailable, renders unsafe markup or non-`http(s)` URLs as inert text, and retries only on an explicit user click.
+
+Excluded from the UI: document browsing, graph browsing, library creation or editing, editing data-card fields or ACL flags, persistent conversation history, bubble charts, lineage visualization, version history, comments, and tag editing. See the [Docpipe UI User Guide](./UI_USER_GUIDE.md#document-libraries) for page-by-page usage.
+
 ## Python Client Example
 
 ```python
