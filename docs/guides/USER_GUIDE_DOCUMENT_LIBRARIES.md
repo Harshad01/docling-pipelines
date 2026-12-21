@@ -109,16 +109,14 @@ All Document Library endpoints are under: `/api/v1/document-libraries`
   "library_id": "550e8400-e29b-41d4-a716-446655440000",
   "name": "Financial Documents Q1 2024",
   "description": "Collection of financial documents for Q1 2024 analysis",
+  "purpose": null,
+  "original_size": null,
+  "final_size": null,
   "tags": ["finance", "q1-2024", "reports"],
-  "project_id": "7c1f6c0e-5b0e-4c1b-9d8e-2a6f3b9e4d10",
+  "created_by": null,
+  "href": null,
   "document_set_ids": [],
-  "aggregate_metrics": {
-    "total_document_sets": 0,
-    "total_documents": 0,
-    "total_size_bytes": 0
-  },
-  "created_at": "2024-01-15T10:30:00Z",
-  "updated_at": "2024-01-15T10:30:00Z"
+  "project_id": "7c1f6c0e-5b0e-4c1b-9d8e-2a6f3b9e4d10"
 }
 ```
 
@@ -151,7 +149,9 @@ curl -X POST "http://localhost:8000/api/v1/document-libraries" \
     "reports"
   ],
   "created_by": null,
-  "href": null
+  "href": null,
+  "document_set_ids": [],
+  "project_id": null
 }
 ```
 
@@ -164,14 +164,14 @@ curl -X GET "http://localhost:8000/api/v1/document-libraries/550e8400-e29b-41d4-
 **Endpoint**: `PATCH /api/v1/document-libraries/{library_id}`
 
 **Request Body**:
-- `name` (required): Library name (3-128 characters, must start with letter, can only contain letters/digits/spaces/underscores)
+- `name` (optional): Library name (3-128 characters, must start with letter, can only contain letters/digits/spaces/underscores)
 - `description` (optional): Updated description
 - `purpose` (optional): Updated purpose
 - `original_size` (optional): Updated original size
 - `final_size` (optional): Updated final size
 - `tags` (optional): Updated tags list
 
-**Note:** Name field is currently required even for PATCH operations. Name cannot contain hyphens or special characters.
+**Note:** Send only the fields to change. Name cannot contain hyphens or special characters.
 The request must not contain `project_id`: a library never changes project, and any `project_id` key, including
 `null`, returns 400.
 
@@ -270,7 +270,9 @@ filter returns 400, and an unknown project or set returns 404 instead of the unf
       "reports"
     ],
     "created_by": null,
-    "href": null
+    "href": null,
+    "document_set_ids": [],
+    "project_id": null
   },
   {
     "library_id": "81cea322-ae1b-4142-8f27-e06ff39e211a",
@@ -285,7 +287,9 @@ filter returns 400, and an unknown project or set returns 404 instead of the unf
       "reports"
     ],
     "created_by": null,
-    "href": null
+    "href": null,
+    "document_set_ids": ["f824b653-45af-45a6-9336-341c6aeb2d8a"],
+    "project_id": "7c1f6c0e-5b0e-4c1b-9d8e-2a6f3b9e4d10"
   }
 ]
 ```
@@ -606,7 +610,8 @@ CREATE TABLE document_libraries (
   "tags": ["tag1", "tag2"],
   "created_by": "user@example.com",
   "href": "https://...",
-  "document_set_ids": ["docset-uuid-1", "docset-uuid-2"]
+  "document_set_ids": ["docset-uuid-1", "docset-uuid-2"],
+  "project_id": "project-uuid or null"
 }
 ```
 
