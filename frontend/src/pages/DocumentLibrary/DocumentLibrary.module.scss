@@ -43,9 +43,3 @@
 .centeredState {
   padding: $spacing-07;
 }
-
-.placeholderText {
-  @include type-style('body-01');
-  color: $text-secondary;
-  margin: 0;
-}

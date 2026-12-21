@@ -1,5 +1,5 @@
 import type React from 'react';
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useIntl } from 'react-intl';
 import { useParams, useSearchParams } from 'react-router-dom';
 import {
@@ -15,7 +15,7 @@ import {
 import { Renew } from '@carbon/icons-react';
 import { ErrorEmptyState, NotFoundEmptyState } from '@carbon/ibm-products';
 import { PageLayout } from '@/components';
-import { LibraryOverview } from '@/components/DocumentLibrary';
+import { LibraryChat, LibraryOverview } from '@/components/DocumentLibrary';
 import { useAppDispatch, useAppSelector, useTheme } from '@/hooks';
 import { makeSelectProject } from '@/selectors';
 import { getProject } from '@/services/api';
@@ -47,6 +47,7 @@ export function DocumentLibrary(): React.JSX.Element {
   const library = useAppSelector((state) => state.documentAssets.libraries[libraryId]);
   const detailState = useAppSelector((state) => state.documentAssets.libraryDetail[libraryId]);
   const membersState = useAppSelector((state) => state.documentAssets.libraryMembers[libraryId]) ?? EMPTY_MEMBERS;
+  const [selectedTabIndex, setSelectedTabIndex] = useState(0);
 
   const effectiveProjectId = projectIdParam ?? library?.project_id ?? null;
   const project = useAppSelector(makeSelectProject(effectiveProjectId));
@@ -203,7 +204,10 @@ export function DocumentLibrary(): React.JSX.Element {
         </div>
 
         <div className={styles.contentZone}>
-          <Tabs defaultSelectedIndex={0}>
+          <Tabs
+            selectedIndex={selectedTabIndex}
+            onChange={({ selectedIndex }) => { setSelectedTabIndex(selectedIndex); }}
+          >
             <TabList aria-label={library.name ?? libraryId}>
               <Tab>{intl.formatMessage(messages.overviewTab)}</Tab>
               <Tab>{intl.formatMessage(messages.chatTab)}</Tab>
@@ -218,11 +222,12 @@ export function DocumentLibrary(): React.JSX.Element {
                 />
               </TabPanel>
               <TabPanel>
-                <p className={styles.placeholderText}>
-                  {membersState.status === 'loaded' && membersState.ids.length === 0
-                    ? intl.formatMessage(messages.chatNoSets)
-                    : intl.formatMessage(messages.chatPlaceholder)}
-                </p>
+                {selectedTabIndex === 1 && (
+                  <LibraryChat
+                    libraryId={libraryId}
+                    isEmptyLibrary={membersState.status === 'loaded' && membersState.ids.length === 0}
+                  />
+                )}
               </TabPanel>
             </TabPanels>
           </Tabs>

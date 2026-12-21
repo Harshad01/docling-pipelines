@@ -53,12 +53,4 @@ export const messages = defineMessages({
     id: 'src.pages.DocumentLibrary.chatTab',
     defaultMessage: 'Chat',
   },
-  chatPlaceholder: {
-    id: 'src.pages.DocumentLibrary.chatPlaceholder',
-    defaultMessage: 'Chat is not available in this view yet.',
-  },
-  chatNoSets: {
-    id: 'src.pages.DocumentLibrary.chatNoSets',
-    defaultMessage: 'There are no document sets in this library to query.',
-  },
 });

@@ -1,4 +1,5 @@
 import type {
+  AgentSearchResponse,
   DataCardResponse,
   DocumentLibraryResponse,
   DocumentLibrarySetSummaryResponse,
@@ -335,4 +336,116 @@ export const twoProjectDataCardFixture = (): DataCardResponse => ({
       },
     },
   ],
+});
+
+/** Mirrors tests/fixtures/document_library_pages/agent_graph_only.json. */
+export const agentGraphOnlyFixture = (
+  overrides: Partial<AgentSearchResponse> = {}
+): AgentSearchResponse => ({
+  request_id: '0b3a5e52-7d54-4a6d-8a3e-2f6b1e8d9c01',
+  generated_text: 'The supplier agreement renews on 1 January 2027.',
+  results: [],
+  status: 'success',
+  execution_time: 1840,
+  additional_info: {
+    agent_trace: [
+      { step: 1, tool: 'find_entities', item_count: 1, incomplete: false, duration_ms: 120 },
+      { step: 2, tool: 'get_facts', item_count: 1, incomplete: false, duration_ms: 95 },
+    ],
+    agent_budget: {
+      llm_calls: 3,
+      max_llm_calls: 8,
+      tool_calls: 2,
+      max_tool_calls: 12,
+      input_tokens: 2100,
+      output_tokens: 180,
+      elapsed_ms: 1840,
+      max_elapsed_ms: 60000,
+    },
+    graph_evidence: [
+      {
+        graph_id: 'g1',
+        fact_id: 'fact-17',
+        document_id: 'doc-supplier-agreement',
+        statement: 'The supplier agreement renews on 1 January 2027.',
+        predicate: 'renews_on',
+        roles: [{ role: 'subject', entity_id: 'ent-agreement' }],
+        attributes_json: '{"literals":{"date":["2027-01-01"]}}',
+        anchor_kind: 'entity',
+        anchor_id: 'ent-agreement',
+        sources: ['structure'],
+        evidence: [
+          {
+            document_id: 'doc-supplier-agreement',
+            chunk_sequence_number: 4,
+            quote: 'renews on 1 January 2027',
+            quote_start: 118,
+            quote_end: 142,
+            source_refs: ['#/texts/12'],
+            pages: null,
+            source_text: 'This agreement renews on 1 January 2027 unless terminated.',
+            document_name: 'supplier-agreement.docx',
+            document_location: null,
+          },
+        ],
+      },
+    ],
+    graph_coverage: {
+      incomplete: false,
+      reasons: [],
+      calls: [
+        { graph_id: 'g1', tool: 'find_entities', incomplete: false, reasons: [] },
+        { graph_id: 'g1', tool: 'get_facts', incomplete: false, reasons: [] },
+      ],
+    },
+  },
+  ...overrides,
+});
+
+/** Mirrors tests/fixtures/document_library_pages/agent_mixed_partial.json. */
+export const agentMixedPartialFixture = (
+  overrides: Partial<AgentSearchResponse> = {}
+): AgentSearchResponse => ({
+  request_id: '5c1e8a0f-93a2-4d57-b0c4-7a2d4c9e1f02',
+  generated_text: 'Two clauses mention termination; the path search was cut short.',
+  results: [
+    {
+      source: 'vector',
+      data: [
+        {
+          document_id: 'doc-supplier-agreement',
+          text: 'Either party may terminate with 30 days notice.',
+          score: 0.82,
+        },
+      ],
+      metadata: { document_set_id: '0c7f3d1e-6a1b-4a8b-9c52-0b1f1c2d3e4f' },
+    },
+  ],
+  status: 'partial',
+  execution_time: 4210,
+  additional_info: {
+    agent_trace: [
+      { step: 1, tool: 'vector_search', item_count: 1, incomplete: false, duration_ms: 210 },
+      { step: 2, tool: 'find_path', item_count: 0, incomplete: true, duration_ms: 3050 },
+    ],
+    agent_budget: {
+      llm_calls: 4,
+      max_llm_calls: 8,
+      tool_calls: 2,
+      max_tool_calls: 12,
+      input_tokens: 3300,
+      output_tokens: 260,
+      elapsed_ms: 4210,
+      max_elapsed_ms: 60000,
+    },
+    graph_evidence: [],
+    graph_coverage: {
+      incomplete: true,
+      reasons: ['fanout_limit'],
+      calls: [
+        { graph_id: 'g1', tool: 'find_path', incomplete: true, reasons: ['fanout_limit'] },
+      ],
+    },
+  },
+  ...overrides,
 });

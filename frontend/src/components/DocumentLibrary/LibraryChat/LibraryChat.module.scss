@@ -1,0 +1,136 @@
+@use '@carbon/react/scss/spacing' as *;
+@use '@carbon/react/scss/type' as *;
+@use '@carbon/react/scss/theme' as *;
+
+.chat {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-05;
+  min-width: 0;
+}
+
+.headerRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: $spacing-04;
+  flex-wrap: wrap;
+}
+
+.heading {
+  @include type-style('heading-03');
+  color: $text-primary;
+  margin: 0;
+}
+
+.sessionNotice {
+  max-width: 100%;
+}
+
+.transcript {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-05;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.emptyState {
+  @include type-style('body-01');
+  color: $text-secondary;
+  margin: 0;
+}
+
+.turnCard {
+  background-color: $layer-01;
+  border: 1px solid $border-subtle-01;
+  padding: $spacing-05;
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-04;
+  min-width: 0;
+}
+
+.turnSection {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-02;
+  min-width: 0;
+}
+
+.turnLabel {
+  @include type-style('label-01');
+  color: $text-secondary;
+}
+
+.queryText {
+  @include type-style('body-01');
+  color: $text-primary;
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.answerText {
+  @include type-style('body-02');
+  color: $text-primary;
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.mutedText {
+  @include type-style('body-01');
+  color: $text-secondary;
+  margin: 0;
+}
+
+.incompleteBlock {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-02;
+}
+
+.reasonList {
+  @include type-style('body-01');
+  color: $text-primary;
+  margin: 0;
+  padding-left: $spacing-05;
+}
+
+.errorActions {
+  display: flex;
+  align-items: center;
+  gap: $spacing-03;
+  flex-wrap: wrap;
+}
+
+.composerForm {
+  background-color: $layer-01;
+  border: 1px solid $border-subtle-01;
+  padding: $spacing-05;
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-04;
+}
+
+.composerActions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: $spacing-03;
+  flex-wrap: wrap;
+}
+
+.liveRegion {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
