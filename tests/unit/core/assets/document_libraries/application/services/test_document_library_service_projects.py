@@ -118,3 +118,25 @@ class TestListFilterConfiguration:
         service.create_library(name="Plain Library")
 
         assert [library.name for library in service.list_libraries(limit=10, offset=0)] == ["Plain Library"]
+
+
+class TestBulkAddConfiguration:
+    def test_a_project_library_without_the_set_project_reader_is_a_server_error(
+        self, library_repository: DuckDBAssetRepository, project_repository: LocalProjectRepository, project: Project
+    ) -> None:
+        service = DocumentLibraryService(repository=library_repository, project_repository=project_repository)
+        library = service.create_library(name="Support Library", project_id=project.project_id)
+
+        with pytest.raises(DocpipeException) as error:
+            service.add_document_sets_bulk(library_id=library.library_id, document_set_ids=[UNKNOWN_PROJECT])
+
+        assert error.value.status_code == 500
+        assert service.get_library(library_id=library.library_id).document_set_ids == []
+
+    def test_a_legacy_library_needs_no_set_project_reader(self, library_repository: DuckDBAssetRepository) -> None:
+        service = DocumentLibraryService(repository=library_repository)
+        library = service.create_library(name="Plain Library")
+
+        service.add_document_sets_bulk(library_id=library.library_id, document_set_ids=[UNKNOWN_PROJECT])
+
+        assert service.get_library(library_id=library.library_id).document_set_ids == [UNKNOWN_PROJECT]

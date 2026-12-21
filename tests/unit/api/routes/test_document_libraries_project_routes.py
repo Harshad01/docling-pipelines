@@ -277,3 +277,105 @@ class TestListFilters:
 
     def test_out_of_range_pagination_still_returns_400_with_a_filter(self, client: TestClient, seeded: dict) -> None:
         assert client.get(BASE, params={"project_id": seeded["support"], "limit": 0}).status_code == 400
+
+
+class TestBulkAdd:
+    @pytest.fixture
+    def world(
+        self,
+        client: TestClient,
+        project_repository: LocalProjectRepository,
+        set_repository: DuckDBAssetRepository,
+        flow_repository: LocalAssetRepository,
+    ) -> dict[str, str]:
+        """A project library and a legacy library, with sets produced in two projects and one unassigned."""
+        support = make_project(project_repository, name="Support")
+        billing = make_project(project_repository, name="Billing")
+        return {
+            "support": support,
+            "mine_1": make_set(set_repository, flow_repository, name="Mine 1", project_id=support),
+            "mine_2": make_set(set_repository, flow_repository, name="Mine 2", project_id=support),
+            "theirs": make_set(set_repository, flow_repository, name="Theirs", project_id=billing),
+            "orphan": make_set(set_repository, flow_repository, name="Orphan"),
+            "library": client.post(BASE, json={"name": "Support Library", "project_id": support}).json()["library_id"],
+            "legacy": client.post(BASE, json={"name": "Legacy Library"}).json()["library_id"],
+        }
+
+    @staticmethod
+    def add(client: TestClient, library_id: str, *set_ids: str):
+        return client.put(f"{BASE}/{library_id}/document-sets", params={"document_sets_ids": ",".join(set_ids)})
+
+    @staticmethod
+    def members(client: TestClient, library_id: str) -> list[str]:
+        return client.get(f"{BASE}/{library_id}").json()["document_set_ids"]
+
+    def test_sets_produced_in_the_library_project_are_added(self, client: TestClient, world: dict) -> None:
+        response = self.add(client, world["library"], world["mine_1"], world["mine_2"])
+
+        assert response.status_code == 204
+        assert sorted(self.members(client, world["library"])) == sorted([world["mine_1"], world["mine_2"]])
+
+    def test_a_mixed_request_returns_400_and_adds_nothing(self, client: TestClient, world: dict) -> None:
+        response = self.add(client, world["library"], world["mine_1"], world["theirs"], world["orphan"])
+
+        assert response.status_code == 400
+        assert world["theirs"] in response.text
+        assert world["orphan"] in response.text
+        assert self.members(client, world["library"]) == []
+
+    def test_a_rejected_request_keeps_the_existing_members(self, client: TestClient, world: dict) -> None:
+        self.add(client, world["library"], world["mine_1"])
+
+        response = self.add(client, world["library"], world["mine_2"], world["theirs"])
+
+        assert response.status_code == 400
+        assert self.members(client, world["library"]) == [world["mine_1"]]
+
+    def test_an_unknown_set_returns_404_and_adds_nothing(self, client: TestClient, world: dict) -> None:
+        response = self.add(client, world["library"], world["mine_1"], UNKNOWN)
+
+        assert response.status_code == 404
+        assert self.members(client, world["library"]) == []
+
+    def test_a_legacy_library_still_accepts_any_set(self, client: TestClient, world: dict) -> None:
+        response = self.add(client, world["legacy"], world["mine_1"], world["theirs"], world["orphan"])
+
+        assert response.status_code == 204
+        assert len(self.members(client, world["legacy"])) == 3
+
+    def test_a_member_can_still_be_removed_after_its_producer_moves_project(
+        self, client: TestClient, world: dict, flow_repository: LocalAssetRepository
+    ) -> None:
+        self.add(client, world["library"], world["mine_1"], world["mine_2"])
+        for flow in flow_repository.find_all():
+            flow.container_id = None
+            flow_repository.update(asset=flow)
+
+        response = client.delete(
+            f"{BASE}/{world['library']}/document-sets", params={"document_sets_ids": world["mine_1"]}
+        )
+
+        assert response.status_code == 204
+        assert self.members(client, world["library"]) == [world["mine_2"]]
+
+    def test_a_member_can_still_be_removed_after_its_producer_is_deleted(
+        self, client: TestClient, world: dict, flow_repository: LocalAssetRepository
+    ) -> None:
+        self.add(client, world["library"], world["mine_1"])
+        for flow in flow_repository.find_all():
+            flow_repository.delete(asset_id=flow.asset_id)
+
+        response = client.delete(
+            f"{BASE}/{world['library']}/document-sets", params={"document_sets_ids": world["mine_1"]}
+        )
+
+        assert response.status_code == 204
+        assert self.members(client, world["library"]) == []
+
+    def test_a_set_that_lost_its_project_is_rejected_for_new_adds(
+        self, client: TestClient, world: dict, flow_repository: LocalAssetRepository
+    ) -> None:
+        for flow in flow_repository.find_all():
+            flow_repository.delete(asset_id=flow.asset_id)
+
+        assert self.add(client, world["library"], world["mine_1"]).status_code == 400

@@ -626,6 +626,10 @@ def delete_library(
     This creates many-to-many relationships between the library and document sets.
     Document sets can belong to multiple libraries, and a library can contain multiple document sets.
 
+    A library that belongs to a project accepts only document sets produced in that project. If any
+    requested set was not, the request fails and no set is added. A library without a project accepts any
+    document set.
+
     **Path Parameters:**
     - `library_id` (required): UUID of the library
 
@@ -636,7 +640,8 @@ def delete_library(
     - `204 No Content`: Document sets added successfully
 
     **Error Responses:**
-    - `400 Bad Request`: Invalid ID format or document set already in library
+    - `400 Bad Request`: Invalid ID format, document set already in library, or document set not produced
+      in the library's project
     - `404 Not Found`: Library or document set does not exist
     - `500 Internal Server Error`: Database or storage error
     """,

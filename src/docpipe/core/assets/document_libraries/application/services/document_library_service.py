@@ -497,6 +497,10 @@ class DocumentLibraryService(AssetService[DocumentLibrary]):
         Creates relationships between the library and multiple document sets.
         This is more efficient than calling add_document_set multiple times.
 
+        A library that belongs to a project accepts only document sets produced in that project. Every set
+        is checked before the first one is added, so a rejected request changes nothing. A library without
+        a project keeps the earlier behavior.
+
         Args:
             library_id: ID of the library
             document_set_ids: List of document set IDs to add
@@ -504,6 +508,8 @@ class DocumentLibraryService(AssetService[DocumentLibrary]):
         Raises:
             DocumentLibraryNotFoundException: If library doesn't exist
             DocumentLibraryInvalidDataException: If any document set already in library
+            DocpipeException: With status 404 for an unknown document set, or 400 when a set was not
+                produced in the library's project
             DocumentLibraryStorageException: If operation fails
 
         Example:
@@ -520,6 +526,11 @@ class DocumentLibraryService(AssetService[DocumentLibrary]):
 
         # Get library to verify it exists
         library = self.get_library(library_id=library_id)
+
+        if library.project_id is not None:
+            self._require_document_set_projects().require_eligible(
+                project_id=library.project_id, document_set_ids=document_set_ids
+            )
 
         # Validate document sets exist (lightweight check)
         if self.document_set_service is not None:
