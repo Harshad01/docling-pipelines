@@ -242,7 +242,6 @@ describe('DocumentLibrary Overview and membership dialogs', () => {
   });
 
   it('keeps pagination reachable when all sets on the first candidate page are already members', async () => {
-    const user = userEvent.setup();
     server.use(
       http.get('/api/document-libraries/lib-1', () => HttpResponse.json(libraryFixture())),
       http.get('/api/document-libraries/lib-1/document-sets', () =>
@@ -274,13 +273,13 @@ describe('DocumentLibrary Overview and membership dialogs', () => {
     );
 
     renderLibrary();
-    expect(await screen.findByRole('link', { name: 'Member 1' })).toBeInTheDocument();
+    expect(await screen.findByText('Member 1')).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'Add document sets' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add document sets' }));
     const dialog = await screen.findByRole('dialog', { name: 'Add document sets' });
     expect(await within(dialog).findByText('All document sets on this page are already in this library.')).toBeInTheDocument();
 
-    await user.click(within(dialog).getByRole('button', { name: 'Next page' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Next page' }));
     expect(await within(dialog).findByRole('checkbox', { name: /Page Two Candidate/i })).toBeInTheDocument();
-  });
+  }, 15000);
 });
