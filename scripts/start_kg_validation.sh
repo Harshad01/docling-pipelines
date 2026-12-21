@@ -12,10 +12,46 @@ export BACKEND_API_URL=http://localhost:8086 BFF_URL=http://localhost:3001 BFF_P
 export CORS_ORIGINS="${CORS_ORIGINS:-http://localhost:3010}"
 export DOCPIPE_AUTH_ENABLED="${DOCPIPE_AUTH_ENABLED:-false}"
 
+opensearch_responds() {
+  local status
+  status="$(curl -s --max-time 3 -o /dev/null -w '%{http_code}' "$opensearch_url/")"
+  [[ "$status" == 200 || "$status" == 401 || "$status" == 403 ]]
+}
+
+start_opensearch() {
+  local opensearch_url="${KG_VALIDATION_OPENSEARCH_URL:-http://localhost:9200}"
+  opensearch_url="${opensearch_url%/}"
+  if opensearch_responds; then
+    echo "OpenSearch is responding at $opensearch_url"
+    return
+  fi
+  if [[ "$opensearch_url" != http://localhost:9200 ]]; then
+    echo "Configured OpenSearch endpoint is unavailable: $opensearch_url"
+    return 1
+  fi
+  if podman container exists opensearch-node; then
+    podman start opensearch-node
+  else
+    : "${OPENSEARCH_PASSWORD:?Set OPENSEARCH_PASSWORD to create the local OpenSearch service}"
+    export OPENSEARCH_PASSWORD
+    podman compose -f deployments/docker/docker-compose.opensearch.yml up -d opensearch-node
+  fi
+  for (( attempt=0; attempt<60; attempt++ )); do
+    if opensearch_responds; then
+      echo "OpenSearch is responding at $opensearch_url"
+      return
+    fi
+    sleep 2
+  done
+  echo "OpenSearch startup timed out. Check podman logs opensearch-node."
+  return 1
+}
+
 case "${1:-}" in
   --infra)
     if ! podman info >/dev/null 2>&1; then podman machine start; fi
     bash "$KG_EVAL_DIR/infra/up.sh"
+    start_opensearch
     ;;
   "") ;;
   *) echo "Usage: $0 [--infra]"; exit 2 ;;
