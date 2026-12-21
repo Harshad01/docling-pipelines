@@ -53,3 +53,19 @@ nohup ./scripts/score_kg_validation.sh .scratch/matched.json .scratch/kg-overnig
 Use a new output directory for each invocation. The runner starts one arm at a time, alternates arm order, and runs the same shuffled questions in each arm within a pair. Its only server config change between arms is `retrieval.agent.graph_tools`. Every arm runs a preflight query before scoring. Keep the computer awake and keep required VPN connections up overnight.
 
 The report gives three paired runs per arm, answer and source scores, incomplete rates, timing, and reported tokens and calls. It flags wall time over two hours. Currency cost needs provider pricing and billing data. Raw artifacts can contain source text and are for local review. Review the answer and source scores before sharing the results.
+
+## Single document smoke flow with direct watsonx.ai
+
+The [Neo4j smoke flow](../sample_flows/graph/kg_validation_neo4j.json) ingests one synthetic HTML agreement, converts it with local Docling, preserves the table structure, extracts facts with watsonx.ai, and writes a Neo4j graph and DuckDB document set. It uses Ollama's `nomic-embed-text` for entity resolution.
+
+Before starting the v2 API, export `WATSONX_API_KEY`, `WATSONX_CONTAINER_ID` (the project ID), `WATSONX_API_BASE_URL` (your Watsonx endpoint), and `NEO4J_PASSWORD` in the shell that starts the launcher. The flow selects `openai/gpt-oss-120b`; change `model_name` if your project serves a different model. Make sure Ollama has `nomic-embed-text` available.
+
+With Neo4j and Ollama already up, run `./scripts/start_kg_validation.sh`. From another terminal in this worktree, create the flow once through the local API:
+
+```bash
+curl --fail-with-body -sS -X POST http://localhost:8086/api/v1/flows \
+  -H 'Content-Type: application/json' \
+  --data-binary @sample_flows/graph/kg_validation_neo4j.json
+```
+
+In the UI, open `kg-v2-neo4j-smoke` and run it. Open the resulting document set of the same name to check its document and graph derivative. For graph chat, attach that set to a library and configure server retrieval separately, using `retrieval.graph_stores.neo4j.default` for its graph connection.

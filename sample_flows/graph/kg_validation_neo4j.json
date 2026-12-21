@@ -1,0 +1,109 @@
+{
+  "flow_name": "kg-v2-neo4j-smoke",
+  "description": "Extract one synthetic agreement locally, preserve its document structure, and publish its knowledge graph and document set.",
+  "global_config": {
+    "doc_column": "content",
+    "enable_micro_batching": false
+  },
+  "flow": [
+    {
+      "type": "ingest_source",
+      "name": "ingest_documents",
+      "config": {
+        "provider": "filesystem",
+        "provider_config": {
+          "paths": [
+            "./sample_flows/graph/fixtures/kg_validation"
+          ]
+        },
+        "include_filter": "html"
+      }
+    },
+    {
+      "type": "extract_operator",
+      "name": "extract_content",
+      "config": {
+        "text_extraction": {
+          "provider": "docling_library",
+          "doc_column": "content",
+          "provider_config": {
+            "additional_formats": [
+              "json"
+            ]
+          }
+        },
+        "entity_extraction": {
+          "provider": "none"
+        }
+      },
+      "depends_on": [
+        "ingest_documents"
+      ]
+    },
+    {
+      "type": "chunker",
+      "name": "chunk_documents",
+      "config": {
+        "chunk_type": "hybrid",
+        "chunk_size": 384
+      },
+      "depends_on": [
+        "extract_content"
+      ]
+    },
+    {
+      "type": "kg_extract",
+      "name": "extract_knowledge",
+      "config": {
+        "provider": "watsonx",
+        "model_name": "openai/gpt-oss-120b",
+        "provider_config": {
+          "url": "${WATSONX_API_BASE_URL}",
+          "api_key": "${WATSONX_API_KEY}",
+          "container_id": "${WATSONX_CONTAINER_ID}",
+          "container_kind": "project"
+        },
+        "max_output_tokens": 4096
+      },
+      "depends_on": [
+        "chunk_documents"
+      ]
+    },
+    {
+      "type": "graph_store",
+      "name": "store_graph",
+      "config": {
+        "provider": "neo4j",
+        "namespace": "kg-v2-neo4j-smoke",
+        "provider_config": {
+          "uri": "bolt://localhost:7687",
+          "username": "neo4j",
+          "password": "${NEO4J_PASSWORD}"
+        },
+        "embedding_provider": "litellm",
+        "embedding_model": "openai/nomic-embed-text",
+        "embedding_provider_config": {
+          "api_base": "http://localhost:11434/v1",
+          "api_key": "ollama"
+        },
+        "merge_above": 0.88,
+        "connection": "default"
+      },
+      "depends_on": [
+        "extract_knowledge"
+      ]
+    },
+    {
+      "type": "document_set",
+      "name": "store_documents",
+      "config": {
+        "document_set_name": "kg-v2-neo4j-smoke",
+        "description": "Synthetic supply agreement for KG v2 UI validation",
+        "data_backend": "duckdb"
+      },
+      "depends_on": [
+        "store_graph"
+      ]
+    }
+  ]
+}
