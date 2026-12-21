@@ -10,6 +10,7 @@ import pytest
 from docpipe.api import retrieval_agent_wiring
 from docpipe.api.auth.dependencies import LOCAL_PRINCIPAL_USERNAME
 from docpipe.core.assets.derivatives.application.services.derivative_query_service import DerivativeQueryService
+from docpipe.core.retrieval.application.agent_host_settings import RetrievalAgentSettings
 from docpipe.core.retrieval.factories.retrieval_agent_factory import RetrievalAgentFactory
 from docpipe.utils.infrastructure.config_utils import DocpipeConfigLoader
 
@@ -48,3 +49,68 @@ def test_the_resolver_is_built_over_the_cached_asset_repositories(monkeypatch):
         monkeypatch.setattr(retrieval_agent_wiring, getter, MagicMock())
 
     assert isinstance(retrieval_agent_wiring._derivative_resolver(), DerivativeQueryService)
+
+
+class TestArmSelection:
+    @staticmethod
+    def _configure(*, agent: dict) -> None:
+        DocpipeConfigLoader._config = {"retrieval": {"enabled": True, "agent": {"enabled": True, **agent}}}
+
+    def test_the_baseline_arm_passes_no_extension(self, monkeypatch):
+        create = MagicMock(return_value="callback")
+        monkeypatch.setattr(RetrievalAgentFactory, "create", create)
+        self._configure(agent={})
+
+        retrieval_agent_wiring.build_retrieval_agent_run()
+
+        assert create.call_args.kwargs["extension"] is None
+
+    def test_the_graph_arm_passes_the_graph_extension(self, monkeypatch):
+        create = MagicMock(return_value="callback")
+        monkeypatch.setattr(RetrievalAgentFactory, "create", create)
+        built = MagicMock(return_value="extension")
+        monkeypatch.setattr(retrieval_agent_wiring, "_graph_extension", built)
+        self._configure(agent={"graph_tools": True})
+
+        assert retrieval_agent_wiring.build_retrieval_agent_run() == "callback"
+
+        assert create.call_args.kwargs["extension"] == "extension"
+        assert built.call_args.kwargs["reserved_principals"] == frozenset({LOCAL_PRINCIPAL_USERNAME})
+
+    def test_a_graph_arm_that_cannot_be_built_keeps_the_agent_off_and_logs_no_detail(self, monkeypatch, caplog):
+        create = MagicMock()
+        monkeypatch.setattr(RetrievalAgentFactory, "create", create)
+        monkeypatch.setattr(
+            retrieval_agent_wiring, "_graph_extension", MagicMock(side_effect=ValueError("password=hunter2"))
+        )
+        self._configure(agent={"graph_tools": True})
+
+        assert retrieval_agent_wiring.build_retrieval_agent_run() is None
+
+        create.assert_not_called()
+        assert "ValueError" in caplog.text
+        assert "hunter2" not in caplog.text
+
+    def test_the_graph_extension_is_composed_from_the_config_blocks_and_the_duckdb_store(self, monkeypatch):
+        DocpipeConfigLoader._config = {
+            "retrieval": {"graph_stores": {"file": {"default": {"storage_path": "/data/g.duckdb"}}}}
+        }
+        monkeypatch.setattr(retrieval_agent_wiring, "_derivative_resolver", MagicMock())
+        monkeypatch.setattr(retrieval_agent_wiring, "_source_reader", MagicMock())
+        settings = RetrievalAgentSettings.load()
+
+        extension = retrieval_agent_wiring._graph_extension(
+            settings=settings, reserved_principals=frozenset({LOCAL_PRINCIPAL_USERNAME})
+        )
+
+        assert callable(extension.start_run)
+
+    def test_the_source_reader_refuses_a_document_set_store_that_is_not_duckdb(self, monkeypatch):
+        monkeypatch.setattr(
+            retrieval_agent_wiring.AssetRepositoryFactory,
+            "get_repository_config",
+            MagicMock(return_value=("postgres", {"storage_adapter": "postgres"})),
+        )
+
+        with pytest.raises(ValueError, match="DuckDB"):
+            retrieval_agent_wiring._source_reader()

@@ -3,13 +3,14 @@
 
 """The real run callback of the interim agent host: one question over one library."""
 
+import asyncio
 from collections.abc import Sequence
 
 from docpipe.core.ports.llm_tool_calling_port import LLMToolCallingPort
 from docpipe.core.retrieval.agent.agent_loop import AgentLoop, LoopResult, ToolRecord
 from docpipe.core.retrieval.agent.baseline_tools import BaselineTools
 from docpipe.core.retrieval.agent.citation_guard import CitationGuard
-from docpipe.core.retrieval.agent.extension import AgentExtension
+from docpipe.core.retrieval.agent.extension import AgentExtension, ExtensionDelivery
 from docpipe.core.retrieval.agent.prompt_host import PromptHost
 from docpipe.core.retrieval.application.agent_host_settings import AgentLimits
 from docpipe.core.retrieval.application.vector_retriever import VectorRetriever
@@ -45,40 +46,61 @@ class RetrievalAgentRunner:
         self._extension = extension
 
     async def __call__(self, request: AgentRunRequest) -> AgentRunResult:
-        """Run the loop, then keep only citations of documents the run retrieved."""
+        """Run the loop, then keep only citations of documents and chunks the run retrieved."""
         tools = BaselineTools.build(retriever=self._retriever, request=request)
-        if self._extension is not None:
-            tools.extend(self._extension.tools_for_run(request))
-        fragment = self._extension.prompt_fragment if self._extension else None
-        outcome = await AgentLoop(llm=self._llm, limits=self._limits).run(
-            system_prompt=PromptHost.system_prompt(fragment=fragment),
-            user_prompt=request.query,
-            synthesis_prompt=PromptHost.synthesis_prompt(),
-            tools=tools,
-        )
+        session = await asyncio.to_thread(self._extension.start_run, request) if self._extension else None
+        try:
+            if session is not None:
+                tools = list(await asyncio.to_thread(session.tools, baseline=tools))
+            outcome = await AgentLoop(llm=self._llm, limits=self._limits).run(
+                system_prompt=PromptHost.system_prompt(fragment=session.prompt_fragment if session else None),
+                user_prompt=request.query,
+                synthesis_prompt=PromptHost.synthesis_prompt(),
+                tools=tools,
+                before_synthesis=(lambda records: session.before_synthesis(records=records)) if session else None,
+            )
+            delivery = (
+                await asyncio.to_thread(
+                    session.finish, answer=outcome.answer, records=outcome.records, incomplete=outcome.incomplete
+                )
+                if session
+                else ExtensionDelivery(answer=outcome.answer, incomplete=outcome.incomplete)
+            )
+        finally:
+            if session is not None:
+                session.close()
         results = self._vector_results(records=outcome.records, limit=request.limit)
-        generated_text, status = self._answer_and_status(outcome=outcome, has_results=bool(results))
+        has_graph_evidence = bool(delivery.graph_evidence)
+        generated_text, status = self._answer_and_status(
+            outcome=outcome, delivery=delivery, has_results=bool(results) or has_graph_evidence
+        )
         return AgentRunResult(
             generated_text=generated_text,
             results=results,
             status=status,
             trace=outcome.trace,
             budget=outcome.budget,
+            graph_evidence=delivery.graph_evidence,
+            graph_coverage=delivery.graph_coverage,
         )
 
     @staticmethod
-    def _answer_and_status(*, outcome: LoopResult, has_results: bool) -> tuple[str | None, AgentRunStatus]:
+    def _answer_and_status(
+        *, outcome: LoopResult, delivery: ExtensionDelivery, has_results: bool
+    ) -> tuple[str | None, AgentRunStatus]:
         """An answer is kept only with citations of retrieved documents; a lost answer is partial or an error."""
-        if outcome.answer is None:
+        if delivery.answer is None:
             return None, AgentRunStatus.PARTIAL if has_results else AgentRunStatus.ERROR
         retrieved = {
             item["document_id"]
             for record in outcome.records
             for item in record.items
             if isinstance(item.get("document_id"), str)
-        }
-        guarded = CitationGuard.apply(text=outcome.answer, retrieved_document_ids=retrieved)
-        is_partial = outcome.incomplete or guarded.rejected > 0
+        } | delivery.citable_document_ids
+        guarded = CitationGuard.apply(
+            text=delivery.answer, retrieved_document_ids=retrieved, retrieved_chunks=delivery.citable_chunks
+        )
+        is_partial = delivery.incomplete or guarded.rejected > 0
         return guarded.text, AgentRunStatus.PARTIAL if is_partial else AgentRunStatus.SUCCESS
 
     @staticmethod

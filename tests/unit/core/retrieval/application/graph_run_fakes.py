@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 from docpipe.core.assets.derivatives.domain.models.derivative import (
@@ -30,7 +31,9 @@ from docpipe.core.operators.graph.domain.read_contract import (
     ReadScope,
     RecordBudget,
 )
+from docpipe.core.retrieval.agent.extension import AgentExtension
 from docpipe.core.retrieval.agent.graph_call_executor import GraphCallExecutor
+from docpipe.core.retrieval.agent.graph_extension import GraphExtension
 from docpipe.core.retrieval.application.chunk_binding import AttachmentChunkBinding
 from docpipe.core.retrieval.application.evidence_assembly import EvidenceAssemblyService
 from docpipe.core.retrieval.application.graph_connections import GraphConnection, GraphConnectionMap
@@ -135,7 +138,22 @@ class FakeGraphReader(GraphReadPort):
         self.calls.append((method, kwargs))
         if method in self.errors:
             raise self.errors[method]
-        return self.responses.get(method, ReadEnvelope(items=(), incomplete=False))
+        answer = self.responses.get(method, ReadEnvelope(items=(), incomplete=False))
+        return replace(
+            answer, items=tuple(self._stamped(item=item, graph_id=kwargs["graph_id"]) for item in answer.items)
+        )
+
+    @staticmethod
+    def _stamped(*, item: Any, graph_id: GraphId) -> Any:
+        """A real reader stamps the handle it was asked about on every fact, so a run's handle shows up in them."""
+        if isinstance(item, GraphFact):
+            return replace(item, graph_id=graph_id)
+        if isinstance(item, PathItem):
+            steps = tuple(replace(step, fact=replace(step.fact, graph_id=graph_id)) for step in item.steps)
+            return replace(item, steps=steps)
+        if isinstance(item, ChunkItem):
+            return replace(item, facts=tuple(replace(fact, graph_id=graph_id) for fact in item.facts))
+        return item
 
 
 class FakeOpener:
@@ -175,12 +193,13 @@ class GraphWorld:
 
     CHUNK_TEXT = "Acme supplies Northwind."
 
-    def __init__(self, *, protected_users: tuple[str, ...] = (CALLER,)) -> None:
+    def __init__(self, *, protected_users: tuple[str, ...] = (CALLER,), backend: str = "neo4j") -> None:
         self.store = FakeSourceStore()
         self.store.add(set_id="set-open", document_id="doc-open", document=_document(users=None))
         self.store.add(set_id="set-prot", document_id="doc-prot", document=_document(users=protected_users))
         self.resolver = FixedResolver(
-            derivative("set-open", graph_store()), derivative("set-prot", graph_store(), acl=AclState.PROTECTED)
+            derivative("set-open", graph_store(backend=backend)),
+            derivative("set-prot", graph_store(backend=backend), acl=AclState.PROTECTED),
         )
         self.reader = FakeGraphReader()
         self.target_resolver = make_resolver(resolver=self.resolver, store=self.store)
@@ -203,6 +222,16 @@ class GraphWorld:
             ledger=self.ledger,
             library_id=LIBRARY,
             caller=CALLER,
+        )
+
+    def extension(self, *, opener: Any = None, max_evidence_chars: int = 30_000) -> AgentExtension:
+        """The graph arm over this world's store and reader, as the server wires it."""
+        return GraphExtension.create(
+            resolver=self.target_resolver,
+            open_reader=opener or FakeOpener(reader=self.reader),
+            source_reader=self.store,
+            reserved_principals=frozenset({LOCAL_PRINCIPAL}),
+            max_evidence_chars=max_evidence_chars,
         )
 
     def fact(self, *, fact_id: str, document_id: str = "doc-open", handle: str | None = None) -> GraphFact:

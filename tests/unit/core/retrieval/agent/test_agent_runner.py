@@ -6,7 +6,7 @@
 import asyncio
 
 from docpipe.core.retrieval.agent.agent_runner import RetrievalAgentRunner
-from docpipe.core.retrieval.agent.extension import AgentExtension
+from docpipe.core.retrieval.agent.extension import AgentExtension, ExtensionDelivery, ExtensionRun
 from docpipe.core.retrieval.application.vector_retriever import VectorRetriever
 from docpipe.core.retrieval.domain.agent_run import AgentRunRequest, AgentRunStatus, VectorHit
 from tests.unit.core.retrieval.agent.fake_llm import FakeTool, ScriptedLLM, asks, call, limits, says
@@ -132,7 +132,11 @@ class TestBaselineRun:
 class TestExtensionSeam:
     @staticmethod
     def extension(extra: FakeTool) -> AgentExtension:
-        return AgentExtension(prompt_fragment="Extra tools exist.", tools_for_run=lambda request: [extra.agent_tool])
+        class Run(ExtensionRun):
+            def tools(self, *, baseline):
+                return [*baseline, extra.agent_tool]
+
+        return AgentExtension(start_run=lambda request: Run(prompt_fragment="Extra tools exist."))
 
     def test_an_extension_adds_a_tool_and_a_prompt_fragment_to_the_baseline(self):
         extra = FakeTool("find_entities")
@@ -169,3 +173,80 @@ class TestExtensionSeam:
         assert graph["messages"][0]["content"].startswith(baseline["messages"][0]["content"])
         assert graph["messages"][1] == baseline["messages"][1]
         assert graph["kwargs"].keys() == baseline["kwargs"].keys()
+
+
+class TestRunHooks:
+    @staticmethod
+    def extension(run: ExtensionRun) -> AgentExtension:
+        return AgentExtension(start_run=lambda request: run)
+
+    def test_the_run_is_closed_once_after_a_finished_run(self):
+        closed = []
+
+        class Run(ExtensionRun):
+            def close(self):
+                closed.append(True)
+
+        run(runner(ScriptedLLM(says("Done.")), extension=self.extension(Run())))
+
+        assert closed == [True]
+
+    def test_the_run_is_closed_when_the_loop_raises(self):
+        closed = []
+
+        class Run(ExtensionRun):
+            def before_synthesis(self, *, records):
+                raise RuntimeError("boom")
+
+            def close(self):
+                closed.append(True)
+
+        llm = ScriptedLLM(asks(call("vector_search", arguments={"query": "a"})), says("x"), fallback=asks())
+        try:
+            run(runner(llm, max_llm_calls=2, extension=self.extension(Run())))
+        except RuntimeError:
+            pass
+
+        assert closed == [True]
+
+    def test_before_synthesis_false_skips_the_final_answer_call(self):
+        class Run(ExtensionRun):
+            def before_synthesis(self, *, records):
+                return False
+
+        llm = ScriptedLLM(asks(call("vector_search", arguments={"query": "a"})), says("Never asked."), fallback=asks())
+
+        result = run(runner(llm, max_llm_calls=2, extension=self.extension(Run())))
+
+        assert (result.generated_text, result.status) == (None, AgentRunStatus.PARTIAL)
+        assert llm.calls == 1
+
+    def test_finish_can_replace_the_answer_add_citable_chunks_and_set_the_graph_fields(self):
+        class Run(ExtensionRun):
+            def finish(self, *, answer, records, incomplete):
+                return ExtensionDelivery(
+                    answer="Summary [doc:g1] [chunk:g1:2] [chunk:g1:3].",
+                    incomplete=True,
+                    citable_document_ids=frozenset({"g1"}),
+                    citable_chunks=frozenset({("g1", 2)}),
+                    graph_evidence=[{"fact_id": "f"}],
+                    graph_coverage={"incomplete": True, "reasons": ["source_unavailable"], "calls": []},
+                )
+
+        result = run(runner(ScriptedLLM(says("Original.")), extension=self.extension(Run())))
+
+        assert result.generated_text == "Summary [doc:g1] [chunk:g1:2]."
+        assert result.status == AgentRunStatus.PARTIAL
+        assert result.graph_evidence == [{"fact_id": "f"}]
+        assert result.graph_coverage["reasons"] == ["source_unavailable"]
+
+    def test_a_graph_only_answer_without_an_answer_text_is_partial_not_an_error(self):
+        class Run(ExtensionRun):
+            def finish(self, *, answer, records, incomplete):
+                return ExtensionDelivery(
+                    answer=None, incomplete=True, graph_evidence=[{"fact_id": "f"}], graph_coverage={"incomplete": True}
+                )
+
+        result = run(runner(ScriptedLLM(says("Original.")), extension=self.extension(Run())))
+
+        assert (result.generated_text, result.results, result.status) == (None, [], AgentRunStatus.PARTIAL)

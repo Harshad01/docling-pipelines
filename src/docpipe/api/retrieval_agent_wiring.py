@@ -10,22 +10,86 @@ from docpipe.api.dependencies import (
     get_document_set_data_store,
     get_document_set_repository,
 )
+from docpipe.core.assets.common.factories.asset_repository_factory import AssetRepositoryFactory, RepositoryType
 from docpipe.core.assets.derivatives.adapters.data_card_source_adapter import DataCardSourceAdapter
 from docpipe.core.assets.derivatives.application.services.derivative_query_service import DerivativeQueryService
 from docpipe.core.assets.derivatives.domain.ports.derivative_resolver import DerivativeResolverPort
 from docpipe.core.assets.document_libraries.application.services.document_library_service import (
     DocumentLibraryService,
 )
+from docpipe.core.assets.document_sets.adapters.duckdb.source_reader import DuckDBSourceReader
 from docpipe.core.assets.document_sets.application.services.data_card_service import DataCardService
 from docpipe.core.assets.document_sets.application.services.document_set_service import DocumentSetService
+from docpipe.core.assets.document_sets.domain.models.document_set import DocumentSet
+from docpipe.core.constants.constants import DocpipeConstants
+from docpipe.core.retrieval.agent.extension import AgentExtension
+from docpipe.core.retrieval.agent.graph_extension import GraphExtension
+from docpipe.core.retrieval.application.agent_host_settings import RetrievalAgentSettings
+from docpipe.core.retrieval.application.graph_connections import GraphConnectionMap
+from docpipe.core.retrieval.application.graph_target_resolution import GraphTargetResolver
+from docpipe.core.retrieval.application.retrieval_config import RetrievalConfig
 from docpipe.core.retrieval.domain.agent_run import AgentRunCallback
+from docpipe.core.retrieval.domain.embedding_allowlist import EmbeddingAllowlist
+from docpipe.core.retrieval.factories.graph_reader_factory import open_graph_reader
 from docpipe.core.retrieval.factories.retrieval_agent_factory import RetrievalAgentFactory
+from docpipe.storage import StorageFactory
+from docpipe.utils.infrastructure.logging import get_logger
+
+logger = get_logger()
 
 
 def build_retrieval_agent_run() -> AgentRunCallback | None:
-    """Return the baseline agent run callback, or None while retrieval or its model is not configured."""
+    """Return the agent run callback, or None while retrieval or its model is not configured.
+
+    The arm is chosen here and nowhere else: ``retrieval.agent.graph_tools`` adds the graph extension, and
+    without it the agent runs the baseline. A graph arm that cannot be built keeps the agent off.
+    """
+    reserved = frozenset({LOCAL_PRINCIPAL_USERNAME})
+    extension = None
+    try:
+        settings = RetrievalAgentSettings.load()
+        if settings.enabled and settings.graph_tools:
+            extension = _graph_extension(settings=settings, reserved_principals=reserved)
+    except Exception as exc:
+        logger.error(
+            "The graph arm of the retrieval agent could not be built, so the agent stays off: %s", type(exc).__name__
+        )
+        return None
     return RetrievalAgentFactory.create(
-        resolver_factory=_derivative_resolver, reserved_principals=frozenset({LOCAL_PRINCIPAL_USERNAME})
+        resolver_factory=_derivative_resolver, reserved_principals=reserved, extension=extension
+    )
+
+
+def _graph_extension(*, settings: RetrievalAgentSettings, reserved_principals: frozenset[str]) -> AgentExtension:
+    """Compose the graph arm over the same asset stores and the ``retrieval`` config blocks."""
+    config = RetrievalConfig.load()
+    source_reader = _source_reader()
+    resolver = GraphTargetResolver(
+        resolver=_derivative_resolver(),
+        membership=source_reader,
+        connections=GraphConnectionMap(graph_stores=config.graph_stores),
+        allowlist=EmbeddingAllowlist.from_config(embeddings=config.embeddings),
+        reserved_principals=reserved_principals,
+    )
+    return GraphExtension.create(
+        resolver=resolver,
+        open_reader=open_graph_reader,
+        source_reader=source_reader,
+        reserved_principals=reserved_principals,
+        max_evidence_chars=settings.limits.max_synthesis_chars,
+    )
+
+
+def _source_reader() -> DuckDBSourceReader:
+    """Read library membership and source chunks from the DuckDB store the document sets live in."""
+    _, repo_config = AssetRepositoryFactory.get_repository_config(asset_type_name=DocumentSet.get_config_key())
+    if repo_config.get("storage_adapter", RepositoryType.DUCKDB.value) != RepositoryType.DUCKDB.value:
+        msg = "graph tools need the DuckDB document set store"
+        raise ValueError(msg)
+    database_path = repo_config.get("database_path", DocpipeConstants.DOCUMENT_SET_DEFAULT_DB_PATH)
+    return DuckDBSourceReader(
+        table_storage=StorageFactory.create_table_storage(storage_type="duckdb", database_path=database_path),
+        attachment_repository=get_document_set_attachment_repository(),
     )
 
 

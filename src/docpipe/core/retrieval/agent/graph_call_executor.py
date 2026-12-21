@@ -86,6 +86,17 @@ class GraphCallExecutor:
         self._library_id = library_id
         self._caller = caller
 
+    @staticmethod
+    def tool_schemas() -> dict[str, dict[str, Any]]:
+        """The generated argument schema of each graph tool, as the model gets it."""
+        bundle = build_graph_tools(
+            target_resolver=lambda graph_id: None, deadline=CallDeadline.start(), budget=RecordBudget()
+        )
+        return {
+            name: {key: value for key, value in schema.items() if key != "title"}
+            for name, schema in bundle.schemas.items()
+        }
+
     def execute(
         self, *, tool: GraphToolName, raw_arguments: Mapping[str, Any], deadline: CallDeadline
     ) -> GraphCallResult:

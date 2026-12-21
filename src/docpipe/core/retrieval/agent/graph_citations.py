@@ -48,3 +48,24 @@ class GraphCitations:
     def _walk_all(self, *, nodes: Iterable[Any]) -> None:
         for child in nodes:
             self._walk(node=child)
+
+
+def delivered_fact_keys(*, records: Sequence[ToolRecord]) -> list[tuple[str, str]]:
+    """The ``(graph_id, fact_id)`` of every fact the graph records delivered, once each, in delivery order."""
+    keys: dict[tuple[str, str], None] = {}
+
+    def walk(node: Any) -> None:
+        if isinstance(node, dict):
+            graph_id, fact_id = node.get("graph_id"), node.get("fact_id")
+            if isinstance(graph_id, str) and isinstance(fact_id, str):
+                keys.setdefault((graph_id, fact_id))
+            for child in node.values():
+                walk(child)
+        elif isinstance(node, list | tuple):
+            for child in node:
+                walk(child)
+
+    for record in records:
+        if record.tool in GRAPH_TOOL_NAMES:
+            walk(record.items)
+    return list(keys)

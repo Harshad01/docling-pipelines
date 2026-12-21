@@ -133,3 +133,19 @@ class TestRunLimits:
 
         with pytest.raises(ValueError, match="synthesis_reserve_ms must be smaller than max_elapsed_ms"):
             load_with(config={"retrieval": {"enabled": True, "agent": agent}})
+
+
+@pytest.mark.parametrize(
+    ("agent", "expected"),
+    [
+        ({"enabled": True}, False),
+        ({"enabled": True, "graph_tools": False}, False),
+        ({"enabled": True, "graph_tools": "true"}, False),
+        ({"enabled": True, "graph_tools": 1}, False),
+        ({"enabled": True, "graph_tools": True}, True),
+    ],
+)
+def test_the_graph_arm_is_on_only_for_an_explicit_true(agent, expected):
+    settings = load_with(config={"retrieval": {"enabled": True, "agent": agent}})
+
+    assert settings.graph_tools is expected

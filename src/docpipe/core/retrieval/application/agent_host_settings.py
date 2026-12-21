@@ -35,6 +35,7 @@ class RetrievalAgentSettings:
     """Switches and limits of the agent routes and the budgets of one run.
 
     The routes are on only when both ``retrieval.enabled`` and ``retrieval.agent.enabled`` are true.
+    ``retrieval.agent.graph_tools`` selects the graph arm and is off unless it is exactly true.
     """
 
     enabled: bool
@@ -42,6 +43,7 @@ class RetrievalAgentSettings:
     max_pending_jobs: int
     max_concurrent_runs: int
     limits: AgentLimits = field(default_factory=AgentLimits)
+    graph_tools: bool = False
 
     @classmethod
     def load(cls) -> "RetrievalAgentSettings":
@@ -76,6 +78,7 @@ class RetrievalAgentSettings:
                 value=agent_dict.get("max_concurrent_runs"), default=DEFAULT_MAX_CONCURRENT_RUNS
             ),
             limits=cls._load_limits(agent=agent_dict),
+            graph_tools=agent_dict.get("graph_tools") is True,
         )
 
     @classmethod

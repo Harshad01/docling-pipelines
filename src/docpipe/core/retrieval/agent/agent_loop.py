@@ -37,6 +37,7 @@ class ToolRecord:
 
     tool: str
     items: Sequence[Mapping[str, Any]]
+    reasons: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -80,9 +81,19 @@ class AgentLoop:
         self._clock = clock
 
     async def run(
-        self, *, system_prompt: str, user_prompt: str, synthesis_prompt: str, tools: Sequence[AgentTool]
+        self,
+        *,
+        system_prompt: str,
+        user_prompt: str,
+        synthesis_prompt: str,
+        tools: Sequence[AgentTool],
+        before_synthesis: Callable[[Sequence[ToolRecord]], bool] | None = None,
     ) -> LoopResult:
-        """Run the loop. Cancelling the task stops it at the next await, before any further call is made."""
+        """Run the loop. Cancelling the task stops it at the next await, before any further call is made.
+
+        ``before_synthesis`` runs in a worker thread with what the tools delivered; False skips the final
+        answer call and ends the run incomplete.
+        """
         state = _RunState(started_at=self._clock())
         tools_by_name = {tool.name: tool for tool in tools}
         schemas = [tool.as_schema() for tool in tools]
@@ -107,6 +118,9 @@ class AgentLoop:
         if not empty_turn:
             state.incomplete = True
         if not self._may_synthesize(state=state):
+            state.incomplete = True
+            return self._finish(state=state, answer=None)
+        if before_synthesis is not None and not await asyncio.to_thread(before_synthesis, tuple(state.records)):
             state.incomplete = True
             return self._finish(state=state, answer=None)
         messages.append({"role": "user", "content": synthesis_prompt})
@@ -178,7 +192,7 @@ class AgentLoop:
         state.delivered_chars += len(content)
         state.incomplete = state.incomplete or delivered.incomplete
         if tool is not None:
-            state.records.append(ToolRecord(tool=tool.name, items=delivered.items))
+            state.records.append(ToolRecord(tool=tool.name, items=delivered.items, reasons=delivered.reasons))
             state.trace.append(
                 AgentTraceStep(
                     step=len(state.trace) + 1,
