@@ -11,8 +11,8 @@ from pathlib import Path
 
 import pytest
 
-from docpipe.core.assets.common.adapters.repositories.duckdb_asset_repository import DuckDBAssetRepository
 from docpipe.core.assets.common.adapters.repositories.local_asset_repository import LocalAssetRepository
+from docpipe.core.assets.common.domain.ports.asset_repository import AssetRepository
 from docpipe.core.assets.document_sets.application.services.document_set_project_service import (
     DocumentSetProjectService,
 )
@@ -28,21 +28,14 @@ from docpipe.core.assets.flows.domain.models.flow import Flow
 from docpipe.core.projects.adapters.repositories.local.local_project_repository import LocalProjectRepository
 from docpipe.core.projects.domain.models.project import Project
 from docpipe.exceptions.docpipe_exceptions import DocpipeException, ProjectNotFoundException
-from docpipe.storage.duck_db import DuckDBKeyValueStorage
-
-UNKNOWN = "99999999-9999-4999-8999-999999999999"
+from tests.unit.core.assets.document_sets.project_builders import UNKNOWN, duckdb_repository
 
 
 class World:
     """Real repositories plus small builders for projects, flows and sets."""
 
-    def __init__(self, *, root: Path) -> None:
-        database_path = str(root / "sets.duckdb")
-        self.sets = DuckDBAssetRepository(
-            asset_type=DocumentSet,
-            key_value_storage=DuckDBKeyValueStorage(database_path=database_path),
-            database_path=database_path,
-        )
+    def __init__(self, *, root: Path, sets: AssetRepository[DocumentSet] | None = None) -> None:
+        self.sets = sets or duckdb_repository(root, asset_type=DocumentSet, name="sets")
         self.flows = LocalAssetRepository(asset_type=Flow, storage_path=str(root / "flows"))
         self.projects = LocalProjectRepository(base_dir=root / "projects")
         self.service = DocumentSetProjectService(
@@ -61,6 +54,12 @@ class World:
         flow = self.flows.find_by_id(asset_id=flow_id)
         assert flow is not None
         flow.container_id = project_id
+        self.flows.update(asset=flow)
+
+    def mark_flow_as_space_owned(self, *, flow_id: str) -> None:
+        flow = self.flows.find_by_id(asset_id=flow_id)
+        assert flow is not None
+        flow.container_kind = "space"
         self.flows.update(asset=flow)
 
     def document_set(self, *, name: str, producers: list[str] | None = None, with_run: bool = True) -> str:
@@ -95,6 +94,12 @@ class World:
 @pytest.fixture
 def world(tmp_path: Path) -> World:
     return World(root=tmp_path)
+
+
+@pytest.fixture
+def local_world(tmp_path: Path) -> World:
+    """A world whose sets live in the file-based repository, which has no storage order of its own."""
+    return World(root=tmp_path, sets=LocalAssetRepository(asset_type=DocumentSet, storage_path=str(tmp_path / "sets")))
 
 
 class TestAssociation:
@@ -156,6 +161,24 @@ class TestAssociation:
 
         assert world.ids(project_id=project) == []
 
+    def test_a_flow_owned_by_a_space_gives_no_association(self, world: World) -> None:
+        project = world.project(name="Support")
+        flow = world.flow(name="ingest", project_id=project)
+        world.mark_flow_as_space_owned(flow_id=flow)
+        document_set = world.document_set(name="Articles", producers=[flow])
+
+        assert world.service.producing_project_ids(document_set_id=document_set) == set()
+        assert world.ids(project_id=project) == []
+
+    def test_a_flow_of_a_project_that_no_longer_exists_gives_no_association(self, world: World) -> None:
+        project = world.project(name="Support")
+        flow = world.flow(name="ingest", project_id=project)
+        document_set = world.document_set(name="Articles", producers=[flow])
+
+        world.projects.delete(project_id=project)
+
+        assert world.service.producing_project_ids(document_set_id=document_set) == set()
+
     def test_moving_the_producer_moves_the_association_without_rewriting_the_card(self, world: World) -> None:
         first, second = world.project(name="Support"), world.project(name="Billing")
         flow = world.flow(name="ingest", project_id=first)
@@ -190,6 +213,22 @@ class TestListing:
         assert world.ids(project_id=project, limit=2, offset=2) == everything[2:4]
         assert world.ids(project_id=project, limit=2, offset=4) == everything[4:]
         assert world.ids(project_id=project, limit=2, offset=5) == []
+
+    def test_the_pages_follow_the_order_of_the_unfiltered_list_on_file_storage(self, local_world: World) -> None:
+        project = local_world.project(name="Support")
+        flow = local_world.flow(name="mine", project_id=project)
+        for index in range(6):
+            local_world.document_set(name=f"Mine {index}", producers=[flow])
+            local_world.document_set(name=f"Unrelated {index}")
+        newest_first = [
+            document_set.asset_id
+            for document_set in local_world.sets.list_all()
+            if document_set.name.startswith("Mine")
+        ]
+
+        assert local_world.ids(project_id=project) == newest_first
+        assert local_world.ids(project_id=project, limit=2, offset=1) == newest_first[1:3]
+        assert local_world.ids(project_id=project, limit=3, offset=4) == newest_first[4:]
 
     def test_a_project_without_sets_lists_nothing(self, world: World) -> None:
         assert world.ids(project_id=world.project(name="Support")) == []
