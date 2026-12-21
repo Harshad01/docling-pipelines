@@ -61,7 +61,7 @@ export function normalizeApiError(error: unknown): NormalizedApiError {
     };
   }
 
-  const { status, data } = error.response;
+  const { status, data } = error.response as { status: number; data: unknown };
   const retriable = RETRIABLE_STATUSES.has(status);
 
   if (isApiErrorResponse(data)) {

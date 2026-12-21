@@ -33,6 +33,7 @@ import type {
   DocumentAssetsState,
   DocumentLibraryResponse,
   DocumentSetDerivativesResponse,
+  LibraryMemberMeta,
   LibraryMembersState,
   NormalizedApiError,
   PagedIdListState,
@@ -224,7 +225,7 @@ export const fetchLibrarySets = createAsyncThunk<
   {
     libraryId: string;
     canonicalSets: CanonicalDocumentSet[];
-    members: ReturnType<typeof toLibraryMemberMeta>[];
+    members: LibraryMemberMeta[];
   },
   { libraryId: string },
   { rejectValue: NormalizedApiError }
@@ -472,7 +473,7 @@ const documentAssetsSlice = createSlice({
       .addCase(fetchProjectLibraries.fulfilled, (state, action) => {
         const { projectId } = action.meta.arg;
         const entry = state.projectLibraries[projectId];
-        if (!entry || entry.requestId !== action.meta.requestId) {
+        if (entry?.requestId !== action.meta.requestId) {
           return;
         }
         const ids: string[] = [];
@@ -491,7 +492,7 @@ const documentAssetsSlice = createSlice({
       .addCase(fetchProjectLibraries.rejected, (state, action) => {
         const { projectId } = action.meta.arg;
         const entry = state.projectLibraries[projectId];
-        if (!entry || entry.requestId !== action.meta.requestId) {
+        if (entry?.requestId !== action.meta.requestId) {
           return;
         }
         if (isAbortedMeta(action)) {
@@ -515,7 +516,7 @@ const documentAssetsSlice = createSlice({
       .addCase(fetchProjectSets.fulfilled, (state, action) => {
         const { projectId } = action.meta.arg;
         const entry = state.projectSets[projectId];
-        if (!entry || entry.requestId !== action.meta.requestId) {
+        if (entry?.requestId !== action.meta.requestId) {
           return;
         }
         const ids: string[] = [];
@@ -533,7 +534,7 @@ const documentAssetsSlice = createSlice({
       .addCase(fetchProjectSets.rejected, (state, action) => {
         const { projectId } = action.meta.arg;
         const entry = state.projectSets[projectId];
-        if (!entry || entry.requestId !== action.meta.requestId) {
+        if (entry?.requestId !== action.meta.requestId) {
           return;
         }
         if (isAbortedMeta(action)) {
@@ -555,7 +556,7 @@ const documentAssetsSlice = createSlice({
       .addCase(fetchLibrary.fulfilled, (state, action) => {
         const { libraryId } = action.meta.arg;
         const entry = state.libraryDetail[libraryId];
-        if (!entry || entry.requestId !== action.meta.requestId) {
+        if (entry?.requestId !== action.meta.requestId) {
           return;
         }
         if (action.payload.library_id !== null) {
@@ -567,7 +568,7 @@ const documentAssetsSlice = createSlice({
       .addCase(fetchLibrary.rejected, (state, action) => {
         const { libraryId } = action.meta.arg;
         const entry = state.libraryDetail[libraryId];
-        if (!entry || entry.requestId !== action.meta.requestId) {
+        if (entry?.requestId !== action.meta.requestId) {
           return;
         }
         if (isAbortedMeta(action)) {
@@ -589,7 +590,7 @@ const documentAssetsSlice = createSlice({
       .addCase(fetchLibrarySets.fulfilled, (state, action) => {
         const { libraryId, canonicalSets, members } = action.payload;
         const entry = state.libraryMembers[libraryId];
-        if (!entry || entry.requestId !== action.meta.requestId) {
+        if (entry?.requestId !== action.meta.requestId) {
           return;
         }
         for (const setRecord of canonicalSets) {
@@ -614,7 +615,7 @@ const documentAssetsSlice = createSlice({
       .addCase(fetchLibrarySets.rejected, (state, action) => {
         const { libraryId } = action.meta.arg;
         const entry = state.libraryMembers[libraryId];
-        if (!entry || entry.requestId !== action.meta.requestId) {
+        if (entry?.requestId !== action.meta.requestId) {
           return;
         }
         if (isAbortedMeta(action)) {
@@ -636,7 +637,7 @@ const documentAssetsSlice = createSlice({
       .addCase(fetchDocumentSet.fulfilled, (state, action) => {
         const { documentSetId } = action.meta.arg;
         const entry = state.setDetail[documentSetId];
-        if (!entry || entry.requestId !== action.meta.requestId) {
+        if (entry?.requestId !== action.meta.requestId) {
           return;
         }
         state.sets[action.payload.id] = mergeCanonicalSet(state.sets[action.payload.id], action.payload);
@@ -646,7 +647,7 @@ const documentAssetsSlice = createSlice({
       .addCase(fetchDocumentSet.rejected, (state, action) => {
         const { documentSetId } = action.meta.arg;
         const entry = state.setDetail[documentSetId];
-        if (!entry || entry.requestId !== action.meta.requestId) {
+        if (entry?.requestId !== action.meta.requestId) {
           return;
         }
         if (isAbortedMeta(action)) {
@@ -668,7 +669,7 @@ const documentAssetsSlice = createSlice({
       .addCase(fetchDataCard.fulfilled, (state, action) => {
         const { documentSetId } = action.meta.arg;
         const entry = state.dataCards[documentSetId];
-        if (!entry || entry.requestId !== action.meta.requestId) {
+        if (entry?.requestId !== action.meta.requestId) {
           return;
         }
         entry.status = 'loaded';
@@ -678,7 +679,7 @@ const documentAssetsSlice = createSlice({
       .addCase(fetchDataCard.rejected, (state, action) => {
         const { documentSetId } = action.meta.arg;
         const entry = state.dataCards[documentSetId];
-        if (!entry || entry.requestId !== action.meta.requestId) {
+        if (entry?.requestId !== action.meta.requestId) {
           return;
         }
         if (isAbortedMeta(action)) {
@@ -700,7 +701,7 @@ const documentAssetsSlice = createSlice({
       .addCase(fetchSetDerivatives.fulfilled, (state, action) => {
         const { documentSetId } = action.meta.arg;
         const entry = state.derivatives[documentSetId];
-        if (!entry || entry.requestId !== action.meta.requestId) {
+        if (entry?.requestId !== action.meta.requestId) {
           return;
         }
         entry.status = 'loaded';
@@ -710,7 +711,7 @@ const documentAssetsSlice = createSlice({
       .addCase(fetchSetDerivatives.rejected, (state, action) => {
         const { documentSetId } = action.meta.arg;
         const entry = state.derivatives[documentSetId];
-        if (!entry || entry.requestId !== action.meta.requestId) {
+        if (entry?.requestId !== action.meta.requestId) {
           return;
         }
         if (isAbortedMeta(action)) {
@@ -736,7 +737,7 @@ const documentAssetsSlice = createSlice({
         const { documentSetId, projectId = null } = action.meta.arg;
         const key = containingLibrariesCacheKey(documentSetId, projectId);
         const entry = state.containingLibraries[key];
-        if (!entry || entry.requestId !== action.meta.requestId) {
+        if (entry?.requestId !== action.meta.requestId) {
           return;
         }
         const ids: string[] = [];
@@ -756,7 +757,7 @@ const documentAssetsSlice = createSlice({
         const { documentSetId, projectId = null } = action.meta.arg;
         const key = containingLibrariesCacheKey(documentSetId, projectId);
         const entry = state.containingLibraries[key];
-        if (!entry || entry.requestId !== action.meta.requestId) {
+        if (entry?.requestId !== action.meta.requestId) {
           return;
         }
         if (isAbortedMeta(action)) {

@@ -3,7 +3,7 @@ export const SENSITIVE_CHAT_MARKERS = {
   answer: 'SENSITIVE_ANSWER_MARKER_7c4b',
   evidence: 'SENSITIVE_EVIDENCE_MARKER_3d8e',
   token: 'Bearer SENSITIVE_TOKEN_MARKER_1a6f',
-  cookie: 'docpipe_access_token=SENSITIVE_COOKIE_MARKER_5e9c',
+  cookie: 'docpipe_access_token=SENSITIVE_COOKIE_MARKER_5e9c', // pragma: allowlist secret
   queryId: 'SENSITIVE_QUERY_ID_4b2d',
 } as const;
 
