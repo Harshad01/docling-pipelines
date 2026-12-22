@@ -6,7 +6,11 @@
 The operator reads no graph and keeps no state between runs. `graph_store` owns the graph.
 """
 
+import os
+import time
 from collections import Counter
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import pyarrow as pa
@@ -14,6 +18,9 @@ import pyarrow as pa
 from docpipe.core.adapters.llm_adapter_factory import LLMAdapterFactory
 from docpipe.core.constants.constants import AttributeDataTypes, DocpipeConstants, ExecutionStatus, Metrics
 from docpipe.core.constants.operator_constants import OperatorConstants
+from docpipe.core.job_management.adapters.config import get_default_factory
+from docpipe.core.job_management.domain.models.node_stats import NodeMetadataItem
+from docpipe.core.models.session_info import get_session_info
 from docpipe.core.operators.abstract_operator import AbstractOperator, OperatorCategory
 from docpipe.core.operators.extract.kg.application.arrow_output import with_kg_columns
 from docpipe.core.operators.extract.kg.application.document_extractor import DocumentExtractor, ExtractionSettings
@@ -107,6 +114,17 @@ _COUNTERS = (
     "chunks_empty",
     "chunks_failed",
 )
+_PROGRESS_UPDATE_INTERVAL_SECONDS = 5.0
+
+
+@dataclass
+class _ProgressState:
+    """Bounded scalar counters for periodic live job-stats updates."""
+
+    chunks_total: int
+    chunks_attempted: int = 0
+    accepted_facts: int = 0
+    last_written_at: float | None = None
 
 
 class KGExtractOperator(AbstractOperator):
@@ -278,14 +296,34 @@ class KGExtractOperator(AbstractOperator):
             msg = f"Invalid {self.short_name} settings: {'; '.join(problems)}"
             raise FlowExecutionFailedException(msg)
         metadata = self._new_metadata(total_docs=table.num_rows)
-        extractor = self._open_extractor() if table.num_rows > 0 else None
-        results = [self._extract_row(row=row, extractor=extractor, metadata=metadata) for row in table.to_pylist()]
+        rows = table.to_pylist()
+        row_chunk_counts = [self._count_row_chunks(row=row, chunks_column=self.chunks_column) for row in rows]
+        progress = _ProgressState(chunks_total=sum(row_chunk_counts))
+        if progress.chunks_total > 0:
+            self._write_live_progress(progress=progress, force=True)
+        extractor = self._open_extractor() if rows else None
+        results = [
+            self._extract_row(
+                row=row,
+                row_chunk_count=chunk_count,
+                extractor=extractor,
+                metadata=metadata,
+                progress=progress,
+            )
+            for row, chunk_count in zip(rows, row_chunk_counts, strict=True)
+        ]
         status = (
             ExecutionStatus.COMPLETED_WITH_ERRORS
             if metadata[Metrics.External.FAILED_DOCS_COUNT]
             else ExecutionStatus.COMPLETED
         )
         metadata[Metrics.External.NODE_STATUS] = status.value
+        if progress.chunks_total > 0 or progress.accepted_facts > 0:
+            metadata[OperatorConstants.Metadata.KG_PROGRESS] = {
+                OperatorConstants.Metadata.KG_CHUNKS_TOTAL: progress.chunks_total,
+                OperatorConstants.Metadata.KG_CHUNKS_ATTEMPTED: progress.chunks_attempted,
+                OperatorConstants.Metadata.KG_ACCEPTED_FACTS: progress.accepted_facts,
+            }
         report = metadata["kg_extraction"]
         for name in ("sources", "calls", "name_rejection_reasons"):
             report[name] = dict(report[name])
@@ -368,11 +406,24 @@ class KGExtractOperator(AbstractOperator):
         )
 
     def _extract_row(
-        self, *, row: dict[str, Any], extractor: DocumentExtractor | None, metadata: OperatorOutputMetadata
+        self,
+        *,
+        row: dict[str, Any],
+        row_chunk_count: int,
+        extractor: DocumentExtractor | None,
+        metadata: OperatorOutputMetadata,
+        progress: _ProgressState,
     ) -> DocumentResult:
         """Extract one row and record it in the metadata."""
         doc_id = str(row.get(OperatorConstants.Columns.ID) or "")
         doc_name = str(row.get(OperatorConstants.Columns.NAME) or doc_id)
+
+        def _advance_chunks(count: int) -> None:
+            if count <= 0:
+                return
+            progress.chunks_attempted = min(progress.chunks_total, progress.chunks_attempted + count)
+            self._write_live_progress(progress=progress)
+
         try:
             document = read_document(
                 row=row,
@@ -381,15 +432,111 @@ class KGExtractOperator(AbstractOperator):
                 document_type_column=self.document_type_column,
             )
         except InvalidDocumentError as exc:
+            _advance_chunks(row_chunk_count)
             result = DocumentResult.failed(reason=str(exc))
         else:
-            result = extractor.extract(document=document) if extractor else DocumentResult()
+            result = (
+                extractor.extract(document=document, on_chunks_attempted=_advance_chunks)
+                if extractor
+                else DocumentResult()
+            )
         if result.failure:
             self.record_failed_document(metadata=metadata, doc_id=doc_id, doc_name=doc_name, reason=result.failure)
         else:
             metadata[Metrics.External.PROCESSED_DOCS] += 1
+        # Only verified accepted facts (post admission and value checks) advance accepted_facts.
+        progress.accepted_facts += result.counts["accepted_facts"]
+        self._write_live_progress(progress=progress)
         self._add_counts(metadata=metadata, result=result)
         return result
+
+    @staticmethod
+    def _count_row_chunks(*, row: dict[str, Any], chunks_column: str) -> int:
+        """Count chunks in one row without decoding payloads into memory."""
+        raw = row.get(chunks_column)
+        if isinstance(raw, list | tuple):
+            return len(raw)
+        if isinstance(raw, dict):
+            path = raw.get(DocpipeConstants.CHUNKS_MEMMAP_FILE)
+            if not isinstance(path, str) or not path:
+                return 0
+            return KGExtractOperator._count_memmap_chunks(path=path)
+        return 0
+
+    @staticmethod
+    def _count_memmap_chunks(*, path: str) -> int:
+        """Count chunks in a binary chunk file by seeking past record lengths."""
+        try:
+            count = 0
+            with Path(path).open("rb") as handle:
+                file_size = os.fstat(handle.fileno()).st_size
+                while True:
+                    length_bytes = handle.read(4)
+                    if not length_bytes:
+                        break
+                    if len(length_bytes) < 4:
+                        return 0
+                    length = int.from_bytes(length_bytes, byteorder="little")
+                    if handle.tell() + length > file_size:
+                        return 0
+                    handle.seek(length, os.SEEK_CUR)
+                    count += 1
+        except OSError:
+            return 0
+        return count
+
+    def _write_live_progress(self, *, progress: _ProgressState, force: bool = False) -> None:
+        """Persist bounded scalar chunk and accepted-fact counters while extraction runs."""
+        if progress.chunks_total <= 0 and progress.accepted_facts <= 0:
+            return
+        job_run_id = self.job_run_id or get_session_info().job_run_id
+        node_id = self.config.get(DocpipeConstants.NODE_ID) or self.id
+        if not job_run_id or not node_id:
+            return
+        now = time.monotonic()
+        if (
+            not force
+            and progress.last_written_at is not None
+            and (now - progress.last_written_at) < _PROGRESS_UPDATE_INTERVAL_SECONDS
+        ):
+            return
+        progress.last_written_at = now
+        node_name = self.config.get(DocpipeConstants.NODE_NAME) or self.name or "KGExtractOperator"
+        batch_id = self.config.get(DocpipeConstants.BATCH_ID)
+        metadata_item = NodeMetadataItem(
+            id=str(node_id),
+            operator=str(node_name),
+            node_metadata={
+                OperatorConstants.Metadata.KG_PROGRESS: {
+                    OperatorConstants.Metadata.KG_CHUNKS_TOTAL: progress.chunks_total,
+                    OperatorConstants.Metadata.KG_CHUNKS_ATTEMPTED: progress.chunks_attempted,
+                    OperatorConstants.Metadata.KG_ACCEPTED_FACTS: progress.accepted_facts,
+                }
+            },
+        )
+        node_stats = {OperatorConstants.Metadata.NODE_METADATA: metadata_item.model_dump()}
+        try:
+            factory = get_default_factory()
+            job_tracker = factory.create_job_stats_service()
+            job_tracker.update_node_stats(
+                job_run_id=str(job_run_id),
+                node_id=str(node_id),
+                node_stats=node_stats,
+                batch_id=batch_id,
+            )
+            logger.info(
+                "KG progress update: chunks=%s/%s accepted_facts=%s",
+                progress.chunks_attempted,
+                progress.chunks_total,
+                progress.accepted_facts,
+                extra=self.common_log_arguments,
+            )
+        except Exception as exc:
+            logger.warning(
+                "Failed to update KG progress (%s)",
+                type(exc).__name__,
+                extra=self.common_log_arguments,
+            )
 
     @staticmethod
     def _add_counts(*, metadata: OperatorOutputMetadata, result: DocumentResult) -> None:

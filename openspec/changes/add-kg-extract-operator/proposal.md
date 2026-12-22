@@ -13,6 +13,7 @@ The upstream pipeline has text/entity extraction and storage operators, but no c
 - Check quotes against the producing chunk, retain flagged proposals with reasons, report every chunk outcome and document failure, and build a document card only from accepted evidence, so the card never states what the facts do not support.
 - Separate arbitrary model/class literal attributes from code-owned validation diagnostics in one fixed JSON envelope.
 - Expose about ten operator settings through existing metadata, with no mode, skip, retry or experimental switches.
+- Emit bounded live chunk progress (`Chunks Attempted`) and verified accepted fact counts (`Accepted Facts`) during execution through existing job stats live writes and batch aggregation, distinguishing attempted chunks from verified facts and keeping content and secrets out of counters.
 - Merge identical statements within a document with all quotes retained, so counts and citations are not duplicated;
   name each `failed` or `empty` chunk's supplied `structure.low_grade` in its outcome reason, with no
   threshold or quality count of its own.
@@ -43,7 +44,7 @@ Graph writes, graph reads, entity resolution across documents, graph connections
 ## Impact
 
 Full-stack: Python backend and React frontend.
-- Backend: Implementation reaches a new extraction package, shared typed KG payload contract implemented by `add-graph-store-operator` and consumed here, operator registry/constants, existing operator metadata/validation surfaces, unit/integration fixtures, and operator/reference documentation. It reuses `LLMInferencePort`, the inference factory and `DocumentClassProvider`. No storage adapter or REST signature changes.
+- Backend: Implementation reaches a new extraction package, shared typed KG payload contract implemented by `add-graph-store-operator` and consumed here, operator registry/constants, existing operator metadata/validation surfaces, existing job-stats live writes and batch aggregation (`batch_aggregator`, `NodeStatsAggregator`, `strategies`), unit/integration fixtures, and operator/reference documentation. It reuses `LLMInferencePort`, the inference factory and `DocumentClassProvider`. No storage adapter or REST signature changes.
 - Frontend: Adds palette registration in `frontend/src/data/operatorPalette.json`, parameter definition in `frontend/public/parameterDefs/kg_extract_paramDef.json`, properties panel in `frontend/src/components/PropertiesPanel/CustomPanels/KGExtract/`, registration in `CommonPropertiesPanel.tsx`, and localization strings. Uses Carbon Design System components (`TextInput`, `NumberInput`, `Dropdown`, `InlineNotification`) and tokens. No new BFF routes, `/ui` routing, Redux slices, or SCSS modules required.
 
 Depends on structure fields from `add-docling-structure-preservation`, which composes with upstream `add-docling-chunker-upgrades`. `graph_store` consumes this payload and owns document replacement; extraction success is never a graph commit stamp. Release evaluation runs against the project's evaluation set before and after this change and must not reduce graph or answer quality; intended fixes are listed.

@@ -56,6 +56,16 @@ class ClassificationInfo:
     is_classification_operator: bool
 
 
+@dataclass
+class KGProgressInfo:
+    """KG Extract operator chunk and verified-fact progress."""
+
+    chunks_total: int
+    chunks_attempted: int
+    accepted_facts: int
+    is_kg_operator: bool
+
+
 def _get_empty_node_stats(*, node_id: str) -> NodeStats:
     """Returns empty aggregated stats for a node with no batches."""
     return NodeStats(
@@ -250,6 +260,19 @@ def _is_classification_operator(*, batch_records: list[NodeStats]) -> bool:
     return False
 
 
+def _is_kg_extract_operator(*, batch_records: list[NodeStats]) -> bool:
+    """Return True if any batch record carries KG progress or KG extraction metadata."""
+    for record in batch_records:
+        metadata = _get_nested_metadata(record=record)
+        if not metadata:
+            continue
+        if isinstance(metadata.get(OperatorConstants.Metadata.KG_PROGRESS), dict) or isinstance(
+            metadata.get(OperatorConstants.Metadata.KG_EXTRACTION), dict
+        ):
+            return True
+    return False
+
+
 def _read_stage_based_progress(*, stage_progress: dict[str, Any]) -> tuple[int, int, float]:
     """
     Read progress out of the stage-based format.
@@ -394,6 +417,55 @@ def _get_extraction_progress(*, batch_records: list[NodeStats]) -> ExtractionInf
         is_extraction_operator=True,
         weighted_progress=weighted_progress_sum,
         stage_progress=stage_progress if stage_progress else None,
+    )
+
+
+def _extract_kg_from_single_record(*, metadata: dict[str, Any]) -> tuple[int, int, int]:
+    """Read KG chunk and accepted-fact counters from one batch, removing transient `kg_progress`."""
+    if OperatorConstants.Metadata.KG_PROGRESS in metadata:
+        progress = metadata.pop(OperatorConstants.Metadata.KG_PROGRESS, None)
+        if isinstance(progress, dict):
+            return (
+                int(progress.get(OperatorConstants.Metadata.KG_CHUNKS_TOTAL, 0) or 0),
+                int(progress.get(OperatorConstants.Metadata.KG_CHUNKS_ATTEMPTED, 0) or 0),
+                int(progress.get(OperatorConstants.Metadata.KG_ACCEPTED_FACTS, 0) or 0),
+            )
+
+    kg_report = metadata.get(OperatorConstants.Metadata.KG_EXTRACTION)
+    if isinstance(kg_report, dict):
+        chunks_total = (
+            int(kg_report.get("chunks_extracted", 0) or 0)
+            + int(kg_report.get("chunks_empty", 0) or 0)
+            + int(kg_report.get("chunks_failed", 0) or 0)
+        )
+        accepted_facts = int(kg_report.get(OperatorConstants.Metadata.KG_ACCEPTED_FACTS, 0) or 0)
+        return chunks_total, chunks_total, accepted_facts
+
+    return 0, 0, 0
+
+
+def _get_kg_progress(*, batch_records: list[NodeStats]) -> KGProgressInfo:
+    """Aggregate KG chunk progress and verified accepted-fact counts across started batches."""
+    if not _is_kg_extract_operator(batch_records=batch_records):
+        return KGProgressInfo(chunks_total=0, chunks_attempted=0, accepted_facts=0, is_kg_operator=False)
+
+    chunks_total = 0
+    chunks_attempted = 0
+    accepted_facts = 0
+
+    for record in batch_records:
+        metadata = _get_nested_metadata(record=record)
+        if metadata:
+            total, attempted, accepted = _extract_kg_from_single_record(metadata=metadata)
+            chunks_total += total
+            chunks_attempted += attempted
+            accepted_facts += accepted
+
+    return KGProgressInfo(
+        chunks_total=chunks_total,
+        chunks_attempted=chunks_attempted,
+        accepted_facts=accepted_facts,
+        is_kg_operator=True,
     )
 
 
@@ -751,6 +823,33 @@ def _add_classification_field(
             )
 
 
+def _add_kg_progress_fields(*, metadata: dict[str, Any], kg_info: KGProgressInfo, has_pending_batches: bool) -> None:
+    """Add Chunks Attempted and Accepted Facts fields for KG Extract nodes."""
+    if kg_info.chunks_total > 0:
+        if has_pending_batches:
+            metadata[OperatorConstants.Metadata.FIELD_CHUNKS_ATTEMPTED] = (
+                f"{kg_info.chunks_attempted} of {kg_info.chunks_total} (more in queue)"
+            )
+        else:
+            pct = round((kg_info.chunks_attempted / kg_info.chunks_total * 100), 2)
+            metadata[OperatorConstants.Metadata.FIELD_CHUNKS_ATTEMPTED] = (
+                f"{kg_info.chunks_attempted} of {kg_info.chunks_total} ({pct}%)"
+            )
+        metadata[OperatorConstants.Metadata.FIELD_ACCEPTED_FACTS] = kg_info.accepted_facts
+    elif kg_info.accepted_facts > 0:
+        metadata[OperatorConstants.Metadata.FIELD_ACCEPTED_FACTS] = kg_info.accepted_facts
+
+
+def apply_kg_progress_to_record(*, record: NodeStats) -> None:
+    """Strip transient kg_progress and populate Chunks Attempted and Accepted Facts on a single record."""
+    inner = _get_nested_metadata(record=record)
+    if not inner:
+        return
+    kg_info = _get_kg_progress(batch_records=[record])
+    if kg_info.is_kg_operator:
+        _add_kg_progress_fields(metadata=inner, kg_info=kg_info, has_pending_batches=False)
+
+
 def _inject_metadata_fields(
     *,
     aggregated_metadata: dict[str, Any],
@@ -759,6 +858,7 @@ def _inject_metadata_fields(
     batch_progress: BatchProgress,
     extraction_info: ExtractionInfo,
     classification_info: ClassificationInfo,
+    kg_info: KGProgressInfo | None = None,
 ) -> None:
     """
     Injects progress and metadata fields into aggregated metadata.
@@ -798,6 +898,14 @@ def _inject_metadata_fields(
             has_pending_batches=batch_progress.has_pending,
         )
 
+    # Add Chunks Attempted and Accepted Facts fields for KG Extract operators
+    if kg_info and kg_info.is_kg_operator:
+        _add_kg_progress_fields(
+            metadata=metadata,
+            kg_info=kg_info,
+            has_pending_batches=batch_progress.has_pending,
+        )
+
 
 def aggregate_batch_node_stats(
     *,
@@ -825,10 +933,11 @@ def aggregate_batch_node_stats(
     if total_batches == 0:
         return _get_empty_node_stats(node_id=node_id)
 
-    # Extract extraction and classification progress FIRST (for extraction/classification operators)
+    # Extract extraction, classification, and KG progress FIRST
     # This must be done BEFORE metadata aggregation to remove transient fields
     extraction_info = _get_extraction_progress(batch_records=batch_records)
     classification_info = _get_classification_progress(batch_records=batch_records)
+    kg_info = _get_kg_progress(batch_records=batch_records)
 
     # Aggregate status
     status_counts = count_batches_by_status(batch_records=batch_records)
@@ -892,6 +1001,7 @@ def aggregate_batch_node_stats(
         batch_progress=batch_progress,
         extraction_info=extraction_info,
         classification_info=classification_info,
+        kg_info=kg_info,
     )
 
     node_name = batch_records[0].name

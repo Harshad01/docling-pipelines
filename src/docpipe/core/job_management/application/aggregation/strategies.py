@@ -113,4 +113,6 @@ DEFAULT_STRATEGIES = {
     OperatorConstants.Metadata.PAGE_TYPE_STATS: AggregationStrategy.DEEP_MERGE,
     # Extract operator - nested stage progress tracking
     OperatorConstants.Metadata.EXTRACTION_STAGE_PROGRESS: AggregationStrategy.DEEP_MERGE,
+    # KG Extract operator - per-batch diagnostic summary
+    OperatorConstants.Metadata.KG_EXTRACTION: AggregationStrategy.DEEP_MERGE,
 }
