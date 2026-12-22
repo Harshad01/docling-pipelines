@@ -37,6 +37,7 @@ class OpenSearchVectorSearch(VectorSearchPort):
         limit: int,
         caller: str,
         timeout_seconds: float,
+        query_text: str = "",
     ) -> list[VectorHit]:
         """Return the best ``limit`` rows the caller may read, as hits."""
         knn: dict[str, Any] = {"vector": list(query_vector), "k": limit}

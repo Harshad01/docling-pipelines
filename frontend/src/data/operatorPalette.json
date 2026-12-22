@@ -791,6 +791,79 @@
       ]
     },
     {
+      "id": "graph",
+      "label": "Graph",
+      "description": "Knowledge graph extraction and persistence operators",
+      "node_types": [
+        {
+          "id": "kg_extract",
+          "type": "execution_node",
+          "op": "kg_extract",
+          "inputs": [
+            {
+              "id": "kg_extract_inPort",
+              "app_data": {
+                "ui_data": {
+                  "cardinality": {"min": 1, "max": 1},
+                  "label": "Input Port"
+                }
+              }
+            }
+          ],
+          "outputs": [
+            {
+              "id": "kg_extract_outPort",
+              "app_data": {
+                "ui_data": {
+                  "cardinality": {"min": 1, "max": 1},
+                  "label": "Output Port"
+                }
+              }
+            }
+          ],
+          "app_data": {
+            "ui_data": {
+              "label": "Knowledge Extraction",
+              "description": "Extract source-backed facts and entities for a knowledge graph"
+            }
+          }
+        },
+        {
+          "id": "graph_store",
+          "type": "execution_node",
+          "op": "graph_store",
+          "inputs": [
+            {
+              "id": "graph_store_inPort",
+              "app_data": {
+                "ui_data": {
+                  "cardinality": {"min": 1, "max": 1},
+                  "label": "Input Port"
+                }
+              }
+            }
+          ],
+          "outputs": [
+            {
+              "id": "graph_store_outPort",
+              "app_data": {
+                "ui_data": {
+                  "cardinality": {"min": 1, "max": 1},
+                  "label": "Output Port"
+                }
+              }
+            }
+          ],
+          "app_data": {
+            "ui_data": {
+              "label": "Graph Store",
+              "description": "Store knowledge graph data in Neo4j or a local graph file"
+            }
+          }
+        }
+      ]
+    },
+    {
       "id": "storage",
       "label": "Storage",
       "description": "Data storage and persistence operators",

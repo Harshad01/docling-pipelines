@@ -1,0 +1,1 @@
+Reuse the existing palette, properties controller, Carbon inputs and provider fields form. The node operator determines the metadata to render. Provider settings are staged in the controller and saved through the normal canvas flow.

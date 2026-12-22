@@ -19,6 +19,7 @@ from docpipe.core.retrieval.domain.vector_search import VectorSearchPort, Vector
 DEFAULT_DOCUMENT_ID_FIELD = "document_id"
 DEFAULT_TEXT_FIELD = "text"
 DEFAULT_VECTOR_FIELD = "vector_embeddings"
+DEFAULT_MILVUS_SPARSE_FIELD = "sparse_vector"
 
 NO_VECTOR_STORE = "no_vector_store"
 NO_EMBEDDING_MODEL = "no_embedding_model"
@@ -104,6 +105,9 @@ class VectorTargetPlanner:
             return ACL_PROTECTED_STORE_SKIPPED
         # The allowlist accepted the pair, so a null provider means the configured default one.
         embedding_provider = allowlist.default_provider if embedding.provider is None else embedding.provider
+        sparse_field = mapping.sparse if store.add_sparse_vector else None
+        if store.add_sparse_vector and store.provider == "milvus":
+            sparse_field = sparse_field or DEFAULT_MILVUS_SPARSE_FIELD
         return VectorSearchTarget(
             set_id=str(derivative.document_set_id),
             provider=store.provider,
@@ -115,4 +119,5 @@ class VectorTargetPlanner:
             acl_field=acl_field if derivative.acl_protected else None,
             embedding_provider=str(embedding_provider),
             embedding_model_id=embedding.model_id,
+            sparse_field=sparse_field,
         )

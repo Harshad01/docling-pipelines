@@ -9,6 +9,7 @@ from typing import Any
 from docpipe.core.adapters.llm_adapter_factory import LLMAdapterFactory
 from docpipe.core.assets.derivatives.domain.ports.derivative_resolver import DerivativeResolverPort
 from docpipe.core.ports.llm_tool_calling_port import LLMToolCallingPort
+from docpipe.core.retrieval.adapters.milvus_vector_search import MilvusVectorSearch
 from docpipe.core.retrieval.adapters.opensearch_vector_search import OpenSearchVectorSearch
 from docpipe.core.retrieval.agent.agent_runner import RetrievalAgentRunner
 from docpipe.core.retrieval.agent.extension import AgentExtension
@@ -49,6 +50,7 @@ class RetrievalAgentFactory:
             if llm is None:
                 return None
             opensearch = OpenSearchVectorSearch(reserved_principals=reserved_principals)
+            milvus = MilvusVectorSearch()
             # The map reads any ``<backend>.<connection>`` block, so it also resolves the vector stores.
             vector_store_connections = GraphConnectionMap(graph_stores=config.vector_stores)
             retriever = VectorRetriever(
@@ -59,7 +61,7 @@ class RetrievalAgentFactory:
                     providers=config.embeddings.get("providers"),
                     create_adapter=LLMAdapterFactory.create_embedding_adapter,
                 ),
-                searchers={opensearch.provider: opensearch},
+                searchers={opensearch.provider: opensearch, milvus.provider: milvus},
             )
             return RetrievalAgentRunner(llm=llm, retriever=retriever, limits=settings.limits, extension=extension)
         except Exception as exc:

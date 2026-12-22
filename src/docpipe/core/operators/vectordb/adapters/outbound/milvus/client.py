@@ -62,7 +62,7 @@ class MilvusClient:
         username: str | None = None,
         password: str | None = None,
         database: str = "default",
-        timeout: int = 60,
+        timeout: float = 60,
         auth_type: str | None = None,
         secure: bool = False,
     ) -> None:
@@ -264,7 +264,7 @@ class MilvusClient:
             self._client = PyMilvusClient(**client_params)
 
             # Test connection
-            _ = self._client.list_collections()
+            _ = self._client.list_collections(timeout=self.timeout)
             logger.info("Successfully connected to Milvus using %s authentication type", self.auth_type)
             return self._client
 

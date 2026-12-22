@@ -77,6 +77,12 @@ retrieval:
       api_key: ${LLM_API_KEY}
 
   vector_stores:
+    milvus:
+      default:
+        host: localhost
+        port: 19530
+        database: default
+        auth_type: standalone
     opensearch:
       default:
         host: ${OPENSEARCH_HOST}
@@ -215,8 +221,9 @@ provider or model ID is missing, or when the provider cannot call tools.
 ## Vector stores configuration
 
 Configured under `retrieval.vector_stores`. Uses the same `<backend>.<connection>` structure as graph stores, and a
-flat block is the `default` connection. Baseline vector search registers **OpenSearch only**, so only the `opensearch`
-backend is read.
+flat block is the `default` connection. Baseline vector search reads OpenSearch and Milvus.
+
+### OpenSearch
 
 | Key | Type | Default | Description |
 | --- | --- | ---: | --- |
@@ -226,6 +233,18 @@ backend is read.
 | `password` | string | none | Password, usually a `${VAR}` reference. |
 | `use_ssl` | boolean | `true` | Connect over TLS. |
 | `verify_certs` | boolean | `true` | Verify the server certificate. |
+
+### Milvus
+
+Use the same connection settings as the Milvus Vector DB node, including its `database`. A local pod normally
+uses `host: localhost`, `port: 19530`, and `auth_type: standalone`. Named connections must match the document set's
+data card. The agent uses the index's dense metric and adds BM25 when the data card declares a sparse vector.
+If the hybrid query fails, it falls back to a dense search within the same deadline. The agent skips Milvus
+stores for protected document sets because Milvus ingestion does not write row ACLs.
+
+Map the pipeline's `id` feature to a stored document ID field such as `document_id`. Milvus chunk primary keys
+identify individual chunks and cannot be used as document IDs. Collections built without that field need
+to be rebuilt before the agent can return citable hits.
 
 ---
 
