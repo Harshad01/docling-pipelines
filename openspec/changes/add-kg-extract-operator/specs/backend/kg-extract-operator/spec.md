@@ -597,6 +597,25 @@ Metadata SHALL include standard total, processed, failed, skipped and node-statu
 - **WHEN** metadata is returned for a completed invocation
 - **THEN** base counters use upstream `documents_in_scope`, `processed_docs`, `failed_docs_count`, `failed_docs`, `skipped_docs_count`, `skipped_docs` and `node_status`, with KG diagnostics under `kg_extraction`
 
+### Requirement: Bounded live chunk and fact progress
+While `kg_extract` runs with job-tracking context, it SHALL emit bounded periodic live updates of integer counters (`chunks_total`, `chunks_attempted`, `accepted_facts`) under transient `kg_progress` via existing job stats writes without content or secrets. Aggregation SHALL strip `kg_progress`, expose `Chunks Attempted` and `Accepted Facts`, and deep-merge `kg_extraction`.
+
+#### Scenario: Live chunk progress updates during document extraction
+- **WHEN** `kg_extract` processes a document across multiple semantic chunk batches with job tracking active
+- **THEN** `chunks_attempted` advances as ToC chunks are skipped and semantic batches complete, live writes are time-throttled per batch, and `Chunks Attempted` renders `<attempted> of <total> (<pct>%)` (or `(more in queue)` when batches are pending)
+
+#### Scenario: Attempted chunks remain distinct from verified facts
+- **WHEN** a document has completed semantic chunk batches proposing raw facts before admission, quote, role, and value checks finish
+- **THEN** `chunks_attempted` reflects those attempted chunks while `accepted_facts` excludes unverified proposals and flagged facts, incrementing only from verified `accepted` facts after checks complete
+
+#### Scenario: Multi-batch aggregation combines running and finished batches
+- **WHEN** a `kg_extract` node has completed batches with `kg_extraction`, running batches with `kg_progress`, and pending batches
+- **THEN** `aggregate_batch_node_stats` sums `chunks_attempted`, `chunks_total`, and `accepted_facts` across started batches, formats `Chunks Attempted` with `(more in queue)` while batches remain pending, exposes `Accepted Facts`, removes transient `kg_progress`, and deep-merges `kg_extraction` across finished batches
+
+#### Scenario: Live progress degrades safely without job context or on store errors
+- **WHEN** `job_run_id` or `node_id` is absent, or the job stats update raises an error
+- **THEN** progress tracking does not fail the node, add provider calls, or disclose content or secrets
+
 ### Requirement: Identical statements retain all document evidence
 Within one document, case/whitespace-identical statements SHALL share one fact id. Code SHALL compare `predicate`, anchor, ordered `roles`, `literals` (with order) and root `time` before merging evidence lists and sources. Near wording and different documents SHALL NOT merge. Incompatible proposals SHALL stay one flagged fact under that id, each preserved with its own evidence in `attributes_json.diagnostics.conflicting_proposals`, never cross-attached to another quote.
 

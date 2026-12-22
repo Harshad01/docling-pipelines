@@ -4,7 +4,7 @@
 """Extracts one document: structure and model proposals, one admission check, then checked records and a card."""
 
 import time
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
@@ -69,14 +69,23 @@ class DocumentExtractor:
         self._class_provider = class_provider
         self._settings = settings
 
-    def extract(self, *, document: DocumentInput) -> DocumentResult:
+    def extract(
+        self,
+        *,
+        document: DocumentInput,
+        on_chunks_attempted: Callable[[int], None] | None = None,
+    ) -> DocumentResult:
         """Extract a document. A failure of any chunk or of the document is on the result, with its outputs."""
         try:
             structure = DocumentStructure.load(document=document)
             fields = self._class_fields(document_type=document.document_type)
         except StructureError as error:
+            if on_chunks_attempted is not None:
+                on_chunks_attempted(len(document.chunks))
             return DocumentResult.failed(reason=str(error), chunks=document.chunks)
         except ClassSchemaError as error:
+            if on_chunks_attempted is not None:
+                on_chunks_attempted(len(document.chunks))
             return DocumentResult.failed(reason=f"schema: {error}", chunks=document.chunks)
 
         result = DocumentResult()
@@ -91,12 +100,15 @@ class DocumentExtractor:
         result.warnings += [*shapes.warnings, *structured.warnings]
 
         contents = {chunk.sequence for chunk in document.chunks if structure.is_table_of_contents(chunk=chunk)}
+        if contents and on_chunks_attempted is not None:
+            on_chunks_attempted(len(contents))
         source = SemanticSource(document=document, structure=structure, fields=fields, ask=self._model.ask)
         with _timed(result=result, stage="extraction"):
             semantic = source.extract(
                 chunks=[chunk for chunk in document.chunks if chunk.sequence not in contents],
                 context_chars=self._settings.context_chars,
                 batch_chars=self._settings.batch_chars,
+                on_chunks_attempted=on_chunks_attempted,
             )
         result.call_counts["extraction"] = semantic.calls
         result.warnings += semantic.warnings

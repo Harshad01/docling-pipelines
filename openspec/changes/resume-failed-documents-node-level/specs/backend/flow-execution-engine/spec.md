@@ -21,6 +21,10 @@ When a flow executes incrementally, the engine SHALL resume a previously failed 
 - **WHEN** a document processed by several branches failed at Node $A$ and Node $B$
 - **THEN** both failed nodes are recorded for the document, and the document is injected at Node $A$ and at Node $B$
 
+#### Scenario: Every document is deferred to one branch
+- **WHEN** every document in a batch is deferred to a node on one branch and the branching operator has no fresh input
+- **THEN** the engine routes no fresh rows to either branch, resumes documents at the target node from its saved branch output, and skips operators on the sibling branch that have no work
+
 #### Scenario: Document without usable stored output falls back to root ingestion
 - **WHEN** a document failed in a previous run but the stored output of the predecessor node is unavailable, the failed node cannot be found in the flow, or the failed node has several inputs
 - **THEN** the document is re-ingested from the root Ingest operator and processed through the entire pipeline

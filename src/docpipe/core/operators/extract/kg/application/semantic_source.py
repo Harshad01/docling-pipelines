@@ -3,7 +3,7 @@
 
 """Open and schema-guided extraction by the model: batching, calls, one smaller recovery and proposals."""
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
 from docpipe.core.operators.extract.kg.application.answer_parsers import ParsedExtraction, parse_extraction
@@ -80,7 +80,14 @@ class SemanticSource:
         """The source name of the proposals: `open_llm` or `schema_llm`."""
         return self._source
 
-    def extract(self, *, chunks: Sequence[SourceChunk], context_chars: int, batch_chars: int) -> SemanticOutcome:
+    def extract(
+        self,
+        *,
+        chunks: Sequence[SourceChunk],
+        context_chars: int,
+        batch_chars: int,
+        on_chunks_attempted: Callable[[int], None] | None = None,
+    ) -> SemanticOutcome:
         """Extract the given chunks, batched by `batch_chars` of chunk text.
 
         Only the given chunks are quoted and shown as context, so a chunk left out never reaches the model.
@@ -95,6 +102,8 @@ class SemanticSource:
                         self._retry_alone(piece=piece)
             elif unanswered:
                 self._retry_in_halves(piece=pieces[0])
+            if on_chunks_attempted is not None:
+                on_chunks_attempted(len(batch))
         self._outcome.calls = self._calls
         return self._outcome
 

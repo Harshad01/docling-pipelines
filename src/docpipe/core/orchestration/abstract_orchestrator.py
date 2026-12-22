@@ -703,7 +703,7 @@ class AbstractOrchestrator(ABC):
         # Update job status from job stats service
         self._refresh_job_status()
 
-        return ExecuteStepResults(data_accesses, tables, internal_metadata)
+        return ExecuteStepResults(data_accesses, tables, internal_metadata, skipped=skip)
 
     def _record_sink_dataset(self, *, namespace: str, name: str, tables: list[pa.Table | None]) -> None:
         """Record what a sink wrote, aggregating row counts when the sink runs once per micro-batch."""
@@ -1052,7 +1052,8 @@ class AbstractOrchestrator(ABC):
         prev_results: ExecuteStepResults,
     ) -> ExecuteStepResults:
         """Resolve branch-specific output table and metadata for a given link_id."""
-        if not isinstance(prev_results.internal_metadata, dict):
+        # A skipped branch has empty input to pass through and no routing metadata.
+        if prev_results.skipped or not isinstance(prev_results.internal_metadata, dict):
             return prev_results
 
         branches = prev_results.internal_metadata.get(Metrics.Internal.BRANCHES)

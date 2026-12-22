@@ -1146,12 +1146,19 @@ Example format: {"customer": {"name": "John Doe", "email": "john@example.com"}, 
 
         # Extraction stage progress fields (transient - removed after aggregation)
         EXTRACTION_STAGE_PROGRESS: Final[str] = "extraction_stage_progress"
+        KG_PROGRESS: Final[str] = "kg_progress"
+        KG_EXTRACTION: Final[str] = "kg_extraction"
+        KG_CHUNKS_TOTAL: Final[str] = "chunks_total"
+        KG_CHUNKS_ATTEMPTED: Final[str] = "chunks_attempted"
+        KG_ACCEPTED_FACTS: Final[str] = "accepted_facts"
 
         # Display field names for UI
         FIELD_PROGRESS: Final[str] = "Progress"
         FIELD_TEXT_EXTRACTED: Final[str] = "Text Extracted"
         FIELD_ENTITIES_EXTRACTED: Final[str] = "Entities Extracted"
         FIELD_DOCS_CLASSIFIED: Final[str] = "Documents Classified"
+        FIELD_CHUNKS_ATTEMPTED: Final[str] = "Chunks Attempted"
+        FIELD_ACCEPTED_FACTS: Final[str] = "Accepted Facts"
 
         # Numeric progress percentage (float 0-100) for programmatic UI consumption
         PROGRESS_PERCENTAGE: Final[str] = "progress_percentage"

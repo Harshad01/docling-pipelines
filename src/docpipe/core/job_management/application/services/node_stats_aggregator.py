@@ -13,7 +13,11 @@ from collections import defaultdict
 
 from docpipe.core.constants.constants import DocpipeConstants, ExecutionStatus, Metrics
 from docpipe.core.constants.operator_constants import OperatorConstants
-from docpipe.core.job_management.application.aggregation import MetadataAggregator, aggregate_batch_node_stats
+from docpipe.core.job_management.application.aggregation import (
+    MetadataAggregator,
+    aggregate_batch_node_stats,
+    apply_kg_progress_to_record,
+)
 from docpipe.core.job_management.domain.models import NodeStats
 from docpipe.core.job_management.domain.ports import JobStatsStore
 
@@ -74,6 +78,7 @@ class NodeStatsAggregator:
             node_id = getattr(record, "id", getattr(record, DocpipeConstants.NODE_ID, None))
             if node_id:
                 self._inject_progress_percentage(record)
+                apply_kg_progress_to_record(record=record)
                 result[node_id] = record
 
         return result
