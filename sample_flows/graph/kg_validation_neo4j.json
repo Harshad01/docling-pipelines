@@ -1,9 +1,11 @@
 {
-  "flow_name": "kg-v2-neo4j-smoke",
-  "description": "Extract one synthetic agreement locally, preserve its document structure, and publish its knowledge graph and document set.",
+  "flow_name": "kg-v2-vector-and-graph-smoke",
+  "description": "Extract one synthetic agreement locally, then branch to the Milvus vector store and Watsonx-backed Neo4j graph store.",
   "global_config": {
     "doc_column": "content",
-    "enable_micro_batching": false
+    "enable_micro_batching": false,
+    "data_storage_type": "local",
+    "enable_failed_doc_resumption": true
   },
   "flow": [
     {
@@ -16,17 +18,20 @@
             "./sample_flows/graph/fixtures/kg_validation"
           ]
         },
-        "include_filter": "html"
+        "include_filter": "html",
+        "max_files": 1
       }
     },
     {
       "type": "extract_operator",
       "name": "extract_content",
       "config": {
+        "doc_format": "doclang",
         "text_extraction": {
-          "provider": "docling_library",
+          "provider": "docling_serve",
           "doc_column": "content",
           "provider_config": {
+            "base_url": "http://localhost:5001",
             "additional_formats": [
               "json"
             ]
@@ -52,21 +57,95 @@
       ]
     },
     {
+      "type": "branching",
+      "name": "branch_vector_and_graph",
+      "config": {
+        "branches": {
+          "vector_branch": {},
+          "graph_branch": {}
+        }
+      },
+      "depends_on": [
+        "chunk_documents"
+      ]
+    },
+    {
+      "type": "embeddings",
+      "name": "generate_embeddings",
+      "config": {
+        "provider": "litellm",
+        "embeddings_column": "embeddings",
+        "provider_config": {
+          "model_id": "openai/nomic-embed-text",
+          "api_base": "http://localhost:11434/v1",
+          "api_key": "${OLLAMA_API_KEY:-ollama}"
+        }
+      },
+      "depends_on": [
+        "branch_vector_and_graph.vector_branch"
+      ]
+    },
+    {
+      "type": "vectordb",
+      "name": "store_vectors",
+      "config": {
+        "provider": "milvus",
+        "doc_id_column": "doc_id_hash",
+        "add_sparse_vector": false,
+        "provider_config": {
+          "collection_name": "kg_v2_validation_retrievable_chunks",
+          "host": "localhost",
+          "port": 19530,
+          "auth_type": "standalone",
+          "database": "default",
+          "batch_size": 100,
+          "index_type": "HNSW",
+          "metric_type": "L2",
+          "index_parameters": {
+            "M": 16,
+            "efConstruction": 256
+          }
+        },
+        "feature_mappings": [
+          {
+            "feature_name": "doc_id_hash",
+            "mapped_column_name": "pk"
+          },
+          {
+            "feature_name": "id",
+            "mapped_column_name": "document_id"
+          },
+          {
+            "feature_name": "content",
+            "mapped_column_name": "text"
+          },
+          {
+            "feature_name": "name",
+            "mapped_column_name": "doc_name"
+          },
+          {
+            "feature_name": "embeddings",
+            "mapped_column_name": "vector_embeddings"
+          }
+        ]
+      },
+      "depends_on": [
+        "generate_embeddings"
+      ]
+    },
+    {
       "type": "kg_extract",
       "name": "extract_knowledge",
       "config": {
         "provider": "watsonx",
         "model_name": "openai/gpt-oss-120b",
         "provider_config": {
-          "url": "${WATSONX_API_BASE_URL}",
-          "api_key": "${WATSONX_API_KEY}",
-          "container_id": "${WATSONX_CONTAINER_ID}",
           "container_kind": "project"
         },
-        "max_output_tokens": 4096
+        "max_output_tokens": 16384
       },
       "depends_on": [
-        "chunk_documents"
+        "branch_vector_and_graph.graph_branch"
       ]
     },
     {
@@ -74,7 +153,7 @@
       "name": "store_graph",
       "config": {
         "provider": "neo4j",
-        "namespace": "kg-v2-neo4j-smoke",
+        "namespace": "kg-v2-vector-and-graph-smoke",
         "provider_config": {
           "uri": "bolt://localhost:7687",
           "username": "neo4j",
@@ -84,7 +163,7 @@
         "embedding_model": "openai/nomic-embed-text",
         "embedding_provider_config": {
           "api_base": "http://localhost:11434/v1",
-          "api_key": "ollama"
+          "api_key": "${OLLAMA_API_KEY:-ollama}"
         },
         "merge_above": 0.88,
         "connection": "default"
@@ -94,15 +173,35 @@
       ]
     },
     {
+      "type": "merge",
+      "name": "join_vector_and_graph",
+      "config": {
+        "merge_type": "columns",
+        "column_option": "inner_join",
+        "input_links": [
+          {
+            "link_name": "store_vectors"
+          },
+          {
+            "link_name": "store_graph"
+          }
+        ]
+      },
+      "depends_on": [
+        "store_vectors",
+        "store_graph"
+      ]
+    },
+    {
       "type": "document_set",
       "name": "store_documents",
       "config": {
-        "document_set_name": "kg-v2-neo4j-smoke",
-        "description": "Synthetic supply agreement for KG v2 UI validation",
+        "document_set_name": "KG v2 Vector and Graph Smoke",
+        "description": "Synthetic supply agreement indexed in Milvus and Neo4j",
         "data_backend": "duckdb"
       },
       "depends_on": [
-        "store_graph"
+        "join_vector_and_graph"
       ]
     }
   ]
