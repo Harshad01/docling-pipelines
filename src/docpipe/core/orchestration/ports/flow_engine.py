@@ -24,7 +24,7 @@ class ExecuteStepResults:
     data accesses, tables, and internal metadata.
     """
 
-    def __init__(self, data_accesses: list, tables: list, internal_metadata: dict[str, Any]):
+    def __init__(self, data_accesses: list, tables: list, internal_metadata: dict[str, Any], *, skipped: bool = False):
         """
         Initialize execution step results.
 
@@ -32,10 +32,12 @@ class ExecuteStepResults:
             data_accesses: List of DataAccess objects for the output data
             tables: List of PyArrow tables containing the processed data
             internal_metadata: Dictionary of internal metrics and metadata
+            skipped: Whether the step passed through empty input without executing
         """
         self.data_accesses = data_accesses
         self.tables = tables
         self.internal_metadata = internal_metadata
+        self.skipped = skipped
 
 
 class FlowEnginePort(ABC):
