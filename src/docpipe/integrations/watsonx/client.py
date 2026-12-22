@@ -228,6 +228,18 @@ class WatsonXClient(BaseLLMClient):
             content = message.get("content", "")
 
             if not content:
+                usage = result.get("usage") or {}
+                completion_details = usage.get("completion_tokens_details") or {}
+                logger.warning(
+                    "WatsonX returned empty chat content: model=%s finish_reason=%s max_tokens=%s "
+                    "prompt_tokens=%s completion_tokens=%s reasoning_tokens=%s",
+                    self.model_name,
+                    choices[0].get("finish_reason"),
+                    payload["max_tokens"],
+                    usage.get("prompt_tokens"),
+                    usage.get("completion_tokens"),
+                    completion_details.get("reasoning_tokens"),
+                )
                 err_msg = "Empty content in WatsonX API response"
                 raise ExternalServiceError(err_msg)
 
