@@ -29,6 +29,7 @@ class VectorSearchTarget:
     acl_field: str | None
     embedding_provider: str
     embedding_model_id: str
+    sparse_field: str | None = None
 
 
 class VectorSearchPort(ABC):
@@ -46,6 +47,7 @@ class VectorSearchPort(ABC):
         limit: int,
         caller: str,
         timeout_seconds: float,
+        query_text: str = "",
     ) -> list[VectorHit]:
         """Return at most ``limit`` hits, best first.
 

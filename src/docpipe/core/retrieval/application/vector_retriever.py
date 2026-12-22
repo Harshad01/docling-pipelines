@@ -117,6 +117,7 @@ class VectorRetriever:
                     limit=limit,
                     caller=caller,
                     timeout_seconds=deadline.remaining(),
+                    query_text=query,
                 )
             except Exception as exc:
                 # Only the type is logged: the message may carry a host, an index name or a credential.

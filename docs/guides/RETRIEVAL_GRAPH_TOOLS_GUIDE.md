@@ -280,7 +280,7 @@ When vector stores are configured alongside document sets, vector hydration of c
    `source_revision`, and `document_set_id`.
 3. The vector store supports document-level access filtering.
 
-Baseline vector search and protected vector hydration are supported on OpenSearch only. Protected Milvus and Weaviate
+Baseline vector search supports OpenSearch and Milvus. Protected vector hydration is supported on OpenSearch only. Protected Milvus and Weaviate
 sets do not support per-document `allowed_users` filtering and remain unavailable for protected vector hydration.
 Vector similarity search is never used as a fallback for unmapped or unverified chunks.
 
