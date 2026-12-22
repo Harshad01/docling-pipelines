@@ -19,6 +19,10 @@ Versioning follows [Semantic Versioning 2.0.0](https://semver.org/).
 - Entity resolution in `graph_store` across the documents of one `namespace`: same normalized name plus embedding similarity of the quoted context (`merge_above`), with no name-only fallback. Assignments do not depend on document arrival order, and flagged facts and conflicting aliases stay visible as diagnostics
 - `graph_store` keeps each fact's full evidence (document, chunk, quote and offsets), reads back only evidence from the caller's visible documents and revisions, and passes every input column through unchanged, including `kg_document_card`
 - Sample flows in `sample_flows/graph/` for a structure-only graph and for entities and facts
+- `kg_extract` operator (Extract) that adds source-backed entities, facts, document-scoped aliases, per-chunk outcomes and a generated card to chunked documents as the typed `kg_*` columns that `graph_store` stores. Facts come from native Docling tables and checkboxes and from the configured model, and share one admission check for names; open extraction is the default, and a classified document type guides it with its class fields
+- Checks in `kg_extract` that run in code only: every quote must be in the chunk that produced it, every number and date must occur by value in its quote, and every role entity must be named there. A fact that fails stays in the output as `flagged` with its reasons; a failed chunk fails its document, so the previous graph revision is kept
+- Flow validation warns when the extract nodes that feed `kg_extract` do not request `json` in `text_extraction.provider_config.additional_formats`
+- Sample flow `sample_flows/operators/kg_extract.json`
 
 ### Changed
 

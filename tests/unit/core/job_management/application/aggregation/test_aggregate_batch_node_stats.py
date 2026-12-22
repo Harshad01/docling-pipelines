@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: The Docling-pipeline Contributors
+# SPDX-License-Identifier: MIT
+
 """
 Unit tests for aggregate_batch_node_stats, the read-side batch aggregation.
 
@@ -432,3 +435,127 @@ class TestClassificationProgress:
         inner = _inner(result)
         assert "Documents Classified" not in inner
         assert "classification_running" not in inner
+
+
+class TestKGExtractProgress:
+    """Chunks Attempted and Accepted Facts fields for KG Extract operators."""
+
+    def test_running_finished_and_pending_batches_aggregate_chunk_and_fact_counts(self):
+        """Running batches contribute kg_progress, completed batches contribute kg_extraction, pending flags queue."""
+        result = _aggregate(
+            [
+                _batch(
+                    0,
+                    ExecutionStatus.COMPLETED,
+                    total_docs=["d1", "d2"],
+                    docs_completed=["d1", "d2"],
+                    node_metadata=_payload(
+                        {
+                            "documents_in_scope": 2,
+                            "processed_docs": 2,
+                            "node_status": "Completed",
+                            "kg_extraction": {
+                                "accepted_facts": 14,
+                                "flagged_facts": 2,
+                                "chunks_extracted": 8,
+                                "chunks_empty": 2,
+                                "chunks_failed": 0,
+                                "calls": {"extraction": 3},
+                                "warnings": ["w1"],
+                            },
+                        },
+                        operator="KG Extract",
+                    ),
+                ),
+                _batch(
+                    1,
+                    ExecutionStatus.RUNNING,
+                    total_docs=["d3", "d4"],
+                    node_metadata=_payload(
+                        {
+                            "documents_in_scope": 2,
+                            "node_status": "Running",
+                            "kg_progress": {
+                                "chunks_total": 12,
+                                "chunks_attempted": 5,
+                                "accepted_facts": 3,
+                            },
+                        },
+                        operator="KG Extract",
+                    ),
+                ),
+                _batch(2, ExecutionStatus.PENDING, total_docs=["d5", "d6"]),
+            ]
+        )
+
+        assert result.node_status == ExecutionStatus.RUNNING.value
+        inner = _inner(result)
+        assert inner["Chunks Attempted"] == "15 of 22 (more in queue)"
+        assert inner["Accepted Facts"] == 17
+        assert "kg_progress" not in inner
+
+    def test_all_completed_batches_render_percentage_and_deep_merge_kg_extraction(self):
+        """Completed KG Extract batches strip kg_progress, render percentage, and sum kg_extraction."""
+        result = _aggregate(
+            [
+                _batch(
+                    0,
+                    ExecutionStatus.COMPLETED,
+                    total_docs=["d1"],
+                    docs_completed=["d1"],
+                    node_metadata=_payload(
+                        {
+                            "documents_in_scope": 1,
+                            "processed_docs": 1,
+                            "node_status": "Completed",
+                            "kg_progress": {"chunks_total": 10, "chunks_attempted": 10, "accepted_facts": 14},
+                            "kg_extraction": {
+                                "accepted_facts": 14,
+                                "flagged_facts": 1,
+                                "chunks_extracted": 8,
+                                "chunks_empty": 2,
+                                "chunks_failed": 0,
+                                "calls": {"extraction": 2},
+                                "warnings": ["w1"],
+                            },
+                        },
+                        operator="KG Extract",
+                    ),
+                ),
+                _batch(
+                    1,
+                    ExecutionStatus.COMPLETED,
+                    total_docs=["d2"],
+                    docs_completed=["d2"],
+                    node_metadata=_payload(
+                        {
+                            "documents_in_scope": 1,
+                            "processed_docs": 1,
+                            "node_status": "Completed",
+                            "kg_progress": {"chunks_total": 10, "chunks_attempted": 10, "accepted_facts": 6},
+                            "kg_extraction": {
+                                "accepted_facts": 6,
+                                "flagged_facts": 2,
+                                "chunks_extracted": 7,
+                                "chunks_empty": 3,
+                                "chunks_failed": 0,
+                                "calls": {"extraction": 2},
+                                "warnings": ["w2"],
+                            },
+                        },
+                        operator="KG Extract",
+                    ),
+                ),
+            ]
+        )
+
+        assert result.node_status == ExecutionStatus.COMPLETED.value
+        inner = _inner(result)
+        assert inner["Chunks Attempted"] == "20 of 20 (100.0%)"
+        assert inner["Accepted Facts"] == 20
+        assert "kg_progress" not in inner
+        assert inner["kg_extraction"]["accepted_facts"] == 20
+        assert inner["kg_extraction"]["flagged_facts"] == 3
+        assert inner["kg_extraction"]["chunks_extracted"] == 15
+        assert inner["kg_extraction"]["calls"] == {"extraction": 4}
+        assert inner["kg_extraction"]["warnings"] == ["w1", "w2"]

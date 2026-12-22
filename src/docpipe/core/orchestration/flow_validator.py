@@ -547,6 +547,7 @@ class FlowValidator:
         self._validate_acl_operator_placement(dag=dag, validate_results=validate_results)
         self._validate_storage_output_operator_placement(dag=dag, validate_results=validate_results)
         self._validate_single_kg_extract(dag=dag, validate_results=validate_results)
+        self._validate_kg_extract_json_production(dag=dag, validate_results=validate_results)
         self._validate_disjoint_operators(dag=dag, validate_results=validate_results)
         self._validate_no_cycles(dag=dag, validate_results=validate_results)
         self._validate_operator_availability(dag=dag, global_config=global_config, validate_results=validate_results)
@@ -1458,6 +1459,61 @@ class FlowValidator:
                 op_def=node,
                 alerts=validate_results.errors,
             )
+
+    @staticmethod
+    def _validate_kg_extract_json_production(*, dag: list, validate_results: ValidateStepResults):
+        """Warn when a path into a kg_extract node does not pass an extract node that requests Docling JSON.
+
+        A declared `content_json` feature does not prove JSON was requested, so the configuration of the extract
+        nodes is read. A path with no extract_operator on it, such as an external chunk producer, cannot be confirmed.
+        """
+        by_id = {node["id"]: node for node in dag}
+        known: dict[str, bool] = {}
+        for node in dag:
+            if node.get(OperatorConstants.Misc.OPERATOR) != OperatorConstants.Operators.KG_EXTRACT:
+                continue
+            if FlowValidator._json_confirmed(node=node, by_id=by_id, visiting=set(), known=known):
+                continue
+            add_validation_alert(
+                message=ValidationMessage(
+                    message=ValidationCodeMessages.KG_EXTRACT_JSON_NOT_CONFIRMED.value,
+                    message_code=ValidationCodeMessages.KG_EXTRACT_JSON_NOT_CONFIRMED.name,
+                ),
+                op_def=node,
+                alerts=validate_results.warnings,
+            )
+
+    @staticmethod
+    def _json_confirmed(*, node: dict, by_id: dict, visiting: set[str], known: dict[str, bool]) -> bool:
+        """Tell whether every path into a node passes an extract node that requests Docling JSON.
+
+        `known` holds the answer for every node already settled, so a node shared by many paths is read once.
+        """
+        is_extract = node.get(OperatorConstants.Misc.OPERATOR) == OperatorConstants.Operators.EXTRACT_OPERATOR
+        if is_extract and FlowValidator._requests_json(extract_node=node):
+            return True
+        if node["id"] in known:
+            return known[node["id"]]
+        if node["id"] in visiting:
+            return False
+        parents = [
+            by_id[edge[DocpipeConstants.NODE_ID_REF]]
+            for edge in node.get(DocpipeConstants.INPUT_EDGES, [])
+            if edge[DocpipeConstants.NODE_ID_REF] in by_id
+        ]
+        visiting = visiting | {node["id"]}
+        known[node["id"]] = bool(parents) and all(
+            FlowValidator._json_confirmed(node=parent, by_id=by_id, visiting=visiting, known=known)
+            for parent in parents
+        )
+        return known[node["id"]]
+
+    @staticmethod
+    def _requests_json(*, extract_node: dict) -> bool:
+        """Tell whether an extract node's configuration requests Docling JSON output."""
+        provider_config = (extract_node.get(OperatorConstants.Config.CONFIG) or {}).get("text_extraction", {})
+        formats = (provider_config.get("provider_config") or {}).get("additional_formats") or []
+        return "json" in formats
 
     @staticmethod
     def _build_graph(*, dag: list) -> dict:

@@ -155,6 +155,47 @@ class TestNodeLevelResumption:
             assert node.failure_count == 2
             assert "simulated failure" in node.error_message
 
+    def test_all_documents_resume_on_one_branch(self, monkeypatch, tmp_path):
+        job_id = str(uuid.uuid4())
+        fail = {"enabled": True}
+        self._patch_noop(monkeypatch=monkeypatch, fail=fail)
+        documents = tmp_path / "documents"
+        documents.mkdir()
+        for index in range(3):
+            (documents / f"doc_{index}.txt").write_text(f"Document {index}")
+        flow_def = _make_flow(docs_path=str(documents), job_id=job_id, max_retry_attempts=3)
+        flow_def["global_config"]["enable_micro_batching"] = True
+        flow_def["flow"][2:2] = [
+            {
+                "type": "branching",
+                "name": "split",
+                "depends_on": ["first_node"],
+                "config": {"branches": {"sibling": {}, "retry": {}}},
+            },
+            {"type": "noop", "name": "sibling_node", "depends_on": ["split.sibling"], "config": {"sleep_sec": 0}},
+        ]
+        flow_def["flow"][-1]["depends_on"] = ["split.retry"]
+        flow_def["flow"].append(
+            {
+                "type": "merge",
+                "name": "join",
+                "depends_on": ["sibling_node", _FAILING_NODE_NAME],
+                "config": {
+                    "merge_type": "columns",
+                    "column_option": "inner_join",
+                    "input_links": [{"link_name": "sibling_node"}, {"link_name": _FAILING_NODE_NAME}],
+                },
+            }
+        )
+
+        with pytest.raises(Exception):  # noqa: B017
+            self._run(flow_def=flow_def, job_id=job_id)
+        assert len(_records(job_id=job_id)) == 3
+
+        fail["enabled"] = False
+        self._run(flow_def=flow_def, job_id=job_id)
+        assert not _records(job_id=job_id)
+
     def test_resumption_disabled_when_flag_is_false(self, monkeypatch):
         job_id = str(uuid.uuid4())
         fail = {"enabled": True}

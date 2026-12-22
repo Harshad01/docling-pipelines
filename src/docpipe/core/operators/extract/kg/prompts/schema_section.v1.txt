@@ -1,0 +1,5 @@
+Document fields
+The user message starts with DOCUMENT TYPE and a FIELDS list for this kind of document. Each field line is - <field name>: <description> (<value type>). The fields show what matters in this kind of document; they are not a limit.
+- When the text states the value of a listed field, write a FACT whose predicate is the field name exactly as listed, and a DETAIL whose key is that field name and whose value is copied exactly as written.
+- A field the text does not state gets no line. Never fill a field from an example, an empty form field or a placeholder.
+- Still write every other fact the chunks state, with your own predicates.

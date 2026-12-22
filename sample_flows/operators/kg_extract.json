@@ -1,0 +1,79 @@
+{
+  "flow_name": "knowledge extraction",
+  "description": "Extract source-backed entities, facts and aliases from chunked documents: Ingest -> Extract (with Docling JSON) -> Chunk -> Knowledge extraction. The kg_extract node adds typed kg_* columns and calls the configured model; a graph_store node after it stores them. Set OLLAMA_API_BASE and OLLAMA_API_KEY for the model endpoint.",
+  "global_config": {
+    "doc_column": "content",
+    "disable_validation": false,
+    "force_ingest": true,
+    "storage": "in-memory",
+    "execute_type": "local"
+  },
+  "flow": [
+    {
+      "name": "ingest",
+      "type": "ingest_source",
+      "config": {
+        "provider": "filesystem",
+        "provider_config": {
+          "paths": [
+            "./tests/fixtures/docling_structure/sources"
+          ]
+        },
+        "include_filter": "pdf,docx"
+      }
+    },
+    {
+      "name": "extract",
+      "type": "extract_operator",
+      "config": {
+        "doc_format": "markdown",
+        "text_extraction": {
+          "provider": "docling_serve",
+          "doc_column": "content",
+          "provider_config": {
+            "base_url": "http://localhost:5001",
+            "additional_formats": [
+              "json"
+            ]
+          }
+        }
+      },
+      "depends_on": [
+        "ingest"
+      ]
+    },
+    {
+      "name": "chunk",
+      "type": "chunker",
+      "config": {
+        "doc_column": "content",
+        "doc_format": "markdown",
+        "chunk_type": "hybrid",
+        "chunk_size": 512,
+        "chunk_overlap": 50
+      },
+      "depends_on": [
+        "extract"
+      ]
+    },
+    {
+      "name": "knowledge",
+      "type": "kg_extract",
+      "config": {
+        "provider": "litellm",
+        "model_name": "openai/granite4:latest",
+        "provider_config": {
+          "api_base": "${OLLAMA_API_BASE}",
+          "api_key": "${OLLAMA_API_KEY}"
+        },
+        "context_chars": 300,
+        "max_output_tokens": 2048,
+        "temperature": 0,
+        "batch_chars": 8000
+      },
+      "depends_on": [
+        "chunk"
+      ]
+    }
+  ]
+}

@@ -167,6 +167,12 @@ class ValidationCodeMessages(StrEnum):
         "A flow supports at most one kg_extract node; use separate flows and named graphs to compare extractors"
     )
 
+    KG_EXTRACT_JSON_NOT_CONFIRMED = (
+        "Native document structure cannot be confirmed for kg_extract: add 'json' to "
+        "text_extraction.provider_config.additional_formats of every extract_operator that supplies its chunks. "
+        "Without it, only chunk text is used and table, form and checkbox facts are not produced"
+    )
+
     # Keyword Count Operator warnings
     KEYWORD_COUNT_AGGREGATE_LIMIT_EXCEEDED = (
         "Flow configures {total} keyword entries across all keyword_count nodes, "
