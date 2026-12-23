@@ -14,11 +14,14 @@ Extraction, the name check, the table-shape check and the document card SHALL as
 - **THEN** the prompts, the schemas and the checks stay the same
 
 ### Requirement: The schema is enforced where the provider can do it
-Each request SHALL carry its schema when the provider accepts one. When the provider rejects a request with a schema but answers the same request without it, extraction SHALL go on without a schema for the rest of the document batch and SHALL warn once for that batch. The prompt SHALL describe the format completely, so that an answer can be read in both cases. An adapter that cannot send a schema SHALL NOT drop it silently.
+Each request SHALL carry its schema when the provider accepts one. The prompt SHALL describe the format completely, so that an answer can also be read without an enforced schema. An adapter that cannot send a schema SHALL NOT drop it silently.
 
 #### Scenario: Provider enforces the schema
 - **WHEN** the provider accepts a schema
 - **THEN** every request carries the schema of its step
+
+### Requirement: A provider without schemas still works
+When the provider rejects a request with a schema, the same request SHALL be sent once without it. When that succeeds and no schema was accepted before, the rest of the document batch SHALL go on without a schema, with one warning. After a schema was accepted, a rejection SHALL concern that one request only.
 
 #### Scenario: Provider rejects the schema
 - **WHEN** the provider rejects a request with a schema and answers the same request without it
@@ -27,6 +30,10 @@ Each request SHALL carry its schema when the provider accepts one. When the prov
 #### Scenario: Provider is down
 - **WHEN** a request fails for another reason, such as a timeout or a server error
 - **THEN** the failure is reported as a provider failure, the request is not repeated without a schema, and the next request carries the schema again
+
+#### Scenario: One rejection after a schema worked
+- **WHEN** the provider accepted a schema before, then rejects one request with a schema and answers it without
+- **THEN** that answer is used, and the next request carries the schema again
 
 #### Scenario: Request is wrong for another reason
 - **WHEN** the provider rejects a request with and without a schema
@@ -42,6 +49,14 @@ An entry with an empty required field SHALL be left out and counted, and all oth
 #### Scenario: Fact without a quote
 - **WHEN** one of ten facts has an empty quote
 - **THEN** nine facts go on to the checks, and the run metadata counts one entry left out
+
+#### Scenario: Participant without a name
+- **WHEN** a participant of a fact has an empty name
+- **THEN** it is counted, and the fact is flagged with `role_reference_malformed` instead of being accepted without it
+
+#### Scenario: Participant without a role
+- **WHEN** a participant has a name but an empty role
+- **THEN** it stays linked under the role `participant`, and every check still applies
 
 #### Scenario: Answer is cut off
 - **WHEN** the answer ends in the middle of an object

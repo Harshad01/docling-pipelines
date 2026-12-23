@@ -189,6 +189,25 @@ class TestMetadata:
             {"admission": "admission"} if port.of_kind("admission") else {}
         )
 
+    def test_a_fact_with_a_nameless_participant_is_never_accepted(self):
+        answer = 'FACT|f1|4|leases|Unit 12 is leased.|"The Lessor leases Unit 12 to the Lessee"\nROLE|f1|lessor|\nNONE|5\nEND\n'
+
+        rows, metadata = run(make_operator(lease_port(extraction=lambda user: answer)), lease_row())
+
+        assert "role_reference_malformed" in rows[0]["kg_facts"][0]["flag_reasons"]
+        assert metadata["kg_extraction"]["entries_left_out"] == 1
+
+    def test_only_the_chunk_that_the_answer_leaves_out_is_asked_again(self):
+        answers = iter(["NONE|4\nEND\n", "NONE|5\nEND\n"])
+        port = lease_port(extraction=lambda user: next(answers))
+
+        rows, _ = run(make_operator(port), lease_row())
+
+        first, second = (call.user for call in port.of_kind("extraction"))
+        assert "<<CHUNK 4>>" in first and "<<CHUNK 5>>" in first
+        assert "<<CHUNK 4>>" not in second and "<<CHUNK 5>>" in second
+        assert [chunk["status"] for chunk in rows[0]["kg_chunk_status"]] == ["empty", "empty"]
+
     def test_an_incomplete_entry_is_counted_and_the_others_are_kept(self):
         answer = (
             'FACT|f1|4|rent|Unit 12 costs EUR 1,200.|"Unit 12 to the Lessee for EUR 1,200"\n'
@@ -381,6 +400,15 @@ class TestAliases:
         assert [alias["flag_reasons"] for alias in aliases] == [["alias_conflict"], ["alias_conflict"]]
         assert [alias["disposition"] for alias in aliases] == ["flagged", "flagged"]
         assert metadata["kg_extraction"]["alias_conflicts"] == 2
+
+    def test_an_alias_of_a_thing_the_answer_does_not_list_is_kept_and_flagged(self):
+        answer = 'ALIAS|e1|4|Lessor|Acme Corp|"Acme Corp ("Lessor")"\nNONE|4\nNONE|5\nEND\n'
+        port = lease_port(extraction=lambda user: answer, admission=decide_names(Lessor="DROP|label"))
+
+        rows, _ = run(make_operator(port), lease_row())
+
+        (alias,) = rows[0]["kg_aliases"]
+        assert (alias["entity_id"], alias["flag_reasons"]) == (None, ["alias_unproved"])
 
     def test_an_alias_whose_quote_lacks_the_full_name_is_flagged(self):
         answer = (

@@ -20,6 +20,8 @@ from docpipe.core.operators.extract.kg.application.answer_json import (
 from docpipe.core.operators.extract.kg.application.answer_schemas import DROP_REASONS, SHAPE_CONTINUES, SHAPES
 from docpipe.core.operators.graph.domain.identity import normalize_name
 
+_UNNAMED_ROLE = "participant"
+
 
 @dataclass(frozen=True)
 class ParsedEntity:
@@ -55,7 +57,7 @@ class ParsedParty:
 
 @dataclass(frozen=True)
 class ParsedFact:
-    """A fact with its participants as (role, ref) and its values as (key, value)."""
+    """A fact with its participants as (role, ref) and its values as (key, value). An empty ref names nothing."""
 
     chunk: int
     predicate: str
@@ -143,25 +145,28 @@ def _add_facts(*, entry: dict[str, Any], chunk: int, parsed: ParsedExtraction) -
             parsed.left_out += 1
             continue
         participants = _pairs(entry=item, key="participants", first="role", second="name")
+        values = _pairs(entry=item, key="values", first="key", second="value")
+        details = [(name, value) for name, value in values if name and value]
+        parsed.left_out += len(values) - len(details) + sum(not name for _, name in participants)
         parsed.facts.append(
             ParsedFact(
                 chunk=chunk,
                 predicate=predicate,
                 statement=statement,
                 quote=quote,
-                roles=[(role, normalize_name(name)) for role, name in participants],
-                details=_pairs(entry=item, key="values", first="key", second="value"),
+                # A participant without a name keeps its place with an empty reference, so the fact is flagged for it.
+                roles=[(role or _UNNAMED_ROLE, normalize_name(name)) for role, name in participants],
+                details=details,
                 time=text_of(entry=item, key="time") or None,
             )
         )
 
 
 def _pairs(*, entry: dict[str, Any], key: str, first: str, second: str) -> list[tuple[str, str]]:
-    """Return the complete pairs of a nested list."""
-    pairs = [
+    """Return the two fields of each entry of a nested list. A missing field is empty."""
+    return [
         (text_of(entry=item, key=first), text_of(entry=item, key=second)) for item in entries_of(entry=entry, key=key)
     ]
-    return [(left, right) for left, right in pairs if left and right]
 
 
 @dataclass(frozen=True)

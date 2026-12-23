@@ -24,15 +24,23 @@ class HttpError(Exception):
 
 
 class Provider(LLMInferencePort):
-    """Fails with `with_schema` when a request holds a schema and with `without_schema` when it holds none."""
+    """Fails with `with_schema` when a request holds a schema and with `without_schema` when it holds none.
 
-    def __init__(self, *, with_schema: int | None = None, without_schema: int | None = None) -> None:
+    LiteLLM errors arrive wrapped, watsonx errors carry the status themselves.
+    """
+
+    def __init__(
+        self, *, with_schema: int | None = None, without_schema: int | None = None, wraps: bool = True
+    ) -> None:
+        self.wraps = wraps
         self.failures = {True: with_schema, False: without_schema}
         self.formats: list[dict | None] = []
 
     def chat(self, *, messages, **kwargs):
         self.formats.append(kwargs.get("response_format"))
         status = self.failures["response_format" in kwargs]
+        if status and not self.wraps:
+            raise ExternalServiceError("rejected", status_code=status)
         if status:
             raise ExternalServiceError("wrapped by the adapter") from HttpError(status)
         return "answer"
@@ -65,9 +73,10 @@ def test_the_schema_is_part_of_every_request(warnings):
     assert warnings == []
 
 
+@pytest.mark.parametrize("wraps", [True, False])
 @pytest.mark.parametrize("status", [400, 422])
-def test_a_provider_that_rejects_the_schema_is_asked_without_it_from_then_on(status, warnings):
-    provider = Provider(with_schema=status)
+def test_a_provider_that_rejects_the_schema_is_asked_without_it_from_then_on(status, wraps, warnings):
+    provider = Provider(with_schema=status, wraps=wraps)
     caller = caller_of(provider)
 
     assert [ask(caller), ask(caller)] == ["answer", "answer"]
@@ -89,10 +98,26 @@ def test_a_request_that_fails_either_way_is_an_error_and_the_schema_stays(warnin
 @pytest.mark.parametrize("status", [429, 500, 503])
 def test_a_provider_that_is_down_is_not_asked_again_without_the_schema(status):
     provider = Provider(with_schema=status)
+    caller = caller_of(provider)
 
-    with pytest.raises(ExternalServiceError):
-        ask(caller_of(provider))
-    assert provider.formats == [CARD_FORMAT]
+    for _ in range(2):
+        with pytest.raises(ExternalServiceError):
+            ask(caller)
+    assert provider.formats == [CARD_FORMAT, CARD_FORMAT]
+
+
+def test_one_rejected_request_does_not_turn_off_a_schema_that_worked_before(warnings):
+    provider = Provider()
+    caller = caller_of(provider)
+    ask(caller)
+
+    provider.failures[True] = 400
+    assert ask(caller) == "answer"
+    provider.failures[True] = None
+    ask(caller)
+
+    assert provider.formats == [CARD_FORMAT, CARD_FORMAT, None, CARD_FORMAT]
+    assert warnings == []
 
 
 def objects_in(schema: dict) -> list[dict]:

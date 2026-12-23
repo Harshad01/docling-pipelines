@@ -25,17 +25,17 @@ def read_entries(*, text: str, key: str) -> list[dict[str, Any]]:
     if not isinstance(entries, list):
         msg = f"Answer has no {key} list"
         raise ResponseError(msg)
-    return [entry for entry in entries if isinstance(entry, dict)]
+    return _as_objects(entries)
 
 
 def read_object(*, text: str) -> dict[str, Any]:
-    """Return the JSON object of an answer. Text before and after it, such as a code fence, is ignored.
+    """Return the first JSON object of an answer. Text before and after it, such as a code fence, is ignored.
 
     Raises:
         ResponseError: When there is no complete object, for example because the answer was cut off.
     """
     try:
-        found = json.loads(text[text.find("{") : text.rfind("}") + 1], strict=False)
+        found, _ = json.JSONDecoder(strict=False).raw_decode(text[text.find("{") :])
     except ValueError:
         msg = "Answer is no complete JSON object, so it was probably cut off"
         raise ResponseError(msg) from None
@@ -54,6 +54,11 @@ def text_of(*, entry: dict[str, Any], key: str) -> str:
 
 
 def entries_of(*, entry: dict[str, Any], key: str) -> list[dict[str, Any]]:
-    """Return the objects of a nested list, or an empty list when there are none."""
+    """Return the entries of a nested list, or an empty list when there is none."""
     value = entry.get(key)
-    return [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []
+    return _as_objects(value) if isinstance(value, list) else []
+
+
+def _as_objects(entries: list[Any]) -> list[dict[str, Any]]:
+    """Replace each entry that is no object by an empty one, so the caller counts it like any incomplete entry."""
+    return [entry if isinstance(entry, dict) else {} for entry in entries]

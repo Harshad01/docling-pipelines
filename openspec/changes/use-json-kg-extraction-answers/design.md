@@ -28,14 +28,14 @@ In a fact, `quote` comes first. The model then picks its support before it write
 
 `ModelCaller` sends `response_format` with each request. When the provider rejects the request (HTTP 400 or 422), the same request is sent once without the schema:
 
-- If that succeeds, the answer is used, one warning is logged, and no schema is sent for the rest of the batch.
+- If that succeeds, the answer is used. When no schema was accepted before, one warning is logged and no schema is sent for the rest of the batch. When one was, the rejection concerns this request only.
 - If it also fails, the request itself was wrong. The error goes up as before and the schema stays on.
 
 Other errors, such as a timeout or a server error, are not repeated here. The adapters already retry them. There is no list of providers or models that support schemas, because such a list goes stale.
 
 ### Each entry is read on its own
 
-An entry without a required field is left out and counted in `entries_left_out`. A chunk that is missing from the answer, or whose facts are all unusable, counts as unanswered and is asked again. It never becomes `empty`. An answer that is no complete object is malformed and follows the existing single retry on a smaller piece.
+An entry without a required field is left out and counted in `entries_left_out`. A participant without a name is counted too, but its fact stays and is flagged, so nobody takes it for a complete fact. A participant with a name and no role stays linked under the neutral role `participant`. In the recordings the names in such entries were right. A chunk that is missing from the answer, or whose facts are all unusable, counts as unanswered and is asked again. It never becomes `empty`. An answer that is no complete object is malformed and follows the existing single retry on a smaller piece.
 
 The name check stays strict: every candidate must be decided exactly once, because a missing decision has no safe default.
 

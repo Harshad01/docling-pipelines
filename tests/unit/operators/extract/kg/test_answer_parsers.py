@@ -60,7 +60,7 @@ def test_extraction_answer_maps_every_entry():
     assert (parsed.none_chunks, parsed.unanswered, parsed.left_out) == ({5}, set(), 0)
 
 
-@pytest.mark.parametrize("wrapped", ["```json\n{}\n```", "Here are the facts:\n{}", "{}\nDone."])
+@pytest.mark.parametrize("wrapped", ["```json\n{}\n```", "Here are the facts:\n{}", "{}\nDone {end}."])
 def test_text_around_the_object_is_ignored(wrapped):
     text = wrapped.replace("{}", answer({"chunk": 1, "facts": [fact()]}))
 
@@ -82,6 +82,41 @@ def test_a_fact_without_a_required_field_is_left_out_on_its_own(missing, value):
 
     assert len(parsed.facts) == 1
     assert (parsed.left_out, parsed.unanswered) == (1, set())
+
+
+@pytest.mark.parametrize("participant", [{"role": "payer", "name": ""}, "Acme", {}])
+def test_a_participant_without_a_name_is_counted_and_keeps_its_place_without_a_reference(participant):
+    text = answer({"chunk": 1, "facts": [fact(participants=[{"role": "payee", "name": "Beta"}, participant])]})
+
+    parsed = parse_extraction(text=text, chunks=[1])
+
+    assert [ref for _, ref in parsed.facts[0].roles] == ["beta", ""]
+    assert parsed.left_out == 1
+
+
+def test_a_participant_without_a_role_stays_linked_under_a_neutral_role():
+    text = answer({"chunk": 1, "facts": [fact(participants=[{"role": "", "name": "Acme"}])]})
+
+    parsed = parse_extraction(text=text, chunks=[1])
+
+    assert (parsed.facts[0].roles, parsed.left_out) == ([("participant", "acme")], 0)
+
+
+@pytest.mark.parametrize("value", [{"key": "rent", "value": ""}, {"key": "", "value": "5"}, "5"])
+def test_an_incomplete_value_is_left_out_and_counted(value):
+    text = answer({"chunk": 1, "facts": [fact(values=[value, {"key": "rent", "value": "5"}])]})
+
+    parsed = parse_extraction(text=text, chunks=[1])
+
+    assert (parsed.facts[0].details, parsed.left_out) == ([("rent", "5")], 1)
+
+
+def test_entries_that_are_no_objects_are_counted():
+    text = json.dumps({"chunks": ["x", {"chunk": 1, "entities": ["Acme"], "facts": [fact(), "x"]}]})
+
+    parsed = parse_extraction(text=text, chunks=[1])
+
+    assert (len(parsed.facts), parsed.left_out) == (1, 3)
 
 
 def test_incomplete_names_are_left_out_on_their_own():

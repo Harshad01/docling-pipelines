@@ -175,7 +175,7 @@ The Arrow types are defined once, in `docpipe.core.operators.graph.domain.arrow_
 | `quote_joins_row_parts` | The quote holds the end of one table row and the start of the next, so its values and names can belong to different rows |
 | `role_order_unsupported` | The first role entity is not the first one the quote names, or the statement names the entities in another order than the quote. Both can mean swapped roles |
 | `unresolved_role` | A participant is a pronoun or an empty field, its name was not found in the text, or one answer uses the name for two things; its words stay a literal |
-| `role_reference_malformed` | A role names a thing that the answer did not list as an entity |
+| `role_reference_malformed` | A participant has no name, or the answer did not list it as an entity |
 | `admission_failed` | The admission batch of a name failed |
 | `schema_violation` | A key is not a class field, a value is outside the field's closed options, or a fact about a closed-choice field has no value |
 | `conflicting_proposals` | One statement was proposed with incompatible content |
