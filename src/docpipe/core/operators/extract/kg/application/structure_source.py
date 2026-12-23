@@ -124,7 +124,7 @@ def _propose_table(
     Identical rows require one span per row. Cell fallback keeps only values that can be assigned to one remaining row.
     """
     label_value = verdict == SHAPE_LABEL_VALUE
-    headers = _column_headers(table=header_table or table)
+    headers = column_headers(table=header_table or table)
     holders = [texts[sequence] for sequence in table.chunks if sequence in texts]
     rows = _rows(table=table, include_header_rows=label_value)
     unplaced = Counter(_cell_texts(row=row) for row in rows)
@@ -195,7 +195,7 @@ def _rows(*, table: TableInfo, include_header_rows: bool) -> list[_Row]:
     ]
 
 
-def _column_headers(*, table: TableInfo) -> dict[int, list[str]]:
+def column_headers(*, table: TableInfo) -> dict[int, list[str]]:
     """Return the header texts above each column of a table, outermost first."""
     headers: dict[int, list[tuple[int, str]]] = defaultdict(list)
     for cell in table.cells:

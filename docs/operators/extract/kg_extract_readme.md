@@ -170,6 +170,7 @@ The Arrow types are defined once, in `docpipe.core.operators.graph.domain.arrow_
 | `value_not_in_quote` | A number or date of the fact is not in one of its quotes |
 | `value_uncheckable` | A value cannot be compared, such as a scale word or an ambiguous format |
 | `role_not_in_quote` | A participant is not named in the quote, and the quote could not be extended to one clear place that names it |
+| `quote_joins_row_parts` | The quote holds the end of one table row and the start of the next, so its values and names can belong to different rows |
 | `role_order_unsupported` | The first role entity is not the first one the quote names, or the statement names the entities in another order than the quote. Both can mean swapped roles |
 | `unresolved_role` | A participant is a pronoun or an empty field, or its name was not found in the text; its words stay a literal |
 | `role_reference_malformed` | A role names an id the answer never declared |

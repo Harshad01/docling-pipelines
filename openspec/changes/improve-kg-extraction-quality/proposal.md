@@ -17,6 +17,7 @@ Accepting everything would be wrong. Of seven rejected tax numbers one was given
 - When a quote holds every value of a fact but not the name, code extends it to its own table row, sentence or form block. It does so only when exactly one such place names what the fact is about.
 - In a form, code follows the column on the page, so the text of the column beside it never counts.
 - A participant that is a description stays in the fact as words, without a link to an entity. Pronouns and empty fields still flag the fact.
+- A quote that joins the end of one table row with the start of the next supports nothing.
 - Only real currency codes count as currency, a percent sign always means percent, and a word of the sentence is no longer read as a unit.
 
 No model call is added and no prompt changes.

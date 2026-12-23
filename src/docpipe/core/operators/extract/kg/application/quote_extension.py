@@ -11,6 +11,7 @@ from typing import Any
 
 from docpipe.core.operators.extract.kg.application.document_structure import DocumentStructure
 from docpipe.core.operators.extract.kg.application.entities import position_of
+from docpipe.core.operators.extract.kg.application.structure_source import column_headers
 from docpipe.core.operators.extract.kg.application.text_matching import collapse_spaces, locate_all
 from docpipe.core.operators.extract.kg.domain.models import SOURCE_STRUCTURE, FactClaim
 from docpipe.core.operators.graph.domain.models import Evidence, SourceChunk
@@ -78,6 +79,11 @@ class QuoteExtender:
             if claim.source == SOURCE_STRUCTURE and claim.evidence.located:
                 span = claim.evidence.quote_start, claim.evidence.quote_end
                 self._rows[claim.chunk_sequence_number].setdefault(span, set()).update(key for key, _ in claim.literals)
+        self._columns: dict[int, list[list[str]]] = defaultdict(list)
+        for table in structure.tables():
+            names = [texts[-1] for _, texts in sorted(column_headers(table=table).items())]
+            for sequence in table.chunks:
+                self._columns[sequence].append([name for name in names if names.count(name) == 1])
 
     def extend(
         self,
@@ -114,6 +120,21 @@ class QuoteExtender:
                 start, end = found.pop()
                 return replace(evidence, quote=chunk.text[start:end], quote_start=start, quote_end=end)
         return evidence
+
+    def joins_row_parts(self, *, evidence: Evidence) -> bool:
+        """Tell whether a quote holds parts of several table rows and no complete one."""
+        if not evidence.located:
+            return False
+        start, end = evidence.quote_start, evidence.quote_end
+        touched = [row for row in self._rows[evidence.chunk_sequence_number] if row[0] < end and start < row[1]]
+        if any(start <= row[0] and row[1] <= end for row in touched):
+            return False
+        # A row that is cut by the end of a chunk has no known place, but its columns still start over.
+        chunk = self._chunks[evidence.chunk_sequence_number]
+        return len(touched) > 1 or any(
+            _columns_start_over(quote=evidence.quote, text=chunk.text, columns=columns)
+            for columns in self._columns[chunk.sequence]
+        )
 
     def _row_places(self, *, chunk: SourceChunk, quote: Span, statement: str) -> Iterator[_Place]:
         """Yield the table row that holds the quote, unless the statement names a column that the quote leaves out."""
@@ -189,6 +210,25 @@ class QuoteExtender:
             return found
         # One element without a position could stand in any column, so no position of the chunk can be trusted.
         return [replace(element, box=None) for element in found]
+
+
+def _columns_start_over(*, quote: str, text: str, columns: list[str]) -> bool:
+    """Tell whether the "column = value" cells of a quote pass from one row to the next without a complete row."""
+    written = [column for column in columns if _cell_starts(text=text, column=column)]
+    cells = sorted(
+        (start, at) for at, column in enumerate(written) for start in _cell_starts(text=quote, column=column)
+    )
+    rows: list[list[int]] = []
+    for _, column in cells:
+        if not rows or column <= rows[-1][-1]:
+            rows.append([])
+        rows[-1].append(column)
+    # A row between two others is complete even when some of its cells are empty.
+    return len(rows) == 2 and not any(row[0] == 0 and row[-1] == len(written) - 1 for row in rows)
+
+
+def _cell_starts(*, text: str, column: str) -> list[int]:
+    return [match.start() for match in re.finditer(rf"(?<!\w){re.escape(column)}\s*=", text)]
 
 
 def _cuts_a_word(*, text: str, at: int) -> bool:

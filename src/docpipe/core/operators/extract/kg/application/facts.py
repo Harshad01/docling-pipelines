@@ -31,6 +31,7 @@ from docpipe.core.operators.extract.kg.domain.models import (
     ANCHOR_DOCUMENT,
     ANCHOR_ENTITY,
     SOURCE_SCHEMA,
+    SOURCE_STRUCTURE,
     ClassField,
     FactClaim,
 )
@@ -43,6 +44,7 @@ REASON_ROLE_ORDER = "role_order_unsupported"
 REASON_UNRESOLVED_ROLE = "unresolved_role"
 REASON_ROLE_MALFORMED = "role_reference_malformed"
 REASON_SCHEMA_VIOLATION = "schema_violation"
+REASON_ROW_PARTS = "quote_joins_row_parts"
 REASON_CONFLICTING = "conflicting_proposals"
 # A product description or an amount says what takes part. A pronoun or an empty field does not.
 _DROPS_THAT_STAY_WORDS = ("label", "value")
@@ -157,6 +159,8 @@ def _resolve(
             flags.append(REASON_UNRESOLVED_ROLE)
     if claim.source == SOURCE_SCHEMA and fields:
         flags += _schema_problems(claim=claim, fields=fields)
+    if claim.source != SOURCE_STRUCTURE and extender.joins_row_parts(evidence=claim.evidence):
+        flags.append(REASON_ROW_PARTS)
     anchor = (ANCHOR_ENTITY, roles[0][1]) if roles else (ANCHOR_DOCUMENT, document_id)
     proposal = _Proposal(claim, tuple(roles), tuple(literals), tuple(rejected), (), anchor)
     participants = list(dict.fromkeys(participants))

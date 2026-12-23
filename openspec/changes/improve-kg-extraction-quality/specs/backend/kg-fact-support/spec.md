@@ -44,6 +44,21 @@ A quote SHALL be extended only when it already holds every number and date of th
 - **WHEN** the product is called `60 Inch Table` and the quote is `Qty = 2,00`
 - **THEN** the missing 60 does not prevent the extension to the row, and 60 does not support a quantity of 60 either
 
+### Requirement: Parts of two table rows are no support
+A fact proposed by a model SHALL be flagged with `quote_joins_row_parts` when its quote holds parts of two or more table rows and none of them completely. A quote that holds at least one complete row SHALL NOT be flagged for this reason. Rows that are cut by the end of a chunk SHALL be told apart by their column names, which start over with each row.
+
+#### Scenario: End of one row and start of the next
+- **WHEN** a quote runs from the quantity of row 6 to the description of row 7, and the fact gives that quantity to the product of row 7
+- **THEN** the fact is flagged with `quote_joins_row_parts`
+
+#### Scenario: Row cut by the end of a chunk
+- **WHEN** a chunk begins in the middle of a row, and a quote runs from that row into the next one
+- **THEN** the fact is flagged with `quote_joins_row_parts`
+
+#### Scenario: Complete rows
+- **WHEN** a quote holds two complete rows of a table
+- **THEN** it is checked like any other quote
+
 ### Requirement: The number of a table row is no amount
 In a quote, a number that labels a table row, as in `3., Qty = 1,00`, SHALL support only a number that is written with the same digits. It SHALL NOT support an amount of the same value.
 

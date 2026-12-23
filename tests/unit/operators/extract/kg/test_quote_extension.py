@@ -167,6 +167,56 @@ class TestTableRow:
 
         assert "role_not_in_quote" in fact["flag_reasons"]
 
+    @pytest.mark.parametrize(
+        ("quote", "reasons"),
+        [
+            ("Qty = 2,00. 1., Net price = 27,00. 2., Description = Oak Table", ["quote_joins_row_parts"]),
+            (f"{ROWS[0]}. 2., Description = Oak Table", []),
+        ],
+        ids=["parts of two rows", "one complete row"],
+    )
+    def test_the_end_of_one_row_and_the_start_of_the_next_support_nothing(self, quote, reasons):
+        fact = check(
+            chunk=table_chunk(*ROWS),
+            statement="Oak Table has net price 27,00.",
+            quote=quote,
+            about="Oak Table",
+            words={"Oak Table": "label"},
+            rows=ROWS,
+        )
+
+        assert fact["flag_reasons"] == reasons
+
+    @pytest.mark.parametrize(
+        ("quote", "reasons"),
+        [
+            ("Qty = 2,00. 1., Net price = 27,00. 2., Description = Oak Table", ["quote_joins_row_parts"]),
+            ("2., Description = Oak Table. 2., Qty = 5,00", []),
+        ],
+        ids=["two rows", "one row"],
+    )
+    def test_rows_cut_by_the_end_of_a_chunk_are_told_apart_by_their_columns(self, quote, reasons):
+        header = {"column_header": True, "start_row": 0}
+        cells = [
+            {**header, "text": name, "start_col": at, "end_col": at + 1}
+            for at, (name, _) in enumerate(COLUMNS, start=1)
+        ]
+        structure = {
+            "elements": [{"ref": "#/tables/0", "label": "table"}],
+            "tables": [{"ref": "#/tables/0", "num_rows": 3, "cells": cells}],
+        }
+        text = "Qty = 2,00. 1., Net price = 27,00. 2., Description = Oak Table. 2., Qty = 5,00"
+
+        fact = check(
+            chunk=SourceChunk(0, text, 0, (), structure),
+            statement="Oak Table is listed.",
+            quote=quote,
+            about="Oak Table",
+            words={"Oak Table": "label"},
+        )
+
+        assert fact["flag_reasons"] == reasons
+
 
 class TestFormBlock:
     PARTIES = ("Palmer Ltd", "Rios Group")
