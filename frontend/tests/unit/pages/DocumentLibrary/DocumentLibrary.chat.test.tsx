@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Routes, Route, useNavigate } from 'react-router-dom';
 import { http, HttpResponse } from 'msw';
@@ -495,5 +495,95 @@ describe('DocumentLibrary Chat', () => {
     });
     expect(await screen.findByText('Sign in required')).toBeInTheDocument();
     expect(screen.queryByText('Bob question')).not.toBeInTheDocument();
+  });
+
+  it('sends on Enter, inserts newline on Shift+Enter, ignores Enter while IME composing, and keeps question plain text', async () => {
+    const user = userEvent.setup();
+    setupLibraryHandlers();
+    const sentQueries: string[] = [];
+
+    server.use(
+      http.post('/api/retrieval/agent/search', async ({ request }) => {
+        const body = (await request.json()) as { query: string };
+        sentQueries.push(body.query);
+        return HttpResponse.json({ query_id: `q-${sentQueries.length}`, status: 'pending' }, { status: 202 });
+      }),
+      http.get('/api/retrieval/agent/search/result/:queryId', ({ params }) =>
+        HttpResponse.json(agentGraphOnlyFixture({ generated_text: `Reply ${String(params.queryId)}` }))
+      )
+    );
+
+    renderLibrary();
+    await openChatTab(user);
+
+    const composer = screen.getByRole('textbox', { name: /Ask a question/i });
+
+    await user.type(composer, '**plain** [[doc:raw]');
+    // IME composition Enter must not submit.
+    fireEvent.keyDown(composer, { key: 'Enter', isComposing: true });
+    expect(sentQueries).toHaveLength(0);
+
+    // Shift+Enter inserts a newline without submitting.
+    await user.keyboard('{Shift>}{Enter}{/Shift}line two');
+    expect(sentQueries).toHaveLength(0);
+
+    // Plain Enter submits.
+    await user.keyboard('{Enter}');
+    expect(await screen.findByText('Reply q-1')).toBeInTheDocument();
+    expect(sentQueries).toEqual(['**plain** [doc:raw]\nline two']);
+    expect(screen.getByText(/\*\*plain\*\* \[doc:raw\]/)).toBeInTheDocument();
+    expect(screen.getByText('Question')).toBeInTheDocument();
+    expect(screen.getByText('Answer')).toBeInTheDocument();
+  });
+
+  it('scrolls to bottom when at end and preserves scroll position when scrolled up', async () => {
+    const user = userEvent.setup();
+    setupLibraryHandlers();
+    let resolveAnswer: ((value: Response) => void) | null = null;
+    let call = 0;
+
+    server.use(
+      http.post('/api/retrieval/agent/search', () => {
+        call += 1;
+        return HttpResponse.json({ query_id: `q-scroll-${call}`, status: 'pending' }, { status: 202 });
+      }),
+      http.get('/api/retrieval/agent/search/result/q-scroll-1', () =>
+        HttpResponse.json(agentGraphOnlyFixture({ generated_text: 'First answer' }))
+      ),
+      http.get('/api/retrieval/agent/search/result/q-scroll-2', () =>
+        new Promise<Response>((resolve) => { resolveAnswer = resolve; })
+      )
+    );
+
+    const { container } = renderLibrary();
+    await openChatTab(user);
+
+    const composer = screen.getByRole('textbox', { name: /Ask a question/i });
+    const sendButton = screen.getByRole('button', { name: 'Send' });
+
+    await user.type(composer, 'First');
+    await user.click(sendButton);
+    expect(await screen.findByText('First answer')).toBeInTheDocument();
+
+    const transcriptList = container.querySelector('ol');
+    const scrollArea = transcriptList?.parentElement?.parentElement;
+    expect(scrollArea).not.toBeNull();
+
+    Object.defineProperty(scrollArea!, 'scrollHeight', { value: 1200, configurable: true });
+    Object.defineProperty(scrollArea!, 'clientHeight', { value: 400, configurable: true });
+
+    await user.type(composer, 'Second');
+    await user.click(sendButton);
+    await waitFor(() => { expect(resolveAnswer).not.toBeNull(); });
+
+    // Reader scrolls up before the second answer arrives.
+    scrollArea!.scrollTop = 120;
+    fireEvent.scroll(scrollArea!);
+
+    act(() => {
+      resolveAnswer?.(HttpResponse.json(agentGraphOnlyFixture({ generated_text: 'Second answer' })));
+    });
+    expect(await screen.findByText('Second answer')).toBeInTheDocument();
+    expect(scrollArea!.scrollTop).toBe(120);
   });
 });
