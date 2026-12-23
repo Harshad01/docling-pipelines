@@ -52,7 +52,7 @@ def tools(
 ) -> dict[str, AgentTool]:
     resolver = resolver or FakeResolver(derivative(vector_store(), protected=True))
     tables = library(store=store, resolver=resolver)
-    cards = library_cards(store=store, tables=tables, max_result_chars=max_result_chars) if with_cards else None
+    cards = library_cards(store=store, tables=tables) if with_cards else None
     built = BaselineTools.build(
         retriever=fake_retriever(resolver=resolver), request=REQUEST, tables=tables, cards=cards
     )
@@ -88,35 +88,10 @@ class TestTools:
     def test_describe_library_shows_the_kinds_next_to_the_curated_fields(self, store):
         outcome = tools(store)["describe_library"].run(raw_arguments={}, deadline=CallDeadline.start())
 
-        document_set = outcome.items[1]
-        assert {"purpose", "summary", "document_count"} <= document_set.keys()
-        assert document_set["kinds"] == [{"kind": "Invoice", "documents": 1}, {"kind": "Lease", "documents": 1}]
+        _, document_set, kinds = outcome.items
+        assert (document_set["purpose"], document_set["summary"], document_set["document_count"]) == (None, None, 2)
+        assert kinds["kinds"] == [{"kind": "Invoice", "documents": 1}, {"kind": "Lease", "documents": 1}]
         assert (outcome.incomplete, outcome.notes) == (False, (GENERATED_NOTE,))
-
-    def test_kinds_leave_room_for_what_is_listed_after_the_sets(self):
-        store, sets = FakeTableStore(), [f"set-{index}" for index in range(10)]
-        for set_id in sets:
-            for index in range(20):
-                store.put(f"{set_id}-{index}", set_id=set_id, card={"kind": f"{index:02} {'x' * 70}"})
-        resolver = FakeResolver(*(derivative(vector_store(), set_id=key) for key in sets))
-        plain, with_kinds = (
-            tools(store, resolver=resolver, with_cards=cards)["describe_library"].run(
-                raw_arguments={}, deadline=CallDeadline.start()
-            )
-            for cards in (False, True)
-        )
-
-        free = 8_000 - len(plain.to_json())
-        assert len(with_kinds.to_json()) < 8_000 - free // 3
-        assert all(item["kinds"] and len(item["kinds"]) + item["kinds_left_out"] == 20 for item in with_kinds.items[1:])
-
-    def test_kinds_are_left_out_when_the_other_fields_leave_no_room(self, store):
-        offered = tools(store, max_result_chars=900)
-
-        outcome = offered["describe_library"].run(raw_arguments={}, deadline=CallDeadline.start())
-
-        assert "kinds" not in outcome.items[1] and outcome.items[1]["document_count"] == 2
-        assert (outcome.reasons, outcome.notes) == (("output_limit",), ())
 
     def test_a_document_revoked_after_the_overview_is_not_listed(self, store):
         offered = tools(store)
@@ -132,7 +107,7 @@ class TestTools:
 
         outcome = tools(store)["describe_library"].run(raw_arguments={}, deadline=CallDeadline.start())
 
-        assert (outcome.items[1]["document_count"], outcome.items[1]["kinds"]) == (2, None)
+        assert (outcome.items[1]["document_count"], outcome.items[2]["kinds"]) == (2, None)
         assert outcome.reasons == ("unavailable",)
 
     def test_a_store_without_cards_offers_neither_kinds_nor_the_list(self, store):
@@ -141,7 +116,7 @@ class TestTools:
         outcome = offered["describe_library"].run(raw_arguments={}, deadline=CallDeadline.start())
 
         assert "list_documents" not in offered and "list_tables" in offered
-        assert "kinds" not in outcome.items[1]
+        assert len(outcome.items) == 2
 
     def test_the_guide_describes_exactly_the_arguments_of_the_tool(self, store):
         section = GUIDE.read_text(encoding="utf-8").split("### `list_documents`")[1].split("\n### ")[0]

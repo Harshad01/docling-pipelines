@@ -24,9 +24,10 @@ TWO_SETS = FakeResolver(derivative(set_id="set-1"), derivative(set_id="set-2"))
 def overview(store: FakeTableStore, *, resolver: FakeResolver | None = None, **limits: int):
     tables = library(store=store, resolver=resolver)
     deadline = CallDeadline.start()
-    return library_cards(store=store, tables=tables, **limits).describe_sets(
-        population=tables.population(deadline=deadline), used_chars=0, deadline=deadline
+    items, reasons = library_cards(store=store, tables=tables, **limits).describe_sets(
+        population=tables.population(deadline=deadline), deadline=deadline
     )
+    return {item.pop("document_set_id"): item for item in items}, reasons
 
 
 def listed(
@@ -112,10 +113,10 @@ class TestOverview:
         tables, deadline = library(store=store), CallDeadline.start(remaining_seconds=4)
 
         kinds, reasons = library_cards(store=store, tables=tables).describe_sets(
-            population=tables.population(deadline=deadline), used_chars=0, deadline=deadline
+            population=tables.population(deadline=deadline), deadline=deadline
         )
 
-        assert (kinds["set-1"]["kinds"], reasons) == (None, ("deadline",))
+        assert (kinds[0]["kinds"], reasons) == (None, ("deadline",))
         assert given[0] <= 2 and not deadline.expired()
 
     def test_cards_that_arrive_after_their_time_are_not_counted(self, monkeypatch):

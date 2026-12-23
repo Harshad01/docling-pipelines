@@ -75,8 +75,9 @@ Every result has `items`, `incomplete` and `reasons`. The first item is a summar
 
 ### Document counts and kinds
 
-`describe_library` starts with `library_document_count`, which counts each document once, and adds these fields to each
-document set. A value is `null` when it is not known.
+`describe_library` reports `library_document_count`, which counts each document once, then one item per document set with
+its `document_count`, and at the end one item per set with its kinds. A value is `null` when it is not known. When the
+result is too long, the kinds are cut first.
 
 | Field | Meaning |
 | --- | --- |
@@ -86,7 +87,7 @@ document set. A value is `null` when it is not known.
 | `documents_without_kind` | Documents without a card, or with a card that has no kind. |
 
 Kinds that differ only in case or white space are one kind. The `summary` and `purpose` that people write for a document
-set are shown unchanged next to these fields. Nothing is written back to the document set.
+set are shown unchanged in the item of the set. Nothing is written back to the document set.
 
 ### `list_documents`
 

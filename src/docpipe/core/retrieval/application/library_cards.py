@@ -26,10 +26,8 @@ MAX_KIND_CHARS = 80
 MAX_TEXT_CHARS = 300
 # Shorter texts are for a document that does not fit alone. One character can take 12 in the result.
 _TEXT_CHARS_TO_TRY = (MAX_TEXT_CHARS, 40, 10)
-# Room for the notes, the result envelope, and the next offset or the graphs that come last.
+# Room for the summary item, the notes, the next offset and the result envelope.
 _RESERVED_CHARS = 700
-# Room for the names and numbers of the kind fields of one set.
-_KIND_FIELDS_CHARS = 80
 _UNKNOWN_KINDS = {"kinds": None, "kinds_left_out": None, "documents_without_kind": None}
 _CUT_MARK = "…"
 
@@ -45,37 +43,30 @@ class LibraryCards:
         self._max_result_chars = max_result_chars
 
     def describe_sets(
-        self, *, population: LibraryPopulation, used_chars: int, deadline: CallDeadline
-    ) -> tuple[dict[str, Mapping[str, Any]], tuple[ReasonCode, ...]]:
-        """The kinds of documents in each set, and the reasons some are missing.
-
-        ``used_chars`` is the size of the result without kinds. Kinds take at most half of the time and of the
-        room that are left, so that the counts still arrive and the graphs listed after the sets are not cut.
-        Without any room the result has no entry for any set.
-        """
-        set_count = max(len(population.set_counts), 1)
-        free_chars = self._max_result_chars - used_chars - _RESERVED_CHARS - _KIND_FIELDS_CHARS * set_count
-        if free_chars <= 0:
-            return {}, ("output_limit",)
+        self, *, population: LibraryPopulation, deadline: CallDeadline
+    ) -> tuple[list[dict[str, Any]], tuple[ReasonCode, ...]]:
+        """One item with the kinds of documents per set, and the reasons some are missing."""
+        # Slow cards must leave time to return the document counts.
         card_deadline = CallDeadline.start(remaining_seconds=deadline.remaining() / 2)
-        chars_per_set = free_chars // 2 // set_count
+        # Half of a result for all sets together, so that one set with long kinds does not crowd out the others.
+        chars_per_set = self._max_result_chars // 2 // max(len(population.set_counts), 1)
         documents_by_set = self._by_set(documents=population.memberships)
-        overview: dict[str, Mapping[str, Any]] = {}
+        items: list[dict[str, Any]] = []
         reasons: list[ReasonCode] = []
         for set_id, document_count in population.set_counts.items():
-            overview[set_id] = _UNKNOWN_KINDS
-            if document_count is None:
-                continue
-            found, set_reasons = self._read_set(
-                set_id=set_id,
-                documents=documents_by_set.get(set_id, []),
-                population=population,
-                deadline=card_deadline,
-            )
-            reasons += set_reasons
-            if found is not None:
-                overview[set_id] = self._count_kinds(cards=[card for _, card in found], max_chars=chars_per_set)
-        return overview, merge_reasons(reasons)
+            kinds: Mapping[str, Any] = _UNKNOWN_KINDS
+            if document_count is not None:
+                found, set_reasons = self._read_set(
+                    set_id=set_id,
+                    documents=documents_by_set.get(set_id, []),
+                    population=population,
+                    deadline=card_deadline,
+                )
+                reasons += set_reasons
+                if found is not None:
+                    kinds = self._count_kinds(cards=[card for _, card in found], max_chars=chars_per_set)
+            items.append({"document_set_id": set_id, **kinds})
+        return items, merge_reasons(reasons)
 
     def list_documents(
         self, *, kind: str | None, words: str | None, offset: int, deadline: CallDeadline

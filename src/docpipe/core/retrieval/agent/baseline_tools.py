@@ -3,7 +3,6 @@
 
 """The tools every arm has: ``describe_library``, ``vector_search``, the card and the table tools. No SQL."""
 
-import json
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -78,12 +77,11 @@ class BaselineTools:
                 ]
                 reasons = merge_reasons(reasons, population.reasons)
                 if cards is not None:
-                    overview, card_reasons = cards.describe_sets(
-                        population=population, used_chars=len(json.dumps(items)), deadline=deadline
-                    )
-                    items = [item | overview.get(item.get("document_set_id"), {}) for item in items]
+                    kind_items, card_reasons = cards.describe_sets(population=population, deadline=deadline)
+                    # The agent loop cuts a long result from its end, so the kinds come last.
+                    items += kind_items
                     reasons = merge_reasons(reasons, card_reasons)
-                    notes = (*notes, GENERATED_NOTE) if overview else notes
+                    notes = (*notes, GENERATED_NOTE)
             return ToolOutcome(items=items, incomplete=bool(reasons), reasons=reasons, notes=notes)
 
         def vector_search(*, arguments: VectorSearchArguments, deadline: CallDeadline) -> ToolOutcome:

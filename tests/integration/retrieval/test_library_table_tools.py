@@ -122,7 +122,7 @@ def test_the_count_covers_every_readable_document_with_and_without_tables(tools)
 
 
 def test_the_kinds_and_the_list_come_from_the_stored_cards(tools):
-    overview = run(tools["describe_library"]).items[1]
+    overview = run(tools["describe_library"]).items[-1]
     contracts = run(tools["list_documents"], kind="contract", words="contract.pdf")
 
     assert overview["kinds"] == [{"kind": "Invoice", "documents": 3}, {"kind": "Contract", "documents": 1}]
