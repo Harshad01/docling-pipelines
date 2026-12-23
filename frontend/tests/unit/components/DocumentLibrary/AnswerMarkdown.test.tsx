@@ -121,8 +121,9 @@ describe('AnswerMarkdown and collectCitations', () => {
     expect(buttons[2]).toHaveAccessibleName('Source 1: alpha.pdf');
     expect(buttons[3]).toHaveAccessibleName('Source 3: gamma.pdf');
 
-    // Missing evidence citation renders as plain non-interactive text, not a button.
+    // Missing evidence citation renders as non-interactive text with screen-reader label, not a button.
     expect(screen.queryByRole('button', { name: /doc-missing/ })).not.toBeInTheDocument();
+    expect(screen.getByText('Source 4: doc-missing')).toBeInTheDocument();
     expect(screen.getByText('4')).toBeInTheDocument();
 
     // Code blocks keep raw citation syntax untouched and no document ID leaks in prose.
@@ -132,5 +133,61 @@ describe('AnswerMarkdown and collectCitations', () => {
 
     await user.click(buttons[1]!);
     expect(onActivate).toHaveBeenCalledWith('doc-b');
+  });
+
+  it('handles spaces after colon, inherited comma kinds, semicolons, and unclosed brackets in citations', () => {
+    const content = [
+      'First [doc: alpha 1; rev], inherited [doc: alpha 1; rev, beta 2],',
+      'chunks [chunk: gamma:2, delta:5], and [doc:unclosed before [doc: epsilon].',
+    ].join(' ');
+
+    const citationNumbers = collectCitations(content);
+    expect([...citationNumbers.entries()]).toEqual([
+      ['alpha 1; rev', 1],
+      ['beta 2', 2],
+      ['gamma', 3],
+      ['delta', 4],
+      ['epsilon', 5],
+    ]);
+
+    renderWithProviders(
+      <AnswerMarkdown
+        content={content}
+        citationNumbers={citationNumbers}
+        evidenceByDocId={new Map()}
+      />
+    );
+
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(screen.getAllByText('Source 1: alpha 1; rev')).toHaveLength(2);
+    expect(screen.getByText('Source 2: beta 2')).toBeInTheDocument();
+    expect(screen.getByText('Source 3: gamma')).toBeInTheDocument();
+    expect(screen.getByText('Source 4: delta')).toBeInTheDocument();
+    expect(screen.getByText('Source 5: epsilon')).toBeInTheDocument();
+    expect(screen.getByText(/\[doc:unclosed before/)).toBeInTheDocument();
+    expect(screen.getByText('5')).toBeInTheDocument();
+  });
+
+  it('renders <br> variants as line breaks in table cells while keeping other HTML as text', () => {
+    const content = [
+      '| Label | Value |',
+      '| --- | --- |',
+      '| Total<br>Tax | Line<br/>Two<br />Three <b>bold</b> |',
+    ].join('\n');
+
+    renderWithProviders(
+      <AnswerMarkdown
+        content={content}
+        citationNumbers={new Map()}
+        evidenceByDocId={new Map()}
+      />
+    );
+
+    const table = screen.getByRole('table');
+    const cells = within(table).getAllByRole('cell');
+    expect(cells[0]?.querySelectorAll('br')).toHaveLength(1);
+    expect(cells[1]?.querySelectorAll('br')).toHaveLength(2);
+    expect(screen.queryByText(/<br/)).toBeNull();
+    expect(within(cells[1]!).getByText(/<b>bold<\/b>/)).toBeInTheDocument();
   });
 });

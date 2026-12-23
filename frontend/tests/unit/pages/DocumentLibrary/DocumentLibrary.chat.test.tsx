@@ -141,8 +141,8 @@ describe('DocumentLibrary Chat', () => {
     });
     expect(pollCount).toBe(2);
     expect(composer).toHaveFocus();
-    expect(screen.getByText(/each question is independent/i)).toBeInTheDocument();
-    expect(screen.getByText(/does not cancel server work/i)).toBeInTheDocument();
+    expect(screen.getByText(/each question is answered on its own/i)).toBeInTheDocument();
+    expect(screen.getByText(/running search may still finish/i)).toBeInTheDocument();
     expect(screen.getByText('Answer ready.')).toHaveAttribute('role', 'status');
   });
 

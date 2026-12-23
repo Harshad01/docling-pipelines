@@ -120,4 +120,27 @@ describe('DocumentLibrary Chat readable citations', () => {
     expect(docADd).not.toBeNull();
     expect(within(docADd!).getByText('1')).toBeInTheDocument();
   });
+
+  it('keeps focus on the Sources toggle when Sources is closed and reopened after a citation click', async () => {
+    const user = userEvent.setup();
+    setupHandlers('Fact one [doc:doc-a], fact two [doc:doc-b].');
+
+    await askAndAwaitAnswer(user);
+
+    const sourcesToggle = screen.getByRole('button', { name: /Sources/i });
+    const citeTwo = screen.getByRole('button', { name: 'Source 2: doc-b' });
+    citeTwo.focus();
+    await user.keyboard('{Enter}');
+
+    expect(sourcesToggle).toHaveAttribute('aria-expanded', 'true');
+    const vectorSection = screen.getByRole('region', { name: 'Vector results' });
+    expect(within(vectorSection).getByText('doc-b').closest('tr')).toHaveFocus();
+
+    // Close Sources, then reopen via its own button: focus must stay on the toggle.
+    await user.click(sourcesToggle);
+    expect(sourcesToggle).toHaveAttribute('aria-expanded', 'false');
+    await user.click(sourcesToggle);
+    expect(sourcesToggle).toHaveAttribute('aria-expanded', 'true');
+    expect(sourcesToggle).toHaveFocus();
+  });
 });
