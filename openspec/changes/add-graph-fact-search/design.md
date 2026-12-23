@@ -68,7 +68,7 @@ A fact carries statement, predicate, roles, literals, time and quotes. It leaves
 
 ### 7. Document filter
 
-OpenSearch stores the ID as analyzed text with a `keyword` field in indexes made by the pipeline, and as `keyword` in others. The filter asks for the `keyword` field, and for the plain field only where no `keyword` field exists. Asking the analyzed text as well would let passages of `report-1-annex` take the places of `report-1`. The adapter drops hits whose ID is not exactly the requested one. Milvus gets the ID as a quoted value in its filter expression. Both filters are applied inside the search, together with the access filter.
+OpenSearch stores the ID as analyzed text with a `keyword` field in indexes made by the pipeline, and as `keyword` in others. The adapter asks the index which of the two it has and filters on that field, because OpenSearch rejects a filter on a missing field inside a vector search. Filtering on the analyzed text would let passages of `report-1-annex` take the places of `report-1`. The adapter drops hits whose ID is not exactly the requested one. Milvus gets the ID as a quoted value in its filter expression. Both filters are applied inside the search, together with the access filter.
 
 ## Risks / Trade-offs
 

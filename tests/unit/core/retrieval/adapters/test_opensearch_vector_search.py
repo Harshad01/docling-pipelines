@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 import pytest
 from opensearchpy import OpenSearch
+from opensearchpy.client.indices import IndicesClient
 
 from docpipe.core.retrieval.adapters.opensearch_vector_search import OpenSearchVectorSearch
 from docpipe.core.retrieval.domain.agent_run import VectorHit
@@ -46,7 +47,7 @@ class Search:
 
 
 def run_search(
-    *, rows=(), acl_field="allowed_users", caller=CALLER, error: Exception | None = None, document_id=None
+    *, rows=(), acl_field="allowed_users", caller=CALLER, error: Exception | None = None, document_id=None, mapping=None
 ) -> Search:
     search = Search(hits=None)
 
@@ -59,7 +60,14 @@ def run_search(
     def fake_close(_client):
         search.closed = True
 
-    with patch.object(OpenSearch, "search", fake_search), patch.object(OpenSearch, "close", fake_close):
+    def fake_mapping(_client, *, fields, **_options):
+        return {"index-1": {"mappings": {fields: mapping} if mapping else {}}}
+
+    with (
+        patch.object(OpenSearch, "search", fake_search),
+        patch.object(OpenSearch, "close", fake_close),
+        patch.object(IndicesClient, "get_field_mapping", fake_mapping),
+    ):
         subject = OpenSearchVectorSearch(reserved_principals=frozenset({LOCAL_PRINCIPAL}))
         try:
             search.hits = subject.search(
@@ -155,30 +163,13 @@ def test_the_adapter_declares_that_it_filters_by_user(attribute):
     assert getattr(OpenSearchVectorSearch, attribute) is True
 
 
-def test_a_document_limit_joins_the_users_filter_and_drops_other_ids():
+@pytest.mark.parametrize(("mapping", "field"), [({"type": "keyword"}, "doc.keyword"), (None, "doc")])
+def test_a_document_limit_joins_the_users_filter_on_the_exact_field(mapping, field):
     rows = [row(source={"doc": "report-1", "body": "a"}), row(source={"doc": "report-1-annex", "body": "b"})]
 
-    search = run_search(rows=rows, document_id="report-1")
+    search = run_search(rows=rows, document_id="report-1", mapping=mapping)
 
     assert search.body["query"]["knn"]["knn_vec"]["filter"] == {
-        "bool": {
-            "filter": [
-                {"term": {"allowed_users": CALLER}},
-                {
-                    "bool": {
-                        "should": [
-                            {"term": {"doc.keyword": "report-1"}},
-                            {
-                                "bool": {
-                                    "filter": [{"term": {"doc": "report-1"}}],
-                                    "must_not": [{"exists": {"field": "doc.keyword"}}],
-                                }
-                            },
-                        ],
-                        "minimum_should_match": 1,
-                    }
-                },
-            ]
-        }
+        "bool": {"filter": [{"term": {"allowed_users": CALLER}}, {"term": {field: "report-1"}}]}
     }
     assert [hit.document_id for hit in search.hits] == ["report-1"]

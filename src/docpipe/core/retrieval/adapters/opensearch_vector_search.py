@@ -42,21 +42,22 @@ class OpenSearchVectorSearch(VectorSearchPort):
     ) -> list[VectorHit]:
         """Return the best ``limit`` rows the caller may read, as hits."""
         knn: dict[str, Any] = {"vector": list(query_vector), "k": limit}
-        # The filters sit inside the k-NN clause, so ``k`` counts only rows the caller may read and asked for.
-        filters = []
-        if target.acl_field is not None:
-            filters.append(self._acl_filter(acl_field=target.acl_field, caller=caller))
-        if document_id is not None:
-            filters.append(self._document_filter(field=target.document_id_field, document_id=document_id))
-        if filters:
-            knn["filter"] = filters[0] if len(filters) == 1 else {"bool": {"filter": filters}}
-        body = {
-            "size": limit,
-            "_source": [target.document_id_field, target.text_field],
-            "query": {"knn": {target.vector_field: knn}},
-        }
         client = self._open_client(target=target, timeout_seconds=timeout_seconds)
         try:
+            # The filters sit inside the k-NN clause, so ``k`` counts only rows the caller may read and asked for.
+            filters = []
+            if target.acl_field is not None:
+                filters.append(self._acl_filter(acl_field=target.acl_field, caller=caller))
+            if document_id is not None:
+                exact_field = self._exact_id_field(client=client, target=target, timeout_seconds=timeout_seconds)
+                filters.append({"term": {exact_field: document_id}})
+            if filters:
+                knn["filter"] = filters[0] if len(filters) == 1 else {"bool": {"filter": filters}}
+            body = {
+                "size": limit,
+                "_source": [target.document_id_field, target.text_field],
+                "query": {"knn": {target.vector_field: knn}},
+            }
             response = client.search(index=target.index_name, body=body, request_timeout=timeout_seconds)
         finally:
             client.close()
@@ -70,14 +71,17 @@ class OpenSearchVectorSearch(VectorSearchPort):
         return {"term": {acl_field: caller}}
 
     @staticmethod
-    def _document_filter(*, field: str, document_id: str) -> dict[str, Any]:
-        """Match the whole ID: in the ``keyword`` part of a text field, or in the field itself when it has no such part.
+    def _exact_id_field(*, client: OpenSearch, target: VectorSearchTarget, timeout_seconds: float) -> str:
+        """The field that holds the whole document ID: the ``keyword`` part of a text field, or the field itself.
 
-        A text field on its own would also match longer IDs, and their passages would take the places of the right ones.
+        The index is asked, because a k-NN filter fails on a field that does not exist, and a text field on its own
+        also matches longer IDs, whose passages would take the places of the right ones.
         """
-        keyword = f"{field}.keyword"
-        plain = {"filter": [{"term": {field: document_id}}], "must_not": [{"exists": {"field": keyword}}]}
-        return {"bool": {"should": [{"term": {keyword: document_id}}, {"bool": plain}], "minimum_should_match": 1}}
+        keyword = f"{target.document_id_field}.keyword"
+        found = client.indices.get_field_mapping(
+            fields=keyword, index=target.index_name, request_timeout=timeout_seconds
+        )
+        return keyword if any(index.get("mappings") for index in found.values()) else target.document_id_field
 
     @staticmethod
     def _open_client(*, target: VectorSearchTarget, timeout_seconds: float) -> OpenSearch:
