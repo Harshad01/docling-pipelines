@@ -196,6 +196,12 @@ class TestCalculations:
 
         assert values_of(calculate(library(store=store), operation)) == {"": value}
 
+    def test_only_a_sum_warns_that_other_tables_can_repeat_the_amounts(self):
+        tables = library(store=store_with(a=[invoice(["Chair", "1"])]))
+
+        assert calculate(tables, "sum").notes == (library_tables.SUM_NOTE,)
+        assert calculate(tables, "maximum").notes == ()
+
     def test_each_unit_has_its_own_result(self):
         table = invoice(["a", "$ 10.00"], ["b", "$ 5.50"], ["c", "€ 7.00"])
 

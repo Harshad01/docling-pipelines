@@ -31,6 +31,8 @@ from docpipe.core.retrieval.domain.ports.source_table_read import DocumentTables
 
 type Operation = Literal["sum", "average", "minimum", "maximum"]
 
+# Documents often repeat the sum of their lines in a summary table, so two sums can be the same money.
+SUM_NOTE = "Other tables can repeat these amounts, for example as a summary. Never add sums of different tables."
 MAX_LAYOUTS = 50
 MAX_PAGE_ROWS = 100
 MAX_TIED_ROWS = 10
@@ -208,7 +210,11 @@ class LibraryTables:
         ]
         gaps: tuple[ReasonCode, ...] = ("source_unavailable",) if unreadable else ()
         too_many: tuple[ReasonCode, ...] = ("result_limit",) if len(units) > MAX_UNITS else ()
-        return TableResult(items=(summary, *items), reasons=merge_reasons(scan.reasons, gaps, too_many))
+        return TableResult(
+            items=(summary, *items),
+            reasons=merge_reasons(scan.reasons, gaps, too_many),
+            notes=(SUM_NOTE,) if operation == "sum" else (),
+        )
 
     def _scan(self, *, deadline: CallDeadline, layout_id: str | None = None, document_id: str | None = None) -> _Scan:
         """Read the headed tables of the whole library, or of one document, optionally of one layout."""

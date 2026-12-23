@@ -115,6 +115,9 @@ never added together. An average is rounded to four decimals; all other values a
 
 A minimum or maximum is followed by the rows that hold it, at most 10, with `tied_rows` as their full number.
 
+Documents often repeat the sum of their lines in a summary table. A `sum` therefore carries a note that sums of different
+tables must not be added together.
+
 The summary accounts for every row: `rows_used`, `rows_without_number`, `unreadable_numbers` with some
 `unreadable_examples`, and `total_rows_left_out`.
 

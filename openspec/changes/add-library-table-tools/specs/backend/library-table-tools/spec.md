@@ -101,6 +101,13 @@ The table tools SHALL resolve membership, revision and access for the calling us
 - **WHEN** two rows hold the highest value
 - **THEN** both rows are returned
 
+### Requirement: Sums of repeated amounts
+A sum SHALL carry a fixed note that other tables can repeat the same amounts and that sums of different tables must not be added.
+
+#### Scenario: Lines and summary hold the same amounts
+- **WHEN** documents hold a line table and a summary table with the same net worth and the column is summed in one of them
+- **THEN** the result covers that table only and carries the note about repeated amounts
+
 ### Requirement: Stated coverage
 A table result SHALL be complete only when every document the caller may read was read. When the time limit is reached or the library exceeds 10,000 documents, the tools SHALL return no rows and no calculated values, with the reason. When single documents cannot be read, the tools SHALL use the others and report `source_unavailable`. An incomplete table result SHALL make the run status `partial`.
 
