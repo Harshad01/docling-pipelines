@@ -16,7 +16,6 @@ from docpipe.core.assets.derivatives.domain.models.derivative import (
 from docpipe.core.assets.derivatives.domain.ports.derivative_resolver import DerivativeResolverPort
 from docpipe.core.operators.graph.domain.ports.library_membership import (
     LibraryMembershipPort,
-    MemberDocument,
     MembershipLimitExceededError,
     MembershipUnavailableError,
 )
@@ -28,7 +27,7 @@ from docpipe.core.operators.graph.domain.read_contract import (
     ReadEnvelope,
     ReadScope,
 )
-from docpipe.core.retrieval.application.caller_access import caller_is_listed
+from docpipe.core.retrieval.application.caller_access import visible_revisions
 from docpipe.exceptions.docpipe_exceptions import DocpipeException
 
 _KNOWN_ACL_STATES = (AclState.PROTECTED, AclState.UNPROTECTED)
@@ -154,21 +153,13 @@ class GraphScopeBuilder:
             )
         except MembershipUnavailableError:
             return None, self._membership.count_documents(set_id=set_id, deadline=deadline)
-        return self._visible(members=members, derivative=derivative, caller=caller), len(members)
-
-    def _visible(
-        self, *, members: dict[str, MemberDocument], derivative: DocumentSetDerivative, caller: str
-    ) -> dict[str, str | None]:
-        """Keep every document of an open set, and only the caller's documents of a protected set."""
-        protected = derivative.acl_state == AclState.PROTECTED
-        return {
-            document_id: member.revision
-            for document_id, member in members.items()
-            if not protected
-            or caller_is_listed(
-                caller=caller, allowed_users=member.allowed_users, reserved_principals=self._reserved_principals
-            )
-        }
+        visible = visible_revisions(
+            members=members,
+            protected=derivative.acl_state == AclState.PROTECTED,
+            caller=caller,
+            reserved_principals=self._reserved_principals,
+        )
+        return visible, len(members)
 
     @staticmethod
     def _group_targets(*, derivatives: list[DocumentSetDerivative]) -> dict[_TargetKey, list[DocumentSetDerivative]]:

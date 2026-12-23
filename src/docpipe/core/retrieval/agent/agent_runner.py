@@ -15,7 +15,9 @@ from docpipe.core.retrieval.agent.baseline_tools import BaselineTools
 from docpipe.core.retrieval.agent.citation_guard import CitationGuard
 from docpipe.core.retrieval.agent.extension import AgentExtension, ExtensionDelivery, ExtensionRun
 from docpipe.core.retrieval.agent.prompt_host import PromptHost
+from docpipe.core.retrieval.agent.table_tools import TABLE_TOOL_NAMES
 from docpipe.core.retrieval.application.agent_host_settings import AgentLimits
+from docpipe.core.retrieval.application.library_tables import LibraryTables, LibraryTableSource
 from docpipe.core.retrieval.application.vector_retriever import VectorRetriever
 from docpipe.core.retrieval.domain.agent_run import (
     AgentRunRequest,
@@ -26,6 +28,10 @@ from docpipe.core.retrieval.domain.agent_run import (
 )
 
 _VECTOR_SEARCH = "vector_search"
+_DOCUMENT_TOOLS = frozenset({_VECTOR_SEARCH, *TABLE_TOOL_NAMES})
+_SOURCES_CHANGED = (
+    "Documents behind this answer changed or can no longer be read, so no answer is given. Please ask again."
+)
 
 
 class RetrievalAgentRunner:
@@ -41,19 +47,22 @@ class RetrievalAgentRunner:
         llm: LLMToolCallingPort,
         retriever: VectorRetriever,
         limits: AgentLimits,
+        table_source: LibraryTableSource | None = None,
         extension: AgentExtension | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._llm = llm
         self._retriever = retriever
         self._limits = limits
+        self._table_source = table_source
         self._extension = extension
         self._clock = clock
 
     async def __call__(self, request: AgentRunRequest) -> AgentRunResult:
         """Run the loop, then keep only citations of documents and chunks the run retrieved."""
         started_at = self._clock()
-        tools = BaselineTools.build(retriever=self._retriever, request=request)
+        tables = self._open_tables(request=request)
+        tools = BaselineTools.build(retriever=self._retriever, request=request, tables=tables)
         session = await self._start_session(request=request, started_at=started_at)
         try:
             tools = list(await asyncio.to_thread(session.tools, baseline=tools))
@@ -72,13 +81,16 @@ class RetrievalAgentRunner:
                 incomplete=outcome.incomplete,
                 deadline=self._deadline(started_at=started_at),
             )
+            delivery = await self._withhold_stale(delivery=delivery, tables=tables, started_at=started_at)
         finally:
             session.close()
         budget = replace(outcome.budget, elapsed_ms=self._elapsed_ms(started_at=started_at))
         results = self._vector_results(records=outcome.records, limit=request.limit)
-        has_graph_evidence = bool(delivery.graph_evidence)
+        has_table_results = any(record.tool in TABLE_TOOL_NAMES and record.items for record in outcome.records)
         generated_text, status = self._answer_and_status(
-            outcome=outcome, delivery=delivery, has_results=bool(results) or has_graph_evidence
+            outcome=outcome,
+            delivery=delivery,
+            has_results=bool(results) or bool(delivery.graph_evidence) or has_table_results,
         )
         return AgentRunResult(
             generated_text=generated_text,
@@ -89,6 +101,22 @@ class RetrievalAgentRunner:
             graph_evidence=delivery.graph_evidence,
             graph_coverage=delivery.graph_coverage,
         )
+
+    def _open_tables(self, *, request: AgentRunRequest) -> LibraryTables | None:
+        """The table reads of this run, or None when the document set store does not offer them."""
+        if self._table_source is None:
+            return None
+        return self._table_source.open_run(library_id=request.document_library_id, caller=request.owner)
+
+    async def _withhold_stale(
+        self, *, delivery: ExtensionDelivery, tables: LibraryTables | None, started_at: float
+    ) -> ExtensionDelivery:
+        """Replace the answer when a document behind a table result was removed, replaced or revoked."""
+        if delivery.answer is None or tables is None:
+            return delivery
+        if await asyncio.to_thread(tables.sources_hold, deadline=self._deadline(started_at=started_at)):
+            return delivery
+        return replace(delivery, answer=_SOURCES_CHANGED, incomplete=True)
 
     async def _start_session(self, *, request: AgentRunRequest, started_at: float) -> ExtensionRun:
         """The run state of the extension, or one that adds nothing when no extension is wired."""
@@ -115,7 +143,7 @@ class RetrievalAgentRunner:
         retrieved = {
             item["document_id"]
             for record in outcome.records
-            if record.tool == _VECTOR_SEARCH
+            if record.tool in _DOCUMENT_TOOLS
             for item in record.items
             if isinstance(item.get("document_id"), str)
         } | delivery.citable_document_ids

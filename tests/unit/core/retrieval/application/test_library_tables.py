@@ -1,0 +1,383 @@
+# SPDX-FileCopyrightText: The Docling-pipeline Contributors
+# SPDX-License-Identifier: MIT
+
+"""Unit tests for exact reads and calculations over a library's tables."""
+
+import json
+from itertools import pairwise
+from typing import Any
+
+import pytest
+
+from docpipe.core.operators.graph.domain.read_contract import CallDeadline
+from docpipe.core.retrieval.application import library_population, library_tables
+from docpipe.core.retrieval.application.library_tables import LibraryTables, TableResult
+from tests.unit.core.retrieval.application.fakes import expire_now
+from tests.unit.core.retrieval.application.table_fakes import FakeTableStore, cell, grid, library
+from tests.unit.core.retrieval.vector_fakes import CALLER, FakeResolver, derivative
+
+HEADER = ["Item", "Net worth"]
+
+
+def invoice(*rows: list[str], header: list[str] | None = None) -> dict[str, Any]:
+    return grid(header=header or HEADER, rows=rows)
+
+
+def layouts(tables: LibraryTables) -> list[dict[str, Any]]:
+    return list(tables.list_layouts(deadline=CallDeadline.start()).items[1:])
+
+
+def layout_id(tables: LibraryTables) -> str:
+    return layouts(tables)[0]["table_id"]
+
+
+def read(tables: LibraryTables, *, table_id: str | None = None, **arguments: Any) -> TableResult:
+    defaults: dict[str, Any] = {
+        "columns": None,
+        "sort_by": None,
+        "descending": False,
+        "document_id": None,
+        "offset": 0,
+        "deadline": CallDeadline.start(),
+    }
+    return tables.read_rows(layout_id=table_id or layout_id(tables), **{**defaults, **arguments})
+
+
+def calculate(tables: LibraryTables, operation: str, *, column: str = "Net worth", **arguments: Any) -> TableResult:
+    defaults: dict[str, Any] = {"document_id": None, "deadline": CallDeadline.start()}
+    return tables.calculate(
+        layout_id=arguments.pop("table_id", None) or layout_id(tables),
+        column=column,
+        operation=operation,  # type: ignore[arg-type]
+        **{**defaults, **arguments},
+    )
+
+
+def rows_of(result: TableResult) -> list[list[str]]:
+    return [row for item in result.items[1:] for row in item["rows"]]
+
+
+def values_of(result: TableResult) -> dict[str, str]:
+    return {item["unit"]: item["value"] for item in result.items[1:] if "unit" in item}
+
+
+def store_with(**documents: list[dict[str, Any]]) -> FakeTableStore:
+    store = FakeTableStore()
+    for document_id, tables in documents.items():
+        store.put(document_id, *tables)
+    return store
+
+
+class TestLayouts:
+    def test_tables_with_the_same_header_words_are_one_layout(self):
+        store = store_with(
+            a=[invoice(["Chair", "1"], ["Lamp", "2"])],
+            b=[invoice(["Desk", "3"], header=["item", "Networth"])],
+            c=[grid(header=["Name"], rows=[["x"]]), {"cells": [cell("no header", row=0, col=0)]}],
+        )
+
+        result = library(store=store).list_layouts(deadline=CallDeadline.start())
+
+        assert result.items[0] == {"layouts_total": 2, "tables_without_header": 1}
+        first = result.items[1]
+        assert (first["columns"], first["tables"], first["rows"], first["documents"]) == (HEADER, 2, 3, 2)
+        assert result.reasons == ()
+
+    def test_a_library_without_tables_is_complete(self):
+        result = library(store=store_with(a=[])).list_layouts(deadline=CallDeadline.start())
+
+        assert result.items == ({"layouts_total": 0, "tables_without_header": 0},)
+        assert result.reasons == ()
+
+    def test_layouts_over_the_cap_are_reported(self, monkeypatch):
+        monkeypatch.setattr(library_tables, "MAX_LAYOUTS", 1)
+        store = store_with(a=[invoice(["Chair", "1"]), grid(header=["Name"], rows=[["x"]])])
+
+        result = library(store=store).list_layouts(deadline=CallDeadline.start())
+
+        assert (len(result.items), result.items[0]["layouts_total"], result.reasons) == (2, 2, ("result_limit",))
+
+
+class TestRows:
+    def test_following_next_offset_returns_every_row_once_within_the_size_limit(self):
+        documents = {
+            f"doc-{number}": [invoice(*([f"item {number}-{row}", str(row)] for row in range(9)))]
+            for number in range(20)
+        }
+        tables = library(store=store_with(**documents), max_result_chars=1_000)
+        table_id = layout_id(tables)
+
+        seen: list[list[str]] = []
+        offset: int | None = 0
+        while offset is not None:
+            page = read(tables, table_id=table_id, offset=offset)
+            assert len(json.dumps(page.items)) < 1_000
+            assert page.items[0]["rows_total"] == 180
+            seen += rows_of(page)
+            offset = page.items[0]["next_offset"]
+
+        assert len(seen) == 180
+        assert len({row[0] for row in seen}) == 180
+
+    def test_neighbouring_rows_of_one_document_are_one_item_with_its_id_and_name(self):
+        store = store_with(a=[invoice(["Chair", "1"], ["Lamp", "2"])], b=[invoice(["Desk", "3"])])
+
+        result = read(library(store=store))
+
+        assert result.items[1:] == (
+            {"document_id": "a", "document_name": "a.pdf", "rows": [["Chair", "1"], ["Lamp", "2"]]},
+            {"document_id": "b", "document_name": "b.pdf", "rows": [["Desk", "3"]]},
+        )
+
+    def test_a_row_larger_than_the_page_is_still_returned(self):
+        tables = library(store=store_with(a=[invoice(["x" * 2_000, "1"], ["Lamp", "2"])]), max_result_chars=1_000)
+
+        assert read(tables).items[0]["next_offset"] == 1
+
+    def test_numbers_sort_by_value_and_rows_without_one_come_last(self):
+        table = invoice(["a", "998,00"], ["b", ""], ["c", "32 494,00"], ["d", "1 200,50"])
+
+        result = read(library(store=store_with(a=[table])), sort_by="networth", descending=True)
+
+        assert [row[1] for row in rows_of(result)] == ["32 494,00", "1 200,50", "998,00", ""]
+        assert result.items[0]["sorted_as"] == "number"
+
+    def test_a_column_of_words_sorts_as_text(self):
+        table = invoice(["lamp", "1"], ["Chair", "2"], ["", "3"], ["3 desks", "4"])
+
+        result = read(library(store=store_with(a=[table])), sort_by="Item")
+
+        assert [row[0] for row in rows_of(result)] == ["3 desks", "Chair", "lamp", ""]
+        assert result.items[0]["sorted_as"] == "text"
+
+    def test_columns_and_one_document_can_be_chosen(self):
+        store = store_with(a=[invoice(["Chair", "1"])], b=[invoice(["Desk", "3"])])
+
+        result = read(library(store=store), columns=["NET WORTH"], document_id="b")
+
+        assert (rows_of(result), result.items[0]["rows_total"]) == ([["3"]], 1)
+        assert result.items[0]["columns"] == ["Net worth"]
+
+    def test_an_offset_after_the_last_row_returns_no_rows(self):
+        result = read(library(store=store_with(a=[invoice(["Chair", "1"])])), offset=5)
+
+        assert (rows_of(result), result.items[0]["next_offset"]) == ([], None)
+
+
+class TestUnknownNames:
+    def test_a_hidden_and_a_missing_document_get_the_same_answer(self):
+        store = FakeTableStore()
+        store.put("mine", invoice(["Chair", "1"]), users=(CALLER,))
+        store.put("theirs", invoice(["Desk", "9"]), users=("bob",))
+        tables = library(store=store, resolver=FakeResolver(derivative(protected=True)))
+
+        hidden, missing = read(tables, document_id="theirs"), read(tables, document_id="nothing")
+
+        assert hidden == missing == TableResult(notes=("table_not_found",))
+
+    def test_an_unknown_layout_and_an_unknown_column_return_no_rows(self):
+        tables = library(store=store_with(a=[invoice(["Chair", "1"])]))
+        unknown_column = TableResult(items=({"columns": HEADER},), notes=("column_not_found",))
+
+        assert read(tables, table_id="t-none") == TableResult(notes=("table_not_found",))
+        assert calculate(tables, "sum", table_id="t-none") == TableResult(notes=("table_not_found",))
+        assert read(tables, columns=["Item", "Price"]) == unknown_column
+        assert read(tables, sort_by="Price") == unknown_column
+        assert calculate(tables, "sum", column="Price") == unknown_column
+
+
+class TestCalculations:
+    @pytest.mark.parametrize(
+        ("operation", "value"),
+        [("sum", "33492.00"), ("average", "16746.0000"), ("minimum", "998.00"), ("maximum", "32494.00")],
+    )
+    def test_a_decimal_comma_and_grouped_digits_are_exact(self, operation, value):
+        store = store_with(a=[invoice(["Table", "32 494,00"])], b=[invoice(["Chair", "998,00"])])
+
+        assert values_of(calculate(library(store=store), operation)) == {"": value}
+
+    def test_each_unit_has_its_own_result(self):
+        table = invoice(["a", "$ 10.00"], ["b", "$ 5.50"], ["c", "€ 7.00"])
+
+        assert values_of(calculate(library(store=store_with(a=[table])), "sum")) == {"$": "15.50", "€": "7.00"}
+
+    def test_a_long_sum_is_not_rounded(self):
+        table = invoice(["a", "99999999999999999999999999999.01"], ["b", "0.01"])
+
+        result = calculate(library(store=store_with(a=[table])), "sum")
+
+        assert values_of(result) == {"": "99999999999999999999999999999.02"}
+
+    def test_the_summary_accounts_for_every_row(self):
+        table = invoice(["a", "10.00"], ["b", ""], ["c", "free"], ["d", "2 for 3"], ["Total", "10.00"])
+
+        result = calculate(library(store=store_with(a=[table])), "sum")
+
+        assert result.items[0] == {
+            "operation": "sum",
+            "column": "Net worth",
+            "rows_used": 1,
+            "rows_without_number": 2,
+            "unreadable_numbers": 1,
+            "unreadable_examples": ["2 for 3"],
+            "total_rows_left_out": 1,
+        }
+        assert (values_of(result), result.reasons) == ({"": "10.00"}, ("source_unavailable",))
+
+    def test_an_ambiguous_number_is_reported_and_not_guessed(self):
+        result = calculate(library(store=store_with(a=[invoice(["a", "1,234"])])), "maximum")
+
+        assert (values_of(result), result.items[0]["unreadable_examples"]) == ({}, ["1,234"])
+        assert result.reasons == ("source_unavailable",)
+
+    def test_every_row_that_holds_the_maximum_is_returned_with_its_document(self):
+        store = store_with(a=[invoice(["Table", "9"], ["Cup", "1"])], b=[invoice(["Desk", "9.0"])])
+
+        result = calculate(library(store=store), "maximum")
+
+        assert result.items[1]["tied_rows"] == 2
+        assert [(item["document_id"], item["row"]["Item"]) for item in result.items[2:]] == [
+            ("a", "Table"),
+            ("b", "Desk"),
+        ]
+
+    def test_ties_over_the_cap_are_counted(self, monkeypatch):
+        monkeypatch.setattr(library_tables, "MAX_TIED_ROWS", 1)
+        table = invoice(["a", "9"], ["b", "9"], ["c", "9"])
+
+        result = calculate(library(store=store_with(a=[table])), "minimum")
+
+        assert (result.items[1]["tied_rows"], len(result.items[2:])) == (3, 1)
+
+    def test_one_document_can_be_calculated(self):
+        store = store_with(a=[invoice(["Chair", "1"])], b=[invoice(["Desk", "3"], ["Lamp", "4"])])
+
+        assert values_of(calculate(library(store=store), "sum", document_id="b")) == {"": "7"}
+
+
+class TestAccessAndCoverage:
+    def test_the_maximum_comes_from_the_callers_own_documents(self):
+        store = FakeTableStore()
+        store.put("mine", invoice(["Chair", "10"]), users=(CALLER,))
+        store.put("theirs", invoice(["Yacht", "999"]), users=("bob",))
+        tables = library(store=store, resolver=FakeResolver(derivative(protected=True)))
+
+        result = calculate(tables, "maximum")
+
+        assert (values_of(result), result.reasons) == ({"": "10"}, ())
+        assert "theirs" not in json.dumps(result.items) and "Yacht" not in json.dumps(result.items)
+        assert layouts(tables)[0]["documents"] == 1
+
+    def test_a_document_revoked_between_two_calls_is_gone_from_the_second(self):
+        store = FakeTableStore()
+        store.put("a", invoice(["Chair", "1"]), users=(CALLER,))
+        store.put("b", invoice(["Desk", "2"]), users=(CALLER,))
+        tables = library(store=store, resolver=FakeResolver(derivative(protected=True)))
+        table_id = layout_id(tables)
+
+        store.sets["set-1"]["b"].users = ("bob",)
+
+        assert rows_of(read(tables, table_id=table_id)) == [["Chair", "1"]]
+
+    @pytest.mark.parametrize("change", [{"doc_hash": "h2"}, {"users": ("bob",)}])
+    def test_a_document_changed_during_a_call_is_discarded_and_reported(self, change):
+        store = FakeTableStore()
+        store.put("a", invoice(["Chair", "1"]), users=(CALLER,))
+        store.put("b", invoice(["Desk", "2"]), users=(CALLER,))
+        tables = library(store=store, resolver=FakeResolver(derivative(protected=True)))
+        table_id = layout_id(tables)
+
+        def replace_document() -> None:
+            for name, value in change.items():
+                setattr(store.sets["set-1"]["b"], name, value)
+
+        store.before_tables = replace_document
+        result = read(tables, table_id=table_id)
+
+        assert (rows_of(result), result.reasons) == ([["Chair", "1"]], ("source_unavailable",))
+
+    @pytest.mark.parametrize("damage", ["no structure", "malformed cell", "no revision"])
+    def test_an_unreadable_document_is_reported_and_the_others_are_used(self, damage):
+        store = store_with(a=[invoice(["Chair", "1"])])
+        broken = {"cells": [{"text": "x"}]} if damage == "malformed cell" else invoice(["Desk", "2"])
+        store.put("b", broken, structured=damage != "no structure", revision=None if damage == "no revision" else "h1")
+
+        result = calculate(library(store=store), "sum")
+
+        assert (values_of(result), result.reasons) == ({"": "1"}, ("source_unavailable",))
+
+    def test_a_document_with_two_revisions_is_not_read(self):
+        store = store_with(a=[invoice(["Chair", "1"])], b=[invoice(["Desk", "2"])])
+        store.put("b", invoice(["Desk", "3"]), set_id="set-2", revision="h2")
+        resolver = FakeResolver(derivative(set_id="set-1"), derivative(set_id="set-2"))
+
+        tables = library(store=store, resolver=resolver)
+
+        assert rows_of(read(tables)) == [["Chair", "1"]]
+        assert read(tables).reasons == ("source_unavailable",)
+        assert read(tables, document_id="a").reasons == ()
+
+    def test_a_set_that_cannot_be_read_makes_the_result_incomplete(self):
+        store = store_with(a=[invoice(["Chair", "1"])])
+        store.put("b", invoice(["Desk", "2"]), set_id="set-2")
+        store.failing_sets.add("set-2")
+        resolver = FakeResolver(derivative(set_id="set-1"), derivative(set_id="set-2"))
+
+        result = read(library(store=store, resolver=resolver))
+
+        assert (rows_of(result), result.reasons) == ([["Chair", "1"]], ("unavailable",))
+
+    def test_a_deadline_during_the_read_gives_no_value(self):
+        store = store_with(a=[invoice(["Chair", "1"])])
+        tables = library(store=store)
+        table_id = layout_id(tables)
+        deadline = CallDeadline.start()
+        store.before_tables = lambda: expire_now(deadline=deadline)
+
+        assert calculate(tables, "sum", table_id=table_id, deadline=deadline) == TableResult(reasons=("deadline",))
+        assert tables.list_layouts(deadline=deadline) == TableResult(reasons=("deadline",))
+
+    def test_a_library_over_the_bound_gives_no_rows(self, monkeypatch):
+        store = store_with(a=[invoice(["Chair", "1"])], b=[invoice(["Desk", "2"])])
+        tables = library(store=store)
+        table_id = layout_id(tables)
+        monkeypatch.setattr(library_population, "MAX_POPULATION_DOCUMENTS", 1)
+
+        assert read(tables, table_id=table_id) == TableResult(reasons=("candidate_limit",))
+
+
+class TestSourcesHold:
+    @staticmethod
+    def _after_read(change) -> bool:
+        store = store_with(a=[invoice(["Chair", "1"])], prose=[])
+        tables = library(store=store)
+        read(tables)
+        change(store)
+        return tables.sources_hold(deadline=CallDeadline.start())
+
+    def test_an_added_document_and_a_change_of_an_unused_one_do_not_matter(self):
+        assert self._after_read(lambda store: store.put("new", invoice(["Desk", "2"])))
+        assert self._after_read(lambda store: store.put("prose", revision="h2"))
+
+    def test_a_removed_or_replaced_document_or_an_unreadable_set_does_not_hold(self):
+        assert not self._after_read(lambda store: store.sets["set-1"].pop("a"))
+        assert not self._after_read(lambda store: store.put("a", invoice(["Chair", "1"]), revision="h2"))
+        assert not self._after_read(lambda store: store.broken_sets.add("set-1"))
+
+    def test_a_run_without_table_reads_has_nothing_to_check(self):
+        store = store_with(a=[invoice(["Chair", "1"])])
+
+        assert library(store=store).sources_hold(deadline=CallDeadline.start(remaining_seconds=0))
+        assert store.inventory_calls == []
+
+
+def test_pages_do_not_overlap():
+    tables = library(store=store_with(a=[invoice(*([f"i{row}", "1"] for row in range(250)))]))
+    table_id = layout_id(tables)
+
+    offsets = [0]
+    while (following := read(tables, table_id=table_id, offset=offsets[-1]).items[0]["next_offset"]) is not None:
+        offsets.append(following)
+
+    assert offsets == [0, 100, 200]
+    assert all(later > earlier for earlier, later in pairwise(offsets))

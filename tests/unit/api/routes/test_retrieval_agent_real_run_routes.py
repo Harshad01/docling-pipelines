@@ -27,9 +27,11 @@ from docpipe.api.middleware.error_handler import (
 )
 from docpipe.api.routes.retrieval_agent import get_library_exists, retrieval_agent_lifespan, retrieval_agent_router
 from docpipe.core.adapters.llm_adapter_factory import LLMAdapterFactory
+from docpipe.core.retrieval.agent.table_tools import TABLE_TOOL_NAMES
 from docpipe.exceptions.docpipe_exceptions import DocpipeException
 from docpipe.utils.infrastructure.config_utils import DocpipeConfigLoader
 from tests.unit.core.retrieval.agent.fake_llm import ScriptedLLM, asks, call, says
+from tests.unit.core.retrieval.application.table_fakes import FakeTableStore
 from tests.unit.core.retrieval.vector_fakes import FakeResolver, derivative, vector_store
 
 SUBMIT = "/v2/retrieval/agent/search"
@@ -75,6 +77,7 @@ def make_client(monkeypatch):
         monkeypatch.setattr(OPENSEARCH_CLIENT, MagicMock(return_value=backend.opensearch))
         resolver = FakeResolver(*(derivatives or [derivative(vector_store(), set_id="set-1")]))
         monkeypatch.setattr(retrieval_agent_wiring, "_derivative_resolver", lambda: resolver)
+        monkeypatch.setattr(retrieval_agent_wiring, "_source_reader", FakeTableStore)
 
         app = FastAPI(lifespan=retrieval_agent_lifespan)
         app.state.retrieval_agent_run = retrieval_agent_wiring.build_retrieval_agent_run()
@@ -166,13 +169,17 @@ class TestBaselineArm:
             "max_elapsed_ms": 120000,
         }
 
-    def test_the_model_is_offered_exactly_the_two_baseline_tools(self, make_client):
+    def test_the_model_is_offered_the_baseline_and_the_table_tools(self, make_client):
         llm = search_then("Done.")
         client, _ = make_client(llm=llm, rows=[row("doc-1", 0.9, "text")])
 
         submit_and_poll(client)
 
-        assert [tool["function"]["name"] for tool in llm.requests[0]["tools"]] == ["describe_library", "vector_search"]
+        assert [tool["function"]["name"] for tool in llm.requests[0]["tools"]] == [
+            "describe_library",
+            "vector_search",
+            *TABLE_TOOL_NAMES,
+        ]
 
     def test_the_caller_name_reaches_a_protected_store_as_the_filter_and_the_local_principal_matches_nothing(
         self, make_client

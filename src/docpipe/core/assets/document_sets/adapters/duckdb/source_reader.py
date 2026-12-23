@@ -1,10 +1,10 @@
 # SPDX-FileCopyrightText: The Docling-pipeline Contributors
 # SPDX-License-Identifier: MIT
 
-"""Narrow ID/revision and exact chunk reads over a document set's current attachment table.
+"""Narrow ID/revision, exact chunk and native table reads over a document set's current attachment table.
 
-The two ports never load a whole table and never use ``preview_data``: membership selects only the
-``id``, ``doc_id_hash`` and ``allowed_users`` columns, and the exact reads address one document by ``id``.
+The ports never load a whole table and never use ``preview_data``: membership selects only the
+``id``, ``doc_id_hash`` and ``allowed_users`` columns, and the content reads address documents by ``id``.
 A chunk column is selected only for a row that passed the caller's guard.
 """
 
@@ -12,7 +12,8 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from itertools import batched
 from typing import Any
 
 from docpipe.core.assets.common.domain.ports.attachment_repository import AttachmentRepository
@@ -32,6 +33,7 @@ from docpipe.core.operators.graph.domain.ports.source_chunk_read import (
     SourceRow,
 )
 from docpipe.core.operators.graph.domain.read_contract import CallDeadline
+from docpipe.core.retrieval.domain.ports.source_table_read import DocumentTables, SourceTableReadPort
 from docpipe.exceptions.docpipe_exceptions import DocpipeException
 from docpipe.storage.interfaces.table_storage_port import TableStoragePort
 from docpipe.utils.core.memmap_file_utils import yield_chunks_from_file
@@ -45,14 +47,15 @@ _PATH_COLUMN = OperatorConstants.Columns.PATH
 _STRUCTURE_COLUMN = OperatorConstants.Columns.STRUCTURE
 _MAX_INT32 = (1 << 31) - 1
 _TABLE_NAME = re.compile(r"^\w+$")
+_TABLE_READ_BATCH = 100
 
 
 class _AttachmentUnreadableError(Exception):
     """Internal: the attachment, its table or a row cannot be read. Public methods translate it."""
 
 
-class DuckDBSourceReader(LibraryMembershipPort, SourceChunkReadPort):
-    """Reads document IDs, revisions, access state and exact chunks from a set's attachment table."""
+class DuckDBSourceReader(LibraryMembershipPort, SourceChunkReadPort, SourceTableReadPort):
+    """Reads document IDs, revisions, access state, exact chunks and native tables from a set's attachment table."""
 
     def __init__(self, *, table_storage: TableStoragePort, attachment_repository: AttachmentRepository) -> None:
         self._storage = table_storage
@@ -138,6 +141,81 @@ class DuckDBSourceReader(LibraryMembershipPort, SourceChunkReadPort):
             )
         except (_AttachmentUnreadableError, OSError, ValueError) as error:
             raise SourceReadError("attachment chunk cannot be read") from error
+
+    def iter_tables(
+        self,
+        *,
+        set_id: str,
+        document_ids: Sequence[str],
+        is_authorized: Callable[[str, SourceRow], bool],
+        deadline: CallDeadline,
+    ) -> Iterator[DocumentTables]:
+        """Yield the native tables of each document, reading content in batches of accepted rows only."""
+        try:
+            table, columns = self._open(set_id=set_id, deadline=deadline)
+            for batch in batched(document_ids, _TABLE_READ_BATCH):
+                yield from self._batch_tables(
+                    table=table, columns=columns, document_ids=batch, is_authorized=is_authorized, deadline=deadline
+                )
+        except _AttachmentUnreadableError as error:
+            raise SourceReadError("attachment tables cannot be read") from error
+
+    def _batch_tables(
+        self,
+        *,
+        table: str,
+        columns: set[str],
+        document_ids: Sequence[str],
+        is_authorized: Callable[[str, SourceRow], bool],
+        deadline: CallDeadline,
+    ) -> Iterator[DocumentTables]:
+        """Judge the access rows first, then select content for the accepted ones and judge them again."""
+        access_columns = (_HASH_COLUMN, _USERS_COLUMN)
+        accepted = self._accepted_rows(
+            rows=self._rows_by_id(
+                table=table, columns=columns, names=access_columns, document_ids=document_ids, deadline=deadline
+            ),
+            is_authorized=is_authorized,
+        )
+        contents = self._accepted_rows(
+            rows=self._rows_by_id(
+                table=table,
+                columns=columns,
+                names=(*access_columns, _CHUNKS_COLUMN, _NAME_COLUMN),
+                document_ids=list(accepted),
+                deadline=deadline,
+            ),
+            is_authorized=is_authorized,
+        )
+        for document_id in document_ids:
+            if deadline.expired():
+                raise _AttachmentUnreadableError("deadline reached")
+            row = contents.get(document_id)
+            yield DocumentTables(
+                document_id=document_id,
+                document_name=None if row is None else self._optional_text(value=row[_NAME_COLUMN]),
+                tables=None if row is None else self._native_tables(value=row[_CHUNKS_COLUMN], deadline=deadline),
+            )
+
+    def _rows_by_id(
+        self,
+        *,
+        table: str,
+        columns: set[str],
+        names: Sequence[str],
+        document_ids: Sequence[str],
+        deadline: CallDeadline,
+    ) -> list[dict[str, Any]]:
+        """Select the named columns of several documents; a column the table lacks reads as NULL."""
+        if not document_ids:
+            return []
+        selected = ", ".join(f'{self._column_or_null(columns=columns, name=name)} AS "{name}"' for name in names)
+        placeholders = ", ".join("?" for _ in document_ids)
+        return self._query(
+            query=f'SELECT "id", {selected} FROM "{table}" WHERE "id" IN ({placeholders})',  # nosec B608
+            params=list(document_ids),
+            deadline=deadline,
+        )
 
     def _read_authorized_chunk_row(
         self,
@@ -294,6 +372,39 @@ class DuckDBSourceReader(LibraryMembershipPort, SourceChunkReadPort):
             revision=DuckDBSourceReader._revision(doc_hash=row[_HASH_COLUMN]),
             allowed_users=DuckDBSourceReader._users(value=row[_USERS_COLUMN]),
         )
+
+    @staticmethod
+    def _accepted_rows(
+        *, rows: Iterable[dict[str, Any]], is_authorized: Callable[[str, SourceRow], bool]
+    ) -> dict[str, dict[str, Any]]:
+        """Map each ID to its row when it has exactly one, with a readable access list, that is authorized."""
+        by_id: dict[str, list[dict[str, Any]]] = {}
+        for row in rows:
+            by_id.setdefault(row["id"], []).append(row)
+        accepted = {}
+        for document_id, matches in by_id.items():
+            try:
+                source_row = DuckDBSourceReader._source_row(row=matches[0])
+            except ValueError:
+                continue
+            if len(matches) == 1 and is_authorized(document_id, source_row):
+                accepted[document_id] = matches[0]
+        return accepted
+
+    @staticmethod
+    def _native_tables(*, value: Any, deadline: CallDeadline) -> tuple[Mapping[str, Any], ...] | None:
+        """The tables stored with a document's chunks, or None when the chunks are malformed.
+
+        A chunk without native structure also gives None: it could hold a table that nobody recorded.
+        """
+        tables: list[Mapping[str, Any]] = []
+        try:
+            for chunk in DuckDBSourceReader._chunks(value=value, deadline=deadline):
+                structure = DuckDBSourceReader._json_value(value=chunk[_STRUCTURE_COLUMN])
+                tables.extend(DuckDBSourceReader._json_value(value=structure["tables"]) or ())
+        except (OSError, KeyError, TypeError, ValueError):
+            return None
+        return tuple(tables)
 
     @staticmethod
     def _json_value(*, value: Any) -> Any:

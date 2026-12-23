@@ -1,0 +1,197 @@
+# SPDX-FileCopyrightText: The Docling-pipeline Contributors
+# SPDX-License-Identifier: MIT
+
+"""Unit tests for the table tools and for agent runs that answer from tables."""
+
+import asyncio
+import json
+import re
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from docpipe.core.operators.graph.domain.read_contract import CallDeadline
+from docpipe.core.retrieval.agent.agent_runner import RetrievalAgentRunner
+from docpipe.core.retrieval.agent.baseline_tools import BaselineTools
+from docpipe.core.retrieval.agent.prompt_host import PromptHost
+from docpipe.core.retrieval.agent.table_tools import TABLE_TOOL_NAMES, TableTools
+from docpipe.core.retrieval.application.vector_retriever import VectorRetriever
+from docpipe.core.retrieval.domain.agent_run import AgentRunRequest, AgentRunStatus
+from tests.unit.core.retrieval.agent.fake_llm import ScriptedLLM, asks, call, limits, says
+from tests.unit.core.retrieval.application.table_fakes import FakeTableStore, grid, library, table_source
+from tests.unit.core.retrieval.vector_fakes import (
+    CALLER,
+    FakeEmbedder,
+    FakeResolver,
+    FakeSearcher,
+    allowlist,
+    connections,
+    derivative,
+)
+
+REQUEST = AgentRunRequest(owner=CALLER, document_library_id="lib-1", query="Highest price?", limit=3)
+GUIDE = Path(__file__).resolve().parents[5] / "docs" / "guides" / "RETRIEVAL_TABLE_TOOLS_GUIDE.md"
+WITHHELD = "Documents behind this answer changed"
+
+
+@pytest.fixture
+def store() -> FakeTableStore:
+    store = FakeTableStore()
+    store.put("d1", grid(header=["Item", "Price"], rows=[["Chair", "10"], ["Desk", "99"]]), users=(CALLER,))
+    store.put("d2", grid(header=["Item", "Price"], rows=[["Lamp", "5"]]), users=(CALLER,))
+    store.put("hidden", grid(header=["Item", "Price"], rows=[["Yacht", "999"]]), users=("bob",))
+    return store
+
+
+@pytest.fixture
+def table_id(store) -> str:
+    tables = library(store=store, resolver=FakeResolver(derivative(protected=True)))
+    return tables.list_layouts(deadline=CallDeadline.start()).items[1]["table_id"]
+
+
+def retriever(resolver: FakeResolver) -> VectorRetriever:
+    return VectorRetriever(
+        resolver=resolver,
+        connections=connections(),
+        allowlist=allowlist(),
+        embedder=FakeEmbedder(),
+        searchers={"opensearch": FakeSearcher()},
+    )
+
+
+def run(*, store: FakeTableStore, llm: ScriptedLLM):
+    resolver = FakeResolver(derivative(protected=True))
+    runner = RetrievalAgentRunner(
+        llm=llm,
+        retriever=retriever(resolver),
+        limits=limits(),
+        table_source=table_source(store=store, resolver=resolver),
+    )
+    return asyncio.run(runner(REQUEST))
+
+
+def maximum_then(answer: str, *, table_id: str) -> ScriptedLLM:
+    arguments = {"table_id": table_id, "column": "Price", "operation": "maximum"}
+    return ScriptedLLM(asks(call("calculate_table_column", arguments=arguments)), says(answer))
+
+
+def change_before_the_answer(llm: ScriptedLLM, change) -> None:
+    llm.on_call = lambda: change() if llm.calls == 2 else None
+
+
+class TestTools:
+    @staticmethod
+    def _tools(store: FakeTableStore) -> dict[str, Any]:
+        return {tool.name: tool for tool in TableTools.build(tables=library(store=store))}
+
+    def test_the_three_tools_have_strict_object_schemas(self, store):
+        tools = self._tools(store)
+
+        assert tuple(tools) == TABLE_TOOL_NAMES
+        assert all(tool.parameters["additionalProperties"] is False for tool in tools.values())
+
+    @pytest.mark.parametrize(
+        ("name", "arguments"),
+        [
+            ("list_tables", {"library_id": "other"}),
+            ("read_table_rows", {"table_id": "t-1", "filter": "chair"}),
+            ("read_table_rows", {"table_id": "t-1", "offset": -1}),
+            ("read_table_rows", {"table_id": "t-1", "columns": []}),
+            ("read_table_rows", {}),
+            ("calculate_table_column", {"table_id": "t-1", "column": "Price", "operation": "median"}),
+        ],
+    )
+    def test_arguments_the_tool_does_not_define_are_refused_before_any_read(self, store, name, arguments):
+        outcome = self._tools(store)[name].run(raw_arguments=arguments, deadline=CallDeadline.start())
+
+        assert outcome.error == "invalid_arguments"
+        assert store.inventory_calls == []
+
+    def test_describe_library_adds_counts_of_readable_documents_only(self, store):
+        resolver = FakeResolver(derivative(protected=True))
+        tables = library(store=store, resolver=resolver)
+        tools = BaselineTools.build(retriever=retriever(resolver), request=REQUEST, tables=tables)
+
+        outcome = tools[0].run(raw_arguments={}, deadline=CallDeadline.start())
+
+        assert outcome.items[0] == {"library_document_count": 2}
+        assert (outcome.items[1]["document_set_id"], outcome.items[1]["document_count"]) == ("set-1", 2)
+        assert [tool.name for tool in tools] == ["describe_library", "vector_search", *TABLE_TOOL_NAMES]
+
+
+class TestPromptAndGuide:
+    def test_the_prompt_names_every_table_tool_and_does_not_trust_search_for_complete_lists(self):
+        prompt = PromptHost.system_prompt()
+
+        assert all(name in prompt for name in TABLE_TOOL_NAMES)
+        assert "never proof of a complete list" in prompt and "next_offset" in prompt
+
+    def test_the_guide_describes_every_tool_with_exactly_its_arguments_and_its_links_resolve(self, store):
+        guide = GUIDE.read_text(encoding="utf-8")
+
+        for tool in TableTools.build(tables=library(store=store)):
+            section = re.search(rf"^### `{tool.name}`\n(.*?)(?=^##)", guide, re.DOTALL | re.MULTILINE)
+            assert section, tool.name
+            assert set(re.findall(r"^\| `([a-z_]+)` \|", section[1], re.MULTILINE)) == set(
+                tool.parameters.get("properties", {})
+            )
+        for target in re.findall(r"\]\((?!https?:|#)([^)#]+)", guide):
+            assert (GUIDE.parent / target).exists(), target
+
+
+class TestAgentRun:
+    def test_an_answer_that_cites_the_row_with_the_maximum_succeeds(self, store, table_id):
+        llm = maximum_then("The desk costs 99 [doc:d1].", table_id=table_id)
+
+        result = run(store=store, llm=llm)
+
+        assert (result.generated_text, result.status) == ("The desk costs 99 [doc:d1].", AgentRunStatus.SUCCESS)
+        assert "Yacht" not in json.dumps(llm.requests[1]["messages"])
+
+    def test_a_citation_of_a_document_no_tool_returned_is_removed(self, store, table_id):
+        result = run(store=store, llm=maximum_then("Desk [doc:d1], yacht [doc:hidden].", table_id=table_id))
+
+        assert (result.generated_text, result.status) == ("Desk [doc:d1], yacht.", AgentRunStatus.PARTIAL)
+
+    def test_a_revoked_document_withholds_the_answer(self, store, table_id):
+        llm = maximum_then("The desk costs 99 [doc:d1].", table_id=table_id)
+        change_before_the_answer(llm, lambda: setattr(store.sets["set-1"]["d1"], "users", ("bob",)))
+
+        result = run(store=store, llm=llm)
+
+        assert result.generated_text.startswith(WITHHELD)
+        assert (result.status, "desk" in result.generated_text) == (AgentRunStatus.PARTIAL, False)
+
+    def test_a_check_that_cannot_run_withholds_the_answer(self, store, table_id):
+        llm = maximum_then("The desk costs 99 [doc:d1].", table_id=table_id)
+        change_before_the_answer(llm, lambda: store.broken_sets.add("set-1"))
+
+        result = run(store=store, llm=llm)
+
+        assert (result.generated_text.startswith(WITHHELD), result.status) == (True, AgentRunStatus.PARTIAL)
+
+    def test_an_added_document_does_not_withhold_the_answer(self, store, table_id):
+        llm = maximum_then("The desk costs 99 [doc:d1].", table_id=table_id)
+        added = grid(header=["Item", "Price"], rows=[["Boat", "500"]])
+        change_before_the_answer(llm, lambda: store.put("d3", added, users=(CALLER,)))
+
+        assert run(store=store, llm=llm).status == AgentRunStatus.SUCCESS
+
+    def test_an_incomplete_table_result_makes_the_run_partial(self, store, table_id):
+        store.put("d3", structured=False, users=(CALLER,))
+
+        result = run(store=store, llm=maximum_then("The desk costs 99 [doc:d1].", table_id=table_id))
+
+        assert (result.status, result.trace[0].incomplete) == (AgentRunStatus.PARTIAL, True)
+
+    def test_a_failed_model_call_after_a_table_result_is_partial(self, store):
+        llm = ScriptedLLM(asks(call("list_tables")), RuntimeError("model host down"))
+
+        assert run(store=store, llm=llm).status == AgentRunStatus.PARTIAL
+
+    def test_the_trace_and_the_log_hold_no_table_content(self, store, table_id, caplog):
+        result = run(store=store, llm=maximum_then("The desk costs 99 [doc:d1].", table_id=table_id))
+
+        for text in (repr(result.trace), caplog.text):
+            assert not any(word in text for word in ("Desk", "Price", "d1.pdf"))

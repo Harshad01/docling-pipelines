@@ -286,6 +286,7 @@ Configured under `retrieval.async_queue`.
 ## Related documentation
 
 - [Graph Retrieval Tools Guide](../guides/RETRIEVAL_GRAPH_TOOLS_GUIDE.md)
+- [Retrieval Table Tools Guide](../guides/RETRIEVAL_TABLE_TOOLS_GUIDE.md)
 - [Global Configuration Reference](GLOBAL_CONFIG.md)
 - [Operator Reference](OPERATORS.md)
 - [Secrets Guide](../guides/SECRETS_GUIDE.md)

@@ -10,6 +10,7 @@ import pytest
 from docpipe.api import retrieval_agent_wiring
 from docpipe.api.auth.dependencies import LOCAL_PRINCIPAL_USERNAME
 from docpipe.core.assets.derivatives.application.services.derivative_query_service import DerivativeQueryService
+from docpipe.core.assets.document_sets.adapters.duckdb.source_reader import DuckDBSourceReader
 from docpipe.core.retrieval.application.agent_host_settings import RetrievalAgentSettings
 from docpipe.core.retrieval.factories.retrieval_agent_factory import RetrievalAgentFactory
 from docpipe.utils.infrastructure.config_utils import DocpipeConfigLoader
@@ -52,6 +53,10 @@ def test_the_resolver_is_built_over_the_cached_asset_repositories(monkeypatch):
 
 
 class TestArmSelection:
+    @pytest.fixture(autouse=True)
+    def _reader(self, monkeypatch):
+        monkeypatch.setattr(retrieval_agent_wiring, "_source_reader", MagicMock(return_value="reader"))
+
     @staticmethod
     def _configure(*, agent: dict) -> None:
         DocpipeConfigLoader._config = {"retrieval": {"enabled": True, "agent": {"enabled": True, **agent}}}
@@ -64,6 +69,22 @@ class TestArmSelection:
         retrieval_agent_wiring.build_retrieval_agent_run()
 
         assert create.call_args.kwargs["extension"] is None
+        assert create.call_args.kwargs["source_reader"] == "reader"
+
+    def test_another_document_set_store_starts_the_baseline_without_a_reader(self, monkeypatch):
+        create = MagicMock(return_value="callback")
+        monkeypatch.setattr(RetrievalAgentFactory, "create", create)
+        monkeypatch.setattr(retrieval_agent_wiring, "_source_reader", MagicMock(return_value=None))
+        self._configure(agent={})
+
+        assert retrieval_agent_wiring.build_retrieval_agent_run() == "callback"
+        assert create.call_args.kwargs["source_reader"] is None
+
+    def test_another_document_set_store_keeps_the_graph_arm_off(self, monkeypatch):
+        monkeypatch.setattr(retrieval_agent_wiring, "_source_reader", MagicMock(return_value=None))
+        self._configure(agent={"graph_tools": True})
+
+        assert retrieval_agent_wiring.build_retrieval_agent_run() is None
 
     def test_the_graph_arm_passes_the_graph_extension(self, monkeypatch):
         create = MagicMock(return_value="callback")
@@ -75,6 +96,7 @@ class TestArmSelection:
         assert retrieval_agent_wiring.build_retrieval_agent_run() == "callback"
 
         assert create.call_args.kwargs["extension"] == "extension"
+        assert built.call_args.kwargs["source_reader"] == create.call_args.kwargs["source_reader"] == "reader"
         assert built.call_args.kwargs["reserved_principals"] == frozenset({LOCAL_PRINCIPAL_USERNAME})
 
     def test_a_graph_arm_that_cannot_be_built_keeps_the_agent_off_and_logs_no_detail(self, monkeypatch, caplog):
@@ -96,21 +118,23 @@ class TestArmSelection:
             "retrieval": {"graph_stores": {"file": {"default": {"storage_path": "/data/g.duckdb"}}}}
         }
         monkeypatch.setattr(retrieval_agent_wiring, "_derivative_resolver", MagicMock())
-        monkeypatch.setattr(retrieval_agent_wiring, "_source_reader", MagicMock())
         settings = RetrievalAgentSettings.load()
 
         extension = retrieval_agent_wiring._graph_extension(
-            settings=settings, reserved_principals=frozenset({LOCAL_PRINCIPAL_USERNAME})
+            settings=settings,
+            reserved_principals=frozenset({LOCAL_PRINCIPAL_USERNAME}),
+            source_reader=MagicMock(),
         )
 
         assert callable(extension.start_run)
 
-    def test_the_source_reader_refuses_a_document_set_store_that_is_not_duckdb(self, monkeypatch):
-        monkeypatch.setattr(
-            retrieval_agent_wiring.AssetRepositoryFactory,
-            "get_repository_config",
-            MagicMock(return_value=("postgres", {"storage_adapter": "postgres"})),
-        )
 
-        with pytest.raises(ValueError, match="DuckDB"):
-            retrieval_agent_wiring._source_reader()
+@pytest.mark.parametrize(("adapter", "expected"), [("postgres", type(None)), ("duckdb", DuckDBSourceReader)])
+def test_only_a_duckdb_document_set_store_has_a_source_reader(monkeypatch, tmp_path, adapter, expected):
+    config = {"storage_adapter": adapter, "database_path": str(tmp_path / "sets.duckdb")}
+    monkeypatch.setattr(
+        retrieval_agent_wiring.AssetRepositoryFactory, "get_repository_config", MagicMock(return_value=("sets", config))
+    )
+    monkeypatch.setattr(retrieval_agent_wiring, "get_document_set_attachment_repository", MagicMock())
+
+    assert type(retrieval_agent_wiring._source_reader()) is expected

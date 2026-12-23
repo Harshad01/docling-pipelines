@@ -24,12 +24,12 @@ Graph facts were rejected as the source. Extraction accepts fewer rows than a ta
 - `core/assets/document_sets/adapters/duckdb/source_reader.py`: implements it next to the membership and chunk reads and reuses their two-step guard: access columns first, content only for accepted rows, and the row that carries the content is judged again.
 - `core/retrieval/application/library_population.py`: resolves which documents the caller may read now.
 - `core/retrieval/application/table_layout.py`: turns cells into headed rows. `table_numbers.py`: reads numbers and units. Both are pure.
-- `core/retrieval/application/table_query.py`: lists layouts, pages rows and calculates.
-- `core/retrieval/agent/table_tools.py`: argument models, tool descriptions and the check before delivery.
+- `core/retrieval/application/library_tables.py`: lists layouts, pages rows, calculates, and checks the documents behind its results again.
+- `core/retrieval/agent/table_tools.py`: argument models and tool descriptions. `agent_runner.py` runs the check before delivery.
 
 ### 3. One population for counts and rows
 
-The library is resolved again on every call. An open set contributes all its documents, a protected set only those that list the caller, and a set in an unknown access state contributes none and makes the result incomplete. A document that is in two sets under one revision counts once. Under two revisions it counts once, but its tables are not read, because neither revision can be preferred.
+The library is resolved again on every call. An open set contributes all its documents, a protected set only those that list the caller, and a set in an unknown access state contributes none and makes the result incomplete. A document that is in two sets under one revision counts once. Under two revisions it counts once, but its tables are not read, because neither revision can be preferred. A document without a revision counts too, but its tables are not read, because a later change could not be noticed.
 
 The bound is 10,000 documents per library. Above it the tools return no numbers instead of numbers for an arbitrary part.
 

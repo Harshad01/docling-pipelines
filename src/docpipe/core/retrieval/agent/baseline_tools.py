@@ -1,12 +1,16 @@
 # SPDX-FileCopyrightText: The Docling-pipeline Contributors
 # SPDX-License-Identifier: MIT
 
-"""The two tools every arm has: ``describe_library`` and ``vector_search``. SQL tools are not offered."""
+"""The tools every arm has: ``describe_library``, ``vector_search`` and the table tools. SQL is not offered."""
+
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from docpipe.core.operators.graph.domain.read_contract import CallDeadline
+from docpipe.core.operators.graph.domain.read_contract import CallDeadline, ReasonCode, merge_reasons
 from docpipe.core.retrieval.agent.agent_tool import AgentTool, ToolOutcome
+from docpipe.core.retrieval.agent.table_tools import TableTools
+from docpipe.core.retrieval.application.library_tables import LibraryTables
 from docpipe.core.retrieval.application.vector_retriever import VectorRetriever
 from docpipe.core.retrieval.domain.agent_run import AgentRunRequest
 
@@ -34,14 +38,16 @@ class BaselineTools:
     """Builds the baseline tools for one run, bound to its library and caller."""
 
     @staticmethod
-    def build(*, retriever: VectorRetriever, request: AgentRunRequest) -> list[AgentTool]:
-        """Return ``describe_library`` and ``vector_search`` for this run."""
+    def build(
+        *, retriever: VectorRetriever, request: AgentRunRequest, tables: LibraryTables | None = None
+    ) -> list[AgentTool]:
+        """Return the tools of this run. Without ``tables`` there are no counts and no table tools."""
 
         def describe_library(*, arguments: DescribeLibraryArguments, deadline: CallDeadline) -> ToolOutcome:
             if deadline.expired():
                 return ToolOutcome(incomplete=True, reasons=("deadline",))
             description = retriever.describe(library_id=request.document_library_id)
-            items = [
+            items: list[dict[str, Any]] = [
                 {
                     "document_set_id": document_set.document_set_id,
                     "purpose": document_set.purpose,
@@ -51,12 +57,16 @@ class BaselineTools:
                 }
                 for document_set in description.sets
             ]
-            return ToolOutcome(
-                items=items,
-                incomplete=bool(description.notes),
-                reasons=("unavailable",) if description.notes else (),
-                notes=description.notes,
-            )
+            reasons: tuple[ReasonCode, ...] = ("unavailable",) if description.notes else ()
+            if tables is not None:
+                population = tables.population(deadline=deadline)
+                counts = population.set_counts
+                items = [
+                    {"library_document_count": population.document_count},
+                    *(item | {"document_count": counts.get(item["document_set_id"])} for item in items),
+                ]
+                reasons = merge_reasons(reasons, population.reasons)
+            return ToolOutcome(items=items, incomplete=bool(reasons), reasons=reasons, notes=description.notes)
 
         def vector_search(*, arguments: VectorSearchArguments, deadline: CallDeadline) -> ToolOutcome:
             limit = min(arguments.limit or request.limit, request.limit)
@@ -79,17 +89,20 @@ class BaselineTools:
             ]
             return ToolOutcome(items=items, incomplete=outcome.incomplete, reasons=outcome.reasons, notes=outcome.notes)
 
-        return [
+        baseline = [
             AgentTool.typed(
                 name="describe_library",
-                description="List the document sets of the library with their purpose and whether they can be searched.",
+                description="List the document sets of the library with their purpose, how many documents they hold "
+                "and whether they can be searched.",
                 arguments=DescribeLibraryArguments,
                 handler=describe_library,
             ),
             AgentTool.typed(
                 name="vector_search",
-                description="Search the library by meaning. Returns passages with their document_id and score.",
+                description="Search the library by meaning. Returns the best passages with their document_id and "
+                "score, never a complete list.",
                 arguments=VectorSearchArguments,
                 handler=vector_search,
             ),
         ]
+        return baseline if tables is None else [*baseline, *TableTools.build(tables=tables)]
