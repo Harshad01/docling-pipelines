@@ -4,6 +4,7 @@ import type {
   GraphCoverageReasonCode,
   NormalizedApiError,
 } from '@/types';
+import type { CitationEvidenceMeta } from '../AnswerMarkdown';
 import { messages } from './LibraryChat.messages';
 
 export interface TurnErrorText {
@@ -41,6 +42,38 @@ export function hasAnswerEvidence(answer: AgentSearchResponse): boolean {
   const hasVector = answer.results.some((group) => group.data.length > 0);
   const hasGraph = (answer.additional_info?.graph_evidence?.length ?? 0) > 0;
   return hasVector || hasGraph;
+}
+
+export function buildEvidenceByDocId(
+  answer: AgentSearchResponse
+): ReadonlyMap<string, CitationEvidenceMeta> {
+  const byDocId = new Map<string, CitationEvidenceMeta>();
+
+  for (const group of answer.results) {
+    for (const hit of group.data) {
+      if (!byDocId.has(hit.document_id)) {
+        byDocId.set(hit.document_id, { documentName: null, hasEvidence: true });
+      }
+    }
+  }
+
+  for (const item of answer.additional_info?.graph_evidence ?? []) {
+    if (item.evidence.length === 0) {
+      if (!byDocId.has(item.document_id)) {
+        byDocId.set(item.document_id, { documentName: null, hasEvidence: true });
+      }
+      continue;
+    }
+    for (const entry of item.evidence) {
+      const existing = byDocId.get(entry.document_id);
+      byDocId.set(entry.document_id, {
+        hasEvidence: true,
+        documentName: existing?.documentName ?? entry.document_name ?? null,
+      });
+    }
+  }
+
+  return byDocId;
 }
 
 export function formatCoverageReason(

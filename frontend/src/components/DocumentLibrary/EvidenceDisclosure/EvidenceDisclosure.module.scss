@@ -1,6 +1,7 @@
 @use '@carbon/react/scss/spacing' as *;
 @use '@carbon/react/scss/type' as *;
 @use '@carbon/react/scss/theme' as *;
+@use '@carbon/react/scss/utilities/focus-outline' as *;
 @use '../../DocumentAssets/section' as *;
 
 .wrapper {
@@ -111,6 +112,38 @@
   border: 1px solid $border-subtle-01;
   padding: $spacing-03 $spacing-04;
   min-width: 0;
+
+  &:focus {
+    @include focus-outline('outline');
+  }
+}
+
+.vectorRow:focus {
+  @include focus-outline('outline');
+}
+
+.docIdCell {
+  display: inline-flex;
+  align-items: center;
+  gap: $spacing-02;
+  min-width: 0;
+}
+
+.citationNumber {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  min-width: 1.25rem;
+  height: 1.25rem;
+  padding: 0 $spacing-01;
+  border: 1px solid $border-subtle-01;
+  border-radius: 0.625rem;
+  background-color: $layer-01;
+  color: $text-primary;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1;
 }
 
 .metaGrid {
