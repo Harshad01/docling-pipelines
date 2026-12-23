@@ -48,6 +48,7 @@ def _fact(*, fact_id: str, document_id: str, roles: tuple[tuple[str, str], ...])
         graph_id="g",
         fact_id=fact_id,
         document_id=document_id,
+        source_revision="content:h1",
         statement="stmt",
         predicate="rel",
         roles=tuple(FactRole(role=r, entity_id=e) for r, e in roles),

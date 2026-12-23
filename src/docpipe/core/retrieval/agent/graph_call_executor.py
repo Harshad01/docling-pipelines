@@ -14,7 +14,6 @@ from docpipe.core.operators.graph.domain.read_contract import (
     MAX_TOOL_RESULT_CHARS,
     CallDeadline,
     ChunkItem,
-    ChunkRef,
     EntityItem,
     GraphFact,
     GraphToolName,
@@ -59,7 +58,7 @@ class _Read:
 
     items: tuple[dict[str, Any], ...]
     facts: tuple[GraphFact, ...] = ()
-    chunks: tuple[ChunkRef, ...] = ()
+    chunks: tuple[ChunkItem, ...] = ()
     reasons: tuple[ReasonCode, ...] = ()
     lookup: EntityLookup | None = None
 
@@ -152,6 +151,7 @@ class GraphCallExecutor:
                     graph_id=str(graph_id),
                     document_id=chunk.document_id,
                     chunk_sequence_number=chunk.chunk_sequence_number,
+                    entity_ids=chunk.entity_ids,
                 )
                 for chunk in read.chunks
             ),
@@ -229,9 +229,6 @@ class GraphCallExecutor:
         return _Read(
             items=tuple(kept),
             facts=tuple(fact for chunk in delivered for fact in chunk.facts),
-            chunks=tuple(
-                ChunkRef(document_id=chunk.document_id, chunk_sequence_number=chunk.chunk_sequence_number)
-                for chunk in delivered
-            ),
+            chunks=tuple(delivered),
             reasons=merge_reasons(assembled.reasons, (_OUTPUT_LIMIT,) if trimmed else ()),
         )

@@ -304,7 +304,13 @@ class GraphWorld:
         )
 
     def fact(self, *, fact_id: str, document_id: str = "doc-open", handle: str | None = None) -> GraphFact:
-        return make_fact(fact_id=fact_id, graph_id=GraphId(handle or self.handle), document_id=document_id)
+        revision = "content:h1" if document_id == "doc-open" else "content:h2"
+        return make_fact(
+            fact_id=fact_id,
+            graph_id=GraphId(handle or self.handle),
+            document_id=document_id,
+            source_revision=revision,
+        )
 
     def run(self, *, tool: GraphToolName, **arguments: Any):
         return self.executor.execute(

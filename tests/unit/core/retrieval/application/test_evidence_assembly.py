@@ -116,6 +116,7 @@ def _fact(
     fact_id: str = "fact-1",
     graph_id: GraphId = GRAPH_ID,
     document_id: str = "doc-a",
+    source_revision: str = "content:h1",
     statement: str = "Acme supplies Northwind.",
     predicate: str = "supplies",
     roles: tuple[FactRole, ...] = (
@@ -133,6 +134,7 @@ def _fact(
         graph_id=graph_id,
         fact_id=fact_id,
         document_id=document_id,
+        source_revision=source_revision,
         statement=statement,
         predicate=predicate,
         roles=roles,
@@ -338,6 +340,27 @@ class TestFactAssemblyAndProvenance:
         )
         assert result.facts[0].fact.evidence[0].document_name == "open.pdf"
 
+    def test_pages_and_name_never_come_from_another_revision_with_the_same_text(self) -> None:
+        store = FakeSourceStore()
+        chunk = "Acme supplies Northwind."
+        for set_id, doc_hash, page in (("set-old", "h1", 1), ("set-new", "h2", 7)):
+            document = FakeDocument(
+                doc_hash=doc_hash, chunks=(chunk,), pages=((page,),), document_name=f"{doc_hash}.pdf"
+            )
+            store.add(set_id=set_id, document_id="doc-a", document=document)
+        scope = make_scope(
+            make_grant(set_id="set-old", acl_state=ACL_UNPROTECTED, documents={"doc-a": "content:h1"}),
+            make_grant(set_id="set-new", acl_state=ACL_UNPROTECTED, documents={"doc-a": "content:h2"}),
+        )
+
+        result = _service(store=store).assemble_facts(
+            facts=[_fact(source_revision="content:h2")], scope=scope, deadline=CallDeadline.start()
+        )
+
+        (entry,) = result.facts[0].fact.evidence
+        assert (entry.pages, entry.document_name) == ((7,), "h2.pdf")
+        assert store.chunk_read_sets() == {"set-new"}
+
     def test_unproved_or_invalid_revision_omits_fact_with_source_unavailable(self) -> None:
         store = FakeSourceStore()
         store.add(
@@ -348,7 +371,9 @@ class TestFactAssemblyAndProvenance:
         scope = make_scope(make_grant(set_id="set-open", acl_state=ACL_UNPROTECTED, documents={"doc-a": "content: "}))
         service = _service(store=store)
 
-        result = service.assemble_facts(facts=[_fact()], scope=scope, deadline=CallDeadline.start())
+        result = service.assemble_facts(
+            facts=[_fact(source_revision="content: ")], scope=scope, deadline=CallDeadline.start()
+        )
 
         assert result.facts == ()
         assert result.omitted_fact_keys == ((GRAPH_ID, "fact-1"),)

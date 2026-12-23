@@ -197,6 +197,10 @@ Projection and hydration SHALL use the same trusted set, source document and exa
 - **WHEN** two member sets hold the same document ID and `content:<doc_id_hash>`, one with a chunk text equal to the graph chunk and one with a different text
 - **THEN** only the set with equal text is a granting set for that chunk, its ACL state applies to it alone, and the other set contributes nothing and does not make the chunk unavailable for the first
 
+#### Scenario: Same chunk text under two revisions
+- **WHEN** two member sets hold the same document ID under different revisions, both with the same text at a sequence, and a fact was read from the second revision
+- **THEN** only a grant for the second revision may supply its pages, document name and location, and the first revision never does
+
 #### Scenario: Graph chunk has no text to compare
 - **WHEN** a graph chunk's stored text is null or empty
 - **THEN** the binding is denied with `source_unavailable` and partial coverage whatever the attachments hold, and no attachment or vector text is used in its place
@@ -452,6 +456,17 @@ Graph calls SHALL use the existing bounded loop, paired tool-call results and sy
 #### Scenario: Safe public trace
 - **WHEN** a graph tool returns source text and aliases
 - **THEN** `additional_info.agent_trace`, logs and metric labels exclude raw arguments, entity names, aliases, document text and connection details
+
+### Requirement: Revalidation compares whole evidence
+A delivered fact SHALL hold at revalidation only when its source revision, statement, predicate, roles, attributes, anchor, sources and every evidence entry, with source text, pages, document name and location, equal those the model saw. A matching quote and offsets alone SHALL NOT keep it. A delivered chunk SHALL hold only while it still shows every entity ID it was delivered with.
+
+#### Scenario: Text around an unchanged quote changes
+- **WHEN** a delivered fact is read again with the same roles, anchor, quote and offsets but different source text, pages, attributes, statement or source revision
+- **THEN** the fact is lost, the generated answer is discarded and the status is partial
+
+#### Scenario: Unchanged evidence
+- **WHEN** a delivered fact is read again and nothing about it changed
+- **THEN** the fact holds and the answer is delivered
 
 ### Requirement: Typed public graph evidence
 In the graph arm, `additional_info.graph_evidence` SHALL be a list of accepted facts with the fields below, unique by `(graph_id, fact_id)`. Every fact SHALL retain at least one current authorized evidence entry. All listed keys SHALL be present; nullable values SHALL serialize as null. These fields SHALL NOT introduce a new `ResultItem.source` value or require SQL/vector results for graph citations.

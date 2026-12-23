@@ -135,6 +135,7 @@ class ReadFacts:
             graph_id=self._graph_id,
             fact_id=fact["fact_id"],
             document_id=fact["document_id"],
+            source_revision=fact["revision"],
             statement=fact["statement"],
             predicate=fact["predicate"],
             roles=roles,

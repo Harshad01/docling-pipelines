@@ -367,7 +367,8 @@ class TestGeneratedSchemasAndSignatures:
 
     def test_generated_item_schemas_match_spec_fields(self) -> None:
         fact_schema = TypeAdapter(GraphFact).json_schema()
-        assert set(fact_schema["properties"]) == {
+        # The revision is internal: graph_fact_to_public_dict never returns it.
+        assert set(fact_schema["properties"]) - {"source_revision"} == {
             "graph_id",
             "fact_id",
             "document_id",

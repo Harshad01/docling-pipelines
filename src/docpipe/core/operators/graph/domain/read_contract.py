@@ -454,11 +454,15 @@ class EvidenceEntry:
 
 @dataclass(frozen=True, kw_only=True)
 class GraphFact:
-    """Accepted fact in the exact public ``graph_evidence`` shape."""
+    """Accepted fact with the fields of the public ``graph_evidence`` shape.
+
+    ``source_revision`` is internal: it names the document revision the fact was read from and is never returned.
+    """
 
     graph_id: str
     fact_id: str
     document_id: str
+    source_revision: str
     statement: str
     predicate: str
     roles: tuple[FactRole, ...]

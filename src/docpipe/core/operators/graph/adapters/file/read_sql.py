@@ -43,7 +43,7 @@ def scope_clause(*, scope: ReadScope, exact_revision: bool) -> Query:
     revision_match = " AND s.revision = d.source_revision" if exact_revision else ""
     sql = (
         "WITH scope AS (SELECT unnest(?::VARCHAR[]) AS document_id, unnest(?::VARCHAR[]) AS revision), "  # nosec B608
-        "visible AS (SELECT DISTINCT d.namespace, d.document_id FROM kg_documents d "
+        "visible AS (SELECT DISTINCT d.namespace, d.document_id, d.source_revision FROM kg_documents d "
         f"JOIN scope s ON s.document_id = d.document_id{revision_match} "
         "WHERE d.namespace = ? AND d.completed_at IS NOT NULL) "
     )
@@ -156,7 +156,7 @@ def aliases_matching(*, name_key: str, needle: str) -> Query:
 
 
 _FACT_COLUMNS = (
-    "f.document_id, f.fact_id, f.statement, f.predicate, f.attributes_json, f.anchor_kind, f.anchor_id, "
+    "f.document_id, v.source_revision AS revision, f.fact_id, f.statement, f.predicate, f.attributes_json, f.anchor_kind, f.anchor_id, "
     "f.sources_json, f.evidence_json, f.unresolved_roles_json"
 )
 _GROUNDED = (
