@@ -40,11 +40,15 @@ The text of a two-column form mixes both columns. In one invoice it reads seller
 
 A product description or "the buyer" is rightly not an entity, because linking it would join unrelated documents. The fact about it is still true. The words already move to `literals` today, and only the flag goes away. A fact without any entity is found through its words and its document, not by walking from an entity.
 
-### 5. A name in the statement without a role stays unchecked
+### 5. Rows that a chunk border cuts
+
+Code cannot place a table row that is split over two chunks. In one invoice the model then quoted the values of row 6 together with the product of row 7. Column names show the border: they start over with each row. A quote that passes such a border and holds no complete row supports nothing.
+
+### 6. A name in the statement without a role stays unchecked
 
 A stricter rule was tried: every entity that the statement names must be in the quote. In a report about one aircraft it rejected 12 true facts and no false one, because the aircraft is named once at the top. The rule was dropped.
 
-### 6. Currency and units
+### 7. Currency and units
 
 Currency codes come from the locale data that the value check already uses. A short list of unit symbols says which missing unit makes a fact uncheckable. Any other short word is still compared when both numbers have one, so `5 pcs` does not match `5 box`.
 
@@ -63,6 +67,24 @@ Currency codes come from the locale data that the value check already uses. A sh
 - **A second party that was not admitted.** Code can only see parties that the admission step kept. A missed party in the same column can make the wrong owner look clear.
 - **Negation.** A sentence can say the opposite of the fact. The extension shows the reader the whole sentence, but code does not understand it.
 - **Longer quotes.** A row can be a few hundred characters. Retrieval already limits facts to a share of the result.
+
+## Measured result
+
+The same recorded model answers went through the old and the new checks. Some chunks have no recorded answer: 5 of the 20 invoices' chunks, 3 of the 24 invoices' and 19 of the other documents'.
+
+| Documents | Facts | Accepted before | Accepted now |
+|---|---|---|---|
+| 20 two-column invoices | 522 | 348 | 416 |
+| 24 one-column invoices | 447 | 240 | 380 |
+| 11 other document types | 511 | 302 | 336 |
+
+No fact that was accepted before is lost.
+
+**Newly accepted facts, judged blind by another model:** 149 facts, 138 true, 5 false (3.4%) and 6 unclear. Two of the five false facts joined two table rows. The rule for cut rows was added after that and rejects both. The other three are two sellers labeled as client and one pair of unrelated form cells. Of 57 facts that the old checks accepted too, 4 were false.
+
+**Planted errors:** 9,259 wrong names and values were put into accepted facts. The old checks let 57 pass and the new ones 80. 26 pass only with the new checks. In these the model's own quote holds the wrong name or number, as described under the risks. The aim that nothing new passes is therefore not met.
+
+**Still rejected:** 39 of 42 judged facts that stay rejected are true. The main causes are a full stop that the model adds to the end of a quote, and an invoice number that is in the statement but not in the quote. This needs its own change.
 
 ## Migration
 

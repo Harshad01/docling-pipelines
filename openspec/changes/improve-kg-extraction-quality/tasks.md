@@ -12,11 +12,11 @@
 
 ## 3. Measure
 
-- [ ] 3.1 [backend] (2 h) Replay the same model answers with the old and the new checks on invoices and at least ten other document types; report accepted facts per set
-- [ ] 3.2 [backend] (2 h) Judge the newly accepted facts against their source without showing how they were accepted. At most 5% may be false
-- [ ] 3.3 [backend] (1 h) Plant wrong values and wrong names in true facts. Nothing that is caught today may pass
+- [x] 3.1 [backend] (2 h) Replay the same model answers with the old and the new checks on invoices and at least ten other document types; report accepted facts per set
+- [x] 3.2 [backend] (2 h) Judge the newly accepted facts against their source without showing how they were accepted. At most 5% may be false
+- [ ] 3.3 [backend] (1 h) Plant wrong values and wrong names in true facts. Aim: nothing that is caught today passes. Measured, aim not met: 26 of 9,259 pass, see the design
 
 ## 4. Close
 
 - [x] 4.1 [backend] (1 h) Update the operator documentation, its flag reasons and its known limits
-- [ ] 4.2 [backend] (1 h) Run the unit tests of the operator and the graph, `openspec validate improve-kg-extraction-quality --strict`, and pre-commit on the changed range
+- [x] 4.2 [backend] (1 h) Run the unit tests of the operator and the graph, `openspec validate improve-kg-extraction-quality --strict`, and pre-commit on the changed range
