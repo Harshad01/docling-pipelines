@@ -21,6 +21,7 @@ ROWS = [
     "1., Description = Wine Rack. 1., Qty = 2,00. 1., Net price = 27,00",
     "2., Description = Oak Table. 2., Qty = 2,00. 2., Net price = 90,00",
 ]
+COLUMNS = (("Description", ""), ("Qty", ""), ("Net price", ""))
 LEFT, RIGHT = {"l": 100, "r": 300}, {"l": 600, "r": 800}
 
 
@@ -41,13 +42,19 @@ def form_chunk(*elements: tuple[str, dict | None]) -> SourceChunk:
 
 
 def claim(
-    *, chunk: SourceChunk, statement: str, quote: str, about: tuple[str, ...] = (), source: str = SOURCE_OPEN
+    *,
+    chunk: SourceChunk,
+    statement: str,
+    quote: str,
+    about: tuple[str, ...] = (),
+    literals: tuple[tuple[str, str], ...] = (),
+    source: str = SOURCE_OPEN,
 ) -> FactClaim:
     return FactClaim(
         statement=statement,
         predicate="states",
         roles=tuple(zip(("subject", "other"), about, strict=False)),
-        literals=(),
+        literals=literals,
         time=None,
         evidence=build_evidence(document_id="doc", chunk=chunk, quote=quote),
         source=source,
@@ -65,7 +72,7 @@ def check(*, chunk, statement, quote, about=None, also=(), things=(), words=None
         index.groups_by_ref[name] = group
         if group.admitted:
             index.surfaces[group.entity_id] = [name]
-    claims = [claim(chunk=chunk, statement=row, quote=row, source=SOURCE_STRUCTURE) for row in rows]
+    claims = [claim(chunk=chunk, statement=row, quote=row, literals=COLUMNS, source=SOURCE_STRUCTURE) for row in rows]
     extender = QuoteExtender(chunks=[chunk], structure=FormStructure(chunks=(chunk,), document=None), claims=claims)
     asked = claim(chunk=chunk, statement=statement, quote=quote, about=(*filter(None, [about]), *also))
     found = build_facts(document_id="doc", claims=[asked], index=index, fields=(), extender=extender).facts[0].record
@@ -99,16 +106,19 @@ class TestTableRow:
         [
             ("Wine Rack has net price 90,00.", "Net price = 90,00"),
             ("Wine Rack has net price 27,00.", "Qty = 2,00"),
+            ("Wine Rack has net price 2,00.", "Qty = 2,00"),
+            ("Wine Rack has quantity 2.", "Net price = 2"),
+            ("Oak Table has price 27,00.", "27,00. 2., Description ="),
         ],
-        ids=["value of another row", "value missing in the quote"],
+        ids=["value of another row", "value missing", "value of another column", "half a number", "across two rows"],
     )
     def test_a_value_is_never_supplied_by_the_extension(self, statement, quote):
         fact = check(
             chunk=table_chunk(*ROWS),
             statement=statement,
             quote=quote,
-            about=RACK,
-            words={RACK: "label"},
+            about="Oak Table" if "Oak" in statement else RACK,
+            words={RACK: "label", "Oak Table": "label"},
             rows=ROWS,
         )
 
@@ -182,7 +192,11 @@ class TestFormBlock:
 
         assert fact["flag_reasons"] == ["role_not_in_quote"]
 
-    @pytest.mark.parametrize("sides", [(LEFT, LEFT, LEFT), (None, None, None)], ids=["one column", "no positions"])
+    @pytest.mark.parametrize(
+        "sides",
+        [(LEFT, LEFT, LEFT), (None, None, None), (None, RIGHT, None), (LEFT, {"l": 600}, LEFT)],
+        ids=["one column", "no positions", "some positions", "incomplete position"],
+    )
     def test_two_parties_above_the_number_are_ambiguous(self, sides):
         fact = self.owner_of_the_number(name="Palmer Ltd", sides=sides)
 
@@ -198,6 +212,33 @@ class TestFormBlock:
         )
 
         assert fact["flag_reasons"] == ["role_not_in_quote"]
+
+
+class TestSentence:
+    @pytest.mark.parametrize(
+        ("text", "subject", "accepted"),
+        [
+            ("Acme Corp pays a fee of 50 EUR.", "Acme Corp", True),
+            ("Acme Corp is the seller. The fee is 50 EUR.", "Acme Corp", False),
+            ("Acme Corp and Beta LLC share a fee of 50 EUR.", "Acme Corp", False),
+            (
+                "\u9752\u6728\u5546\u4e8b\u304c\u58f2\u4e3b\u3067\u3059\u3002\u6599\u91d1\u306f 50 EUR.",
+                "\u9752\u6728\u5546\u4e8b",
+                False,
+            ),
+        ],
+        ids=["one sentence", "next sentence", "two parties", "sentence end without a space"],
+    )
+    def test_only_the_own_sentence_can_name_the_subject(self, text, subject, accepted):
+        fact = check(
+            chunk=SourceChunk(0, text, 0, ()),
+            statement=f"{subject}: 50 EUR",
+            quote="50 EUR",
+            about=subject,
+            things=[subject, "Beta LLC"],
+        )
+
+        assert (fact["disposition"] == "accepted") is accepted
 
 
 class TestWords:

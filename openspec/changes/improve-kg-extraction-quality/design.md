@@ -59,6 +59,7 @@ Currency codes come from the locale data that the value check already uses. A sh
 ## Risks / Trade-offs
 
 - **Wrong value from the same row.** When the model itself quotes the whole row, a fact that gives the gross price as the net price passes. This is so today. It now also reaches rows that were rejected as a whole because of the wrong reading of `VAT 10%`.
+- **Another name in the same quote.** When a quote names two participants, a fact that is about the wrong one passes unless the order gives it away. This is so today for entities and now also applies to participants that are words.
 - **A second party that was not admitted.** Code can only see parties that the admission step kept. A missed party in the same column can make the wrong owner look clear.
 - **Negation.** A sentence can say the opposite of the fact. The extension shows the reader the whole sentence, but code does not understand it.
 - **Longer quotes.** A row can be a few hundred characters. Retrieval already limits facts to a share of the result.

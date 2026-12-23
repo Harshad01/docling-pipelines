@@ -10,12 +10,17 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from docpipe.core.operators.extract.kg.application.document_structure import DocumentStructure
-from docpipe.core.operators.extract.kg.application.text_matching import locate_all
+from docpipe.core.operators.extract.kg.application.entities import position_of
+from docpipe.core.operators.extract.kg.application.text_matching import collapse_spaces, locate_all
 from docpipe.core.operators.extract.kg.domain.models import SOURCE_STRUCTURE, FactClaim
 from docpipe.core.operators.graph.domain.models import Evidence, SourceChunk
 
 # shortcut: a full stop before a capital letter ends a sentence, so "Acme Inc. Berlin" is cut in two and not extended.
-_SENTENCE_END = re.compile(r"[.!?;]\s+(?=[^\W\d_a-z]|[\"\u201c\u201e(])|\n")
+# The marks of the second group end a sentence without a space after them.
+_SENTENCE_END = re.compile(
+    r"[.!?;]\s+(?=[^\W\d_a-z]|[\"\u201c\u201e(])|[\u3002\uff01\uff1f\uff1b\u0964\u061f\u06d4]\s*|\n"
+)
+_BOX_EDGES = ("page_no", "l", "t", "r", "coord_origin")
 
 Span = tuple[int, int]
 
@@ -67,14 +72,20 @@ class QuoteExtender:
         self._chunks = {chunk.sequence: chunk for chunk in chunks}
         self._structure = structure
         self._elements: dict[int, list[_Element]] = {}
-        # Code has already placed every table row in the chunk text for its own row facts.
-        self._rows: dict[int, list[Span]] = defaultdict(list)
+        # Code has already placed every table row in the chunk text for its own row facts, keyed by column.
+        self._rows: dict[int, dict[Span, set[str]]] = defaultdict(dict)
         for claim in claims:
             if claim.source == SOURCE_STRUCTURE and claim.evidence.located:
-                self._rows[claim.chunk_sequence_number].append((claim.evidence.quote_start, claim.evidence.quote_end))
+                span = claim.evidence.quote_start, claim.evidence.quote_end
+                self._rows[claim.chunk_sequence_number].setdefault(span, set()).update(key for key, _ in claim.literals)
 
     def extend(
-        self, *, evidence: Evidence, supports: Callable[[str], bool], names_others: Callable[[str], bool]
+        self,
+        *,
+        evidence: Evidence,
+        statement: str,
+        supports: Callable[[str], bool],
+        names_others: Callable[[str], bool],
     ) -> Evidence:
         """Return the evidence with the smallest kind of place that supports the fact, or unchanged when none is unique.
 
@@ -82,13 +93,17 @@ class QuoteExtender:
         entity that is not part of the fact.
         """
         chunk = self._chunks[evidence.chunk_sequence_number]
-        quotes = locate_all(chunk_text=chunk.text, quote=evidence.quote)
+        quotes = [
+            quote
+            for quote in locate_all(chunk_text=chunk.text, quote=evidence.quote)
+            if not _cuts_a_word(text=chunk.text, at=quote[0]) and not _cuts_a_word(text=chunk.text, at=quote[1])
+        ]
         for places in (self._row_places, self._sentence_places, self._block_places):
             found = set()
             for quote in quotes:
                 fitting = (
                     place.span
-                    for place in places(chunk=chunk, quote=quote)
+                    for place in places(chunk=chunk, quote=quote, statement=statement)
                     if supports(place.text) and not names_others(place.surroundings)
                 )
                 if (smallest := next(fitting, None)) is not None:
@@ -100,16 +115,19 @@ class QuoteExtender:
                 return replace(evidence, quote=chunk.text[start:end], quote_start=start, quote_end=end)
         return evidence
 
-    def _row_places(self, *, chunk: SourceChunk, quote: Span) -> Iterator[_Place]:
-        """Yield the table row a quote touches. A quote that touches two rows belongs to neither."""
-        touched = {row for row in self._rows[chunk.sequence] if row[0] < quote[1] and quote[0] < row[1]}
-        if len(touched) == 1:
-            row = touched.pop()
-            start, end = min(row[0], quote[0]), max(row[1], quote[1])
-            # The cells of a row belong together, so other names in it do not matter.
-            yield _Place(span=(start, end), text=chunk.text[start:end], surroundings="")
+    def _row_places(self, *, chunk: SourceChunk, quote: Span, statement: str) -> Iterator[_Place]:
+        """Yield the table row that holds the quote, unless the statement names a column that the quote leaves out."""
+        quoted = chunk.text[slice(*quote)]
+        end = quote[0] + len(quoted.rstrip(" .,;|"))
+        for row, columns in self._rows[chunk.sequence].items():
+            if not (row[0] <= quote[0] and end <= row[1]):
+                continue
+            named = [column for column in columns if position_of(text=statement, words=column) is not None]
+            if all(position_of(text=quoted, words=column) is not None for column in named):
+                # The cells of a row belong together, so other names in it do not matter.
+                yield _Place(span=row, text=chunk.text[slice(*row)], surroundings="")
 
-    def _sentence_places(self, *, chunk: SourceChunk, quote: Span) -> Iterator[_Place]:
+    def _sentence_places(self, *, chunk: SourceChunk, quote: Span, statement: str) -> Iterator[_Place]:
         """Yield the sentence that holds the whole quote. A table is no prose: its rows can look like one sentence."""
         in_table = any(row[0] < quote[1] and quote[0] < row[1] for row in self._rows[chunk.sequence])
         if in_table or (chunk.structure and self._element_at(chunk=chunk, quote=quote) is None):
@@ -121,7 +139,7 @@ class QuoteExtender:
                 yield _Place(span=(start, start + len(sentence)), text=sentence, surroundings=sentence)
             start = end
 
-    def _block_places(self, *, chunk: SourceChunk, quote: Span) -> Iterator[_Place]:
+    def _block_places(self, *, chunk: SourceChunk, quote: Span, statement: str) -> Iterator[_Place]:
         """Yield the quoted form element with the elements above it in its column, one more element each time.
 
         The text between two elements of a column can belong to the column beside it, so only the column's own text
@@ -152,16 +170,31 @@ class QuoteExtender:
         return self._elements[chunk.sequence]
 
     def _locate_elements(self, *, chunk: SourceChunk) -> list[_Element]:
+        collapsed, offsets = collapse_spaces(chunk.text)
         found: list[_Element] = []
         after = 0
         for element in (chunk.structure or {}).get("elements") or []:
-            text = self._structure.element_text(ref=element["ref"]).strip()
+            text = collapse_spaces(self._structure.element_text(ref=element["ref"]))[0].strip()
             if not text:
                 continue
-            span = next((s for s in locate_all(chunk_text=chunk.text, quote=text) if s[0] >= after), None)
-            if span is None:
+            start = collapsed.find(text, after)
+            if start == -1:
                 return []
+            after = start + len(text)
             box = next(iter(element.get("provenance") or []), None)
-            found.append(_Element(span=span, text=text, in_region=bool(element.get("region_ref")), box=box))
-            after = span[1]
-        return found
+            usable = box if box and all(box.get(edge) is not None for edge in _BOX_EDGES) else None
+            span = offsets[start], offsets[after - 1] + 1
+            found.append(_Element(span=span, text=text, in_region=bool(element.get("region_ref")), box=usable))
+        if all(element.box for element in found):
+            return found
+        # One element without a position could stand in any column, so no position of the chunk can be trusted.
+        return [replace(element, box=None) for element in found]
+
+
+def _cuts_a_word(*, text: str, at: int) -> bool:
+    """Tell whether an offset lies inside a word or a number, as in "Qty = 3" taken from "Qty = 30"."""
+    before, after = text[max(0, at - 2) : at], text[at : at + 2]
+    in_word = re.search(r"\w\Z", before) and re.match(r"\w", after)
+    in_number = re.search(r"\d\Z", before) and re.match(r"[.,]\d", after)
+    after_separator = re.search(r"\d[.,]\Z", before) and re.match(r"\d", after)
+    return bool(in_word or in_number or after_separator)

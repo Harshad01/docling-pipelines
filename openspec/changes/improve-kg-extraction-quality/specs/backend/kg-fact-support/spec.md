@@ -22,7 +22,7 @@ When a located quote holds every value of a fact but lacks one of its participan
 - **THEN** the quote is not extended, and the fact is flagged with `role_not_in_quote`
 
 ### Requirement: An extension never supplies a value
-A quote SHALL be extended only when it already holds every number and date of the fact. Numbers that are part of a participant's name are exempt. A quote inside a table SHALL be extended only to its own row.
+A quote SHALL be extended only when it already holds every number and date of the fact. Numbers that are part of a participant's name are exempt. A quote inside a table SHALL be extended only to its own row, SHALL lie completely inside it, and SHALL NOT be extended when the statement names a column of that row that the quote leaves out. A quote that starts or ends inside a word or number SHALL NOT be extended.
 
 #### Scenario: Value of another row
 - **WHEN** a fact gives a product the net price that stands in the row of another product
@@ -31,6 +31,14 @@ A quote SHALL be extended only when it already holds every number and date of th
 #### Scenario: Another value of the same row
 - **WHEN** a fact states a net price of 120 with the quote `Net price = 100`, and 120 is the gross price in the same row
 - **THEN** the quote is not extended, and the fact stays flagged
+
+#### Scenario: Value of another column
+- **WHEN** a fact states that Wine Rack has a net price of 5,00 with the quote `Qty = 5,00`, and the row has a column `Net price`
+- **THEN** the quote is not extended, and the fact stays flagged
+
+#### Scenario: Half a number
+- **WHEN** the quote is `Qty = 3` and the text reads `Qty = 30`
+- **THEN** the quote is not extended
 
 #### Scenario: Number in the name
 - **WHEN** the product is called `60 Inch Table` and the quote is `Qty = 2,00`
@@ -48,11 +56,15 @@ In a quote, a number that labels a table row, as in `3., Qty = 1,00`, SHALL supp
 - **THEN** the number passes
 
 ### Requirement: A form block follows its column on the page
-A form block SHALL start from a quoted element of a native region and SHALL take in only elements above it in the same column of the same page. Text of another column SHALL NOT count as support. Without page positions, the reading order SHALL decide. A sentence or a form block SHALL NOT be used when the sentence, or any part of the column in that chunk, names an admitted entity that is not part of the fact.
+A form block SHALL start from a quoted element of a native region and SHALL take in only elements above it in the same column of the same page. Text of another column SHALL NOT count as support. When any element of the chunk has no usable position, the reading order SHALL decide for all of them. A sentence or a form block SHALL NOT be used when the sentence, or any part of the column in that chunk, names an admitted entity that is not part of the fact.
 
 #### Scenario: Two columns
 - **WHEN** the seller stands on the left, the client on the right, and a tax number below the seller, and the chunk text lists seller, client and number in this order
 - **THEN** a fact that gives the number to the seller is accepted, and a fact that gives it to the client stays flagged
+
+#### Scenario: Position missing
+- **WHEN** one party has no position on the page and another party stands above the number
+- **THEN** no column is trusted, and the fact stays flagged
 
 #### Scenario: Two parties in one column
 - **WHEN** one column holds the names of two admitted parties, above or below the number

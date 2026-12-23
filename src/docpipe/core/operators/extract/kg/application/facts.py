@@ -193,6 +193,7 @@ def _with_full_quote(
     named = {*index.positions_in(text=claim.statement), *participants}
     evidence = extender.extend(
         evidence=claim.evidence,
+        statement=claim.statement,
         supports=lambda text: not problems(text),
         names_others=lambda text: not index.positions_in(text=text).keys() <= named,
     )

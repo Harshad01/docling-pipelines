@@ -293,7 +293,8 @@ def _check_unit(*, unit: Unit | None, matches: Sequence[NumberToken]) -> str:
     if quoted_units:
         return NOT_IN_QUOTE
     # In "905-82-5399 and IBAN" the word after the number belongs to the sentence and is no unit.
-    return PASSED if unit.kind == _MEASURE and unit.token not in _UNITS else UNCHECKABLE
+    is_word = unit.kind == _MEASURE and unit.token not in _UNITS
+    return PASSED if is_word and any(quoted.unit is None for quoted in matches) else UNCHECKABLE
 
 
 def _check_date(*, date: DateToken, quote_dates: Sequence[DateToken]) -> str:
@@ -360,6 +361,8 @@ def _unit_near(*, text: str, start: int, end: int) -> Unit | None:
     before = _PREFIX_UNIT.search(text[:start])
     if before and (before.group("symbol") or _is_currency(word=before.group("code"))):
         return Unit(kind=_CURRENCY, token=(before.group("symbol") or before.group("code")).lower())
+    if before and before.group("code").lower() in _UNITS:
+        return Unit(kind=_MEASURE, token=before.group("code").lower())
     word = after.group("word") if after else ""
     if _is_currency(word=word):
         return Unit(kind=_CURRENCY, token=word.lower())
