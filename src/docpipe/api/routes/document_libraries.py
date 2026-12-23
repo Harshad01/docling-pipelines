@@ -113,6 +113,28 @@ NameQuery = Annotated[
     ),
 ]
 
+ProjectIdQuery = Annotated[
+    str | None,
+    Query(
+        description="Keep only libraries assigned to this project (UUID). Libraries without a project are left out.",
+        min_length=UUID_LENGTH,
+        max_length=UUID_LENGTH,
+        pattern=UUID_PATTERN,
+        examples=["550e8400-e29b-41d4-a716-446655440000"],
+    ),
+]
+
+DocumentSetIdQuery = Annotated[
+    str | None,
+    Query(
+        description="Keep only libraries that contain this document set (UUID)",
+        min_length=UUID_LENGTH,
+        max_length=UUID_LENGTH,
+        pattern=UUID_PATTERN,
+        examples=["550e8400-e29b-41d4-a716-446655440000"],
+    ),
+]
+
 
 # Dependency functions for parameter extraction
 def get_library_id(library_id: LibraryIdPath) -> str:
@@ -151,17 +173,23 @@ def get_pagination_params(
 
 def get_filter_params(
     name: NameQuery = None,
+    project_id: ProjectIdQuery = None,
+    document_set_id: DocumentSetIdQuery = None,
 ) -> dict:
     """Extract and validate filter parameters.
 
     Args:
         name: Library name filter
+        project_id: Project the libraries must be assigned to
+        document_set_id: Document set the libraries must contain
 
     Returns:
         Dictionary of filter parameters
     """
     return {
         "name": name,
+        "project_id": project_id,
+        "document_set_id": document_set_id,
     }
 
 
@@ -191,13 +219,15 @@ DerivativeResolverDep = Annotated[DerivativeResolverPort, Depends(get_derivative
     - `original_size` (optional): Input size in bytes (non-negative integer)
     - `final_size` (optional): Processed size in bytes (non-negative integer)
     - `tags` (optional): List of tags (no limit on count or individual tag length)
+    - `project_id` (optional): UUID of an existing project to create the library in. Omit it for a library without a project.
 
     **Response:**
     - Returns the created library with generated metadata (library_id, created_at, updated_at)
     - Initial metrics are set to zero (total_document_sets, total_documents, total_size_bytes)
 
     **Error Responses:**
-    - `400 Bad Request`: Invalid input data or validation failure
+    - `400 Bad Request`: Invalid input data, malformed `project_id` or validation failure
+    - `404 Not Found`: `project_id` names a project that does not exist
     - `409 Conflict`: Library with the same name already exists
     - `500 Internal Server Error`: Database or storage error
     """,
@@ -208,6 +238,10 @@ DerivativeResolverDep = Annotated[DerivativeResolverPort, Depends(get_derivative
         },
         400: {
             "description": "Invalid request data",
+            "model": ErrorResponse,
+        },
+        404: {
+            "description": "Project not found",
             "model": ErrorResponse,
         },
         409: {
@@ -250,6 +284,7 @@ def create_library(
         original_size=library.original_size,
         final_size=library.final_size,
         tags=library.tags or [],
+        project_id=library.project_id,
     )
 
     # Convert to response DTO
@@ -337,12 +372,17 @@ def get_library(
     **Query Parameters:**
     - `limit` (optional): Maximum number of libraries to return (default: 100, max: 1000)
     - `offset` (optional): Number of libraries to skip (default: 0)
+    - `project_id` (optional): UUID of a project. Returns only libraries assigned to it; libraries without a project are left out.
+    - `document_set_id` (optional): UUID of a document set. Returns only libraries that contain it.
+
+    The two filters combine with AND and are applied before `limit` and `offset`.
 
     **Response:**
     - Returns list of libraries with metadata
 
     **Error Responses:**
-    - `400 Bad Request`: Invalid query parameters
+    - `400 Bad Request`: Invalid query parameters, including a malformed `project_id` or `document_set_id`
+    - `404 Not Found`: `project_id` or `document_set_id` names a resource that does not exist
     - `500 Internal Server Error`: Database or storage error
     """,
     responses={
@@ -351,6 +391,10 @@ def get_library(
         },
         400: {
             "description": "Invalid query parameters",
+            "model": ErrorResponse,
+        },
+        404: {
+            "description": "Project or document set not found",
             "model": ErrorResponse,
         },
         500: {
@@ -381,12 +425,20 @@ def list_libraries(
     """
     limit, offset = pagination
 
-    logger.info("Listing libraries: limit=%s, offset=%s", limit, offset)
+    logger.info(
+        "Listing libraries: limit=%s, offset=%s, project_id=%s, document_set_id=%s",
+        limit,
+        offset,
+        filters["project_id"],
+        filters["document_set_id"],
+    )
 
     # Get libraries via service
     libraries = service.list_libraries(
         limit=limit,
         offset=offset,
+        project_id=filters["project_id"],
+        document_set_id=filters["document_set_id"],
     )
 
     # Convert to response DTOs
@@ -405,7 +457,8 @@ def list_libraries(
     Update specific fields of an existing document library.
 
     Only provided fields will be updated. Protected fields (library_id, created_at, document_set_ids)
-    cannot be modified.
+    cannot be modified. The project of a library is fixed at creation: a body that contains `project_id`
+    is rejected with 400.
 
     **Path Parameters:**
     - `library_id` (required): UUID of the library to update
@@ -573,6 +626,10 @@ def delete_library(
     This creates many-to-many relationships between the library and document sets.
     Document sets can belong to multiple libraries, and a library can contain multiple document sets.
 
+    A library that belongs to a project accepts only document sets produced in that project. If any
+    requested set was not, the request fails and no set is added. A library without a project accepts any
+    document set.
+
     **Path Parameters:**
     - `library_id` (required): UUID of the library
 
@@ -583,7 +640,8 @@ def delete_library(
     - `204 No Content`: Document sets added successfully
 
     **Error Responses:**
-    - `400 Bad Request`: Invalid ID format or document set already in library
+    - `400 Bad Request`: Invalid ID format, document set already in library, or document set not produced
+      in the library's project
     - `404 Not Found`: Library or document set does not exist
     - `500 Internal Server Error`: Database or storage error
     """,

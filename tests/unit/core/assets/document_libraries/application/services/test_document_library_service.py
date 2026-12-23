@@ -76,8 +76,9 @@ def validating_service(mock_document_library_repository, document_set_service_do
 
 @pytest.fixture
 def failing_library():
-    """Autospec'd DocumentLibrary whose add/remove of a second document set fails unexpectedly."""
+    """Autospec'd legacy DocumentLibrary whose add/remove of a second document set fails unexpectedly."""
     library = create_autospec(DocumentLibrary, instance=True)
+    library.project_id = None
     library.add_document_set.side_effect = [None, RuntimeError("storage list broken")]
     library.remove_document_set.side_effect = [None, RuntimeError("storage list broken")]
     return library

@@ -7,3 +7,5 @@ export { RunDetails } from './RunDetails';
 export { NotFound } from './NotFound';
 export { Error } from './Error';
 export { Login } from './Login';
+export { DocumentLibrary } from './DocumentLibrary';
+export { DocumentSet } from './DocumentSet';

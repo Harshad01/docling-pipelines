@@ -3,6 +3,7 @@ import operatorsReducer from '@/slices/operatorsSlice';
 import flowReducer from '@/slices/flowSlice';
 import jobRunReducer from '@/slices/jobRunSlice';
 import assetsReducer from '@/slices/assetsSlice';
+import documentAssetsReducer, { initialDocumentAssetsState } from '@/slices/documentAssetsSlice';
 import projectsReducer from '@/slices/projectsSlice';
 import notificationsReducer from '@/slices/notificationsSlice';
 import authReducer, { LOCAL_ADMIN_USER } from '@/slices/authSlice';
@@ -16,6 +17,7 @@ export const rootReducer = combineReducers({
   flow: flowReducer,
   jobRun: jobRunReducer,
   assets: assetsReducer,
+  documentAssets: documentAssetsReducer,
   projects: projectsReducer,
   notifications: notificationsReducer,
   auth: authReducer,
@@ -92,6 +94,7 @@ export function buildPreloadedState(
       selectedFlowId: null,
       selectedJobRunId: null,
     },
+    documentAssets: initialDocumentAssetsState,
     jobRun: {
       items: {},
       byJobId: {},

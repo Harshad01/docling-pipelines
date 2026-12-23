@@ -1,0 +1,29 @@
+@use '@carbon/react/scss/spacing' as *;
+@use '@carbon/react/scss/type' as *;
+@use '@carbon/react/scss/theme' as *;
+@use '../../DocumentAssets/section' as *;
+
+.section {
+  @include asset-section;
+}
+
+.heading {
+  @include asset-heading;
+}
+
+.notice {
+  @include asset-notice;
+}
+
+.muted {
+  @include asset-muted;
+  @include type-style('body-01');
+  margin: 0;
+}
+
+.availabilityCell {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-02;
+  align-items: flex-start;
+}

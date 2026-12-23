@@ -59,8 +59,13 @@ describe('NoopPanelBody', () => {
         operators: {
           metadata: {
             noop: {
+              label: 'Noop',
+              category: 'Functional',
+              description: null,
+              features: {},
+              required_features: [],
               attributes: {
-                sleep_sec: { default: 10, required: false },
+                sleep_sec: { type: 'number', default: 10, required: false },
               },
             },
           },

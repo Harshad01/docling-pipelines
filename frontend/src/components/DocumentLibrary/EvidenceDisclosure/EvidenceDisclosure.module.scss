@@ -1,0 +1,182 @@
+@use '@carbon/react/scss/spacing' as *;
+@use '@carbon/react/scss/type' as *;
+@use '@carbon/react/scss/theme' as *;
+@use '@carbon/react/scss/utilities/focus-outline' as *;
+@use '../../DocumentAssets/section' as *;
+
+.wrapper {
+  min-width: 0;
+}
+
+.content {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-05;
+  min-width: 0;
+}
+
+.section {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-03;
+  min-width: 0;
+}
+
+.sectionHeading {
+  @include type-style('heading-02');
+  color: $text-primary;
+  margin: 0;
+}
+
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-02;
+  min-width: 0;
+}
+
+.groupLabel {
+  @include type-style('label-01');
+  color: $text-secondary;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.tableScroll {
+  overflow-x: auto;
+  min-width: 0;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  background-color: $layer-01;
+  border: 1px solid $border-subtle-01;
+}
+
+.table th {
+  @include type-style('heading-compact-01');
+  color: $text-primary;
+  text-align: left;
+  padding: $spacing-03 $spacing-04;
+  border-bottom: 1px solid $border-subtle-01;
+  background-color: $layer-02;
+}
+
+.table td {
+  @include type-style('body-compact-01');
+  color: $text-primary;
+  vertical-align: top;
+  padding: $spacing-03 $spacing-04;
+  border-bottom: 1px solid $border-subtle-01;
+  overflow-wrap: anywhere;
+}
+
+.graphList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-04;
+}
+
+.graphItem {
+  background-color: $layer-01;
+  border: 1px solid $border-subtle-01;
+  padding: $spacing-04;
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-03;
+  min-width: 0;
+}
+
+.statement {
+  @include type-style('body-01');
+  color: $text-primary;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.entryList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-03;
+}
+
+.entryCard {
+  background-color: $layer-02;
+  border: 1px solid $border-subtle-01;
+  padding: $spacing-03 $spacing-04;
+  min-width: 0;
+
+  &:focus {
+    @include focus-outline('outline');
+  }
+}
+
+.vectorRow:focus {
+  @include focus-outline('outline');
+}
+
+.docIdCell {
+  display: inline-flex;
+  align-items: center;
+  gap: $spacing-02;
+  min-width: 0;
+}
+
+.citationNumber {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  min-width: 1.25rem;
+  height: 1.25rem;
+  padding: 0 $spacing-01;
+  border: 1px solid $border-subtle-01;
+  border-radius: 0.625rem;
+  background-color: $layer-01;
+  color: $text-primary;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.metaGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr));
+  gap: $spacing-03;
+  margin: 0;
+}
+
+.metaItem {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-01;
+  min-width: 0;
+}
+
+.metaTerm {
+  @include type-style('label-01');
+  color: $text-secondary;
+}
+
+.metaValue {
+  @include type-style('body-compact-01');
+  color: $text-primary;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.mutedText {
+  color: $text-secondary;
+}
+
+.safeLink {
+  @include asset-link;
+  overflow-wrap: anywhere;
+}

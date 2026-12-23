@@ -155,6 +155,24 @@ Manage collections of documents with ACL-based access control.
 | `DELETE` | `/api/v1/document-libraries/{library_id}/document-sets` | Remove a document set from a library |
 | `GET` | `/api/v1/document-libraries/{library_id}/document-sets` | List document sets in a library |
 
+A library has an optional `project_id`. `POST` accepts it and returns `404` for an unknown project and `400` for a
+malformed one. It cannot change afterwards: `PATCH` rejects a body that contains `project_id`, even `null`, with
+`400`. Libraries created without a project keep `project_id: null` and behave as before.
+
+`GET /api/v1/document-libraries` accepts two filters next to `limit` and `offset`. They combine with AND and run
+before pagination, so `offset` counts matching libraries only. The response stays a plain array.
+
+| Query parameter | Effect |
+|-----------------|--------|
+| `project_id` | Keep only libraries assigned to the project. Libraries without a project are left out. An unknown project returns `404`. |
+| `document_set_id` | Keep only libraries that contain the set. An unknown set returns `404`. |
+
+A filter that names a missing project or set never falls back to the unfiltered list.
+
+A library that belongs to a project accepts only document sets produced in that project when you call the bulk `PUT`
+on `/document-sets`. If one requested set was not produced there, the call returns `400` that names it, and no set is
+added. An unknown set returns `404`. A library without a project accepts any set, and removal is never restricted.
+
 ### Document Sets — `/api/v1/document-sets`
 
 | Method | Path | Description |
@@ -168,6 +186,17 @@ Manage collections of documents with ACL-based access control.
 | `GET` | `/api/v1/document-sets/{set_id}/data-card` | Get the provenance data card of a document set |
 | `PATCH` | `/api/v1/document-sets/{set_id}/data-card` | Update the descriptive fields of the data card (editor role) |
 | `GET` | `/api/v1/document-sets/{set_id}/derivatives` | Get the vector stores and graph stores a document set resolves to |
+| `GET` | `/api/v1/document-sets/{set_id}/document-libraries` | List the libraries that contain a document set |
+
+A document set has no project field. It belongs to the project of every live flow that its data card records with at
+least one run. A set moves when such a flow moves to another project and has no project when the flow is deleted.
+`GET /api/v1/document-sets` accepts `project_id` and then lists only the sets that belong to that project. The
+filter runs before `limit` and `offset`, `total` stays the number of items on the page, and an unknown project
+returns `404` instead of the global list.
+
+`GET /api/v1/document-sets/{set_id}/document-libraries` returns the same array as `GET /api/v1/document-libraries`,
+limited to libraries that contain the set. It accepts `project_id`, `limit` (1 to 100) and `offset`. A set that is
+in no library returns `[]`, and an unknown set or project returns `404`.
 
 The data card records which flows, jobs and runs wrote to a document set, and holds descriptive fields that a
 curator maintains. `GET` returns the whole card, with an empty `flows` list for a set no run has written to. `PATCH`
