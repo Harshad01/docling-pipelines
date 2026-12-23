@@ -91,6 +91,7 @@ class FactReader:
             graph_id=self._graph_id,
             fact_id=row["fact_id"],
             document_id=row["document_id"],
+            source_revision=row["revision"],
             statement=row["statement"],
             predicate=row["predicate"],
             roles=tuple(FactRole(role=link.role, entity_id=link.entity_id) for link in links.roles),

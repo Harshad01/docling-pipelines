@@ -68,7 +68,7 @@ def derivative_with_graph(*, set_id: str, connection: str):
     return graph_derivative(set_id, graph_store(connection=connection))
 
 
-def runner(llm, *, extension=None, clock=time.monotonic) -> RetrievalAgentRunner:
+def runner(llm, *, extension=None, clock=time.monotonic, **limit_overrides: int) -> RetrievalAgentRunner:
     retriever = VectorRetriever(
         resolver=FakeResolver(derivative(vector_store(), set_id="set-open")),
         connections=connections(),
@@ -76,7 +76,9 @@ def runner(llm, *, extension=None, clock=time.monotonic) -> RetrievalAgentRunner
         embedder=FakeEmbedder(),
         searchers={"opensearch": FakeSearcher(hits={"index-1": []})},
     )
-    return RetrievalAgentRunner(llm=llm, retriever=retriever, limits=limits(), extension=extension, clock=clock)
+    return RetrievalAgentRunner(
+        llm=llm, retriever=retriever, limits=limits(**limit_overrides), extension=extension, clock=clock
+    )
 
 
 def run(subject):
@@ -197,6 +199,16 @@ class TestPartialAvailability:
         assert result.graph_coverage["reasons"] == ["unavailable"]
         assert result.status == AgentRunStatus.PARTIAL
         assert "not-configured" not in json.dumps(llm.requests[1]["messages"]) + json.dumps(result.graph_coverage)
+
+    def test_a_library_description_that_is_too_long_loses_its_end_and_keeps_the_graph_handle(self):
+        world = world_with_fact()
+        llm = HandleAwareLLM(asks(call("describe_library", call_id="1")), says("Done."))
+
+        run(runner(llm, extension=world.extension(), max_tool_result_chars=250))
+
+        described = json.loads(llm.requests[1]["messages"][-1]["content"])
+        assert "graph_id" in described["items"][0]
+        assert described["reasons"] == ["output_limit"]
 
 
 class TestRevocationAfterDelivery:

@@ -32,6 +32,7 @@ class ChunkReference:
     graph_id: str
     document_id: str
     chunk_sequence_number: int
+    entity_ids: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, kw_only=True)

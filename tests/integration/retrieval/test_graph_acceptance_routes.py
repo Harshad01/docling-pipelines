@@ -35,6 +35,7 @@ from docpipe.api.middleware.error_handler import (
 from docpipe.api.routes import retrieval_agent
 from docpipe.api.routes.retrieval_agent import get_library_exists, retrieval_agent_lifespan, retrieval_agent_router
 from docpipe.core.adapters.llm_adapter_factory import LLMAdapterFactory
+from docpipe.core.retrieval.agent.table_tools import TABLE_TOOL_NAMES
 from docpipe.core.retrieval.application.job_queue import SearchJobQueue
 from docpipe.exceptions.docpipe_exceptions import DocpipeException
 from docpipe.utils.infrastructure.config_utils import DocpipeConfigLoader
@@ -206,7 +207,12 @@ class TestTerminalBody:
         assert response.status_code == 200
         assert set(response.json()["additional_info"]) == {"agent_trace", "agent_budget"}
         assert "graph_evidence" not in response.text and "graph_coverage" not in response.text
-        assert [tool["function"]["name"] for tool in llm.requests[0]["tools"]] == ["describe_library", "vector_search"]
+        assert [tool["function"]["name"] for tool in llm.requests[0]["tools"]] == [
+            "describe_library",
+            "vector_search",
+            "list_documents",
+            *TABLE_TOOL_NAMES,
+        ]
 
     def test_the_graph_arm_offers_the_five_graph_tools_beside_the_baseline_ones(self, make_client, library_id):
         llm = read_documents("open-1", answer=OPEN_ANSWER)
@@ -217,6 +223,8 @@ class TestTerminalBody:
         assert [tool["function"]["name"] for tool in llm.requests[0]["tools"]] == [
             "describe_library",
             "vector_search",
+            "list_documents",
+            *TABLE_TOOL_NAMES,
             "find_entities",
             "expand_entity",
             "find_path",

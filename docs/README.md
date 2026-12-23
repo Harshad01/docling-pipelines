@@ -46,6 +46,7 @@ Task-oriented guides to help you accomplish specific goals:
 - **[UI User Guide](guides/UI_USER_GUIDE.md)** - Using the React frontend: signing in, roles, and permission-gated actions
 - **[Frontend README](../frontend/README.md)** - Frontend development setup, BFF and `/auth` proxy topology, and testing role-gated components
 - **[Graph Retrieval Tools Guide](guides/RETRIEVAL_GRAPH_TOOLS_GUIDE.md)** - Scope resolution, source ACLs, traversal limits, and citation recovery for graph-assisted retrieval
+- **[Retrieval Table Tools Guide](guides/RETRIEVAL_TABLE_TOOLS_GUIDE.md)** - Exact document counts, table rows, and calculations for the retrieval agent
 
 ### Best Practices
 - **[Logging Best Practices](guides/LOGGING_BEST_PRACTICES.md)** - Security-first logging, sensitive data handling, and NFR Point 12 compliance

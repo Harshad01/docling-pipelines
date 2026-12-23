@@ -23,6 +23,7 @@ from docpipe.core.operators.graph.domain.ports.library_membership import (
 )
 from docpipe.core.operators.graph.domain.ports.source_chunk_read import SourceReadError, SourceRow
 from docpipe.core.operators.graph.domain.read_contract import CallDeadline
+from docpipe.core.retrieval.domain.ports.source_card_read import DocumentCard
 from docpipe.storage import StorageFactory
 from docpipe.storage.exceptions import StorageException
 from docpipe.utils.core.memmap_file_utils import write_chunks_to_file
@@ -727,3 +728,219 @@ class TestReadAuthorizedChunkEvidence:
             _read_evidence(reader=_reader(storage=recording), deadline=_deadline(remaining=0))
 
         assert recording.queries == []
+
+
+def _table_chunk(*, tables: list[dict[str, Any]], sequence: int = 0) -> dict[str, Any]:
+    return {"chunk": "text", "chunk_sequence_number": sequence, "structure": {"tables": tables}}
+
+
+def _iter_tables(
+    *,
+    reader: DuckDBSourceReader,
+    ids: list[str],
+    allow: Callable[[str, SourceRow], bool] = lambda document_id, row: True,
+    deadline: CallDeadline | None = None,
+) -> dict[str, list[str] | None]:
+    """The table refs per document, or None for a document that cannot be read."""
+    entries = reader.iter_tables(set_id=SET_ID, document_ids=ids, is_authorized=allow, deadline=deadline or _deadline())
+    return {
+        entry.document_id: None if entry.tables is None else [table["ref"] for table in entry.tables]
+        for entry in entries
+    }
+
+
+class TestIterTables:
+    def test_tables_of_all_chunks_are_returned_in_the_requested_order(self, storage):
+        first = [_table_chunk(tables=[{"ref": "a1"}]), _table_chunk(tables=[{"ref": "a2"}], sequence=1)]
+        _store(
+            storage=storage,
+            rows=[
+                _row(doc_id="a", doc_hash="h1", users=None, chunks=first),
+                _row(doc_id="b", doc_hash="h2", users=None, chunks=[_table_chunk(tables=[{"ref": "b1"}])]),
+            ],
+        )
+
+        assert _iter_tables(reader=_reader(storage=storage), ids=["b", "a"]) == {"b": ["b1"], "a": ["a1", "a2"]}
+
+    def test_chunks_stored_in_a_file_are_read(self, tmp_path):
+        path = str(tmp_path / "chunks.bin")
+        write_chunks_to_file(chunks_list=[_table_chunk(tables=[{"ref": "a1"}])], filepath=path)
+        canned = _CannedStorage(
+            rows=[_row(doc_id="a", doc_hash="h1", users=None, chunks={"chunks_memmap_file": path}) | {"name": None}],
+            columns=["id", "doc_id_hash", "allowed_users", "chunked_content"],
+        )
+
+        assert _iter_tables(reader=_reader(storage=canned), ids=["a"]) == {"a": ["a1"]}
+
+    def test_more_documents_than_one_batch_are_all_read(self, storage, monkeypatch):
+        monkeypatch.setattr(source_reader, "_TABLE_READ_BATCH", 2)
+        ids = [f"d{index}" for index in range(5)]
+        rows = [_row(doc_id=key, doc_hash="h", users=None, chunks=[_table_chunk(tables=[{"ref": key}])]) for key in ids]
+        _store(storage=storage, rows=rows)
+
+        assert _iter_tables(reader=_reader(storage=storage), ids=ids) == {key: [key] for key in ids}
+
+    def test_content_is_never_selected_for_a_refused_document(self, storage):
+        _store(
+            storage=storage,
+            rows=[_row(doc_id="a", doc_hash="h1", users=["bob"], chunks=[_table_chunk(tables=[{"ref": "a1"}])])],
+        )
+        recording = _RecordingStorage(inner=storage)
+
+        found = _iter_tables(reader=_reader(storage=recording), ids=["a"], allow=lambda document_id, row: False)
+
+        assert found == {"a": None}
+        assert "chunked_content" not in recording.returned_columns
+
+    def test_a_row_that_changes_between_the_two_reads_is_refused(self, storage):
+        chunks = [_table_chunk(tables=[{"ref": "a1"}])]
+        _store(storage=storage, rows=[_row(doc_id="a", doc_hash="h1", users=["alice"], chunks=chunks)])
+        answers = iter([True, False])
+
+        found = _iter_tables(reader=_reader(storage=storage), ids=["a"], allow=lambda document_id, row: next(answers))
+
+        assert found == {"a": None}
+
+    @pytest.mark.parametrize(
+        "chunks",
+        [
+            pytest.param([{"chunk": "text", "structure": None}], id="no structure"),
+            pytest.param([{"chunk": "text"}], id="no structure field"),
+            pytest.param([{"chunk": "text", "structure": {"tables": False}}], id="tables is not a list"),
+            pytest.param([{"chunk": "text", "structure": {"tables": {}}}], id="tables is an object"),
+            pytest.param(["text"], id="chunk is not an object"),
+            pytest.param("not json", id="malformed json"),
+            pytest.param(None, id="no chunks"),
+        ],
+    )
+    def test_a_document_with_unusable_chunks_has_no_tables_and_does_not_stop_the_others(self, chunks):
+        good = _row(doc_id="b", doc_hash="h2", users=None, chunks=[_table_chunk(tables=[{"ref": "b1"}])])
+        bad = _row(doc_id="a", doc_hash="h1", users=None, chunks=chunks)
+        # The table storage keeps chunk lists as JSON text.
+        rows = [row | {"name": None, "chunked_content": json.dumps(row["chunked_content"])} for row in (bad, good)]
+        canned = _CannedStorage(rows=rows, columns=["id", "doc_id_hash", "allowed_users", "chunked_content"])
+
+        assert _iter_tables(reader=_reader(storage=canned), ids=["a", "b"]) == {"a": None, "b": ["b1"]}
+
+    def test_a_malformed_access_list_a_repeated_id_and_a_missing_row_cannot_be_read(self):
+        chunks = [_table_chunk(tables=[])]
+        rows = [
+            _row(doc_id="bad-users", doc_hash="h", users="{", chunks=chunks),  # type: ignore[arg-type]
+            _row(doc_id="twice", doc_hash="h", users=None, chunks=chunks),
+            _row(doc_id="twice", doc_hash="h", users=None, chunks=chunks),
+        ]
+        canned = _CannedStorage(rows=[row | {"name": None} for row in rows], columns=["id", "chunked_content"])
+
+        found = _iter_tables(reader=_reader(storage=canned), ids=["bad-users", "twice", "missing"])
+
+        assert found == {"bad-users": None, "twice": None, "missing": None}
+
+    def test_a_table_without_a_chunk_column_reads_as_unusable(self, storage):
+        _store(storage=storage, rows=[{"id": "a", "doc_id_hash": "h1"}])
+
+        assert _iter_tables(reader=_reader(storage=storage), ids=["a"]) == {"a": None}
+
+    def test_an_expired_deadline_and_a_missing_attachment_are_errors(self, storage):
+        with pytest.raises(SourceReadError):
+            _iter_tables(reader=_reader(storage=storage), ids=["a"], deadline=_deadline(remaining=0))
+        with pytest.raises(SourceReadError):
+            _iter_tables(reader=_reader(storage=storage, refs={}), ids=["a"])
+
+
+CARD = {"kind": "Lease", "title": "Clinic lease", "summary": "A lease of rooms.", "party_entity_ids": ["p1"]}
+
+
+def _read_cards(
+    *,
+    reader: DuckDBSourceReader,
+    ids: list[str],
+    allow: Callable[[str, SourceRow], bool] = lambda document_id, row: True,
+    deadline: CallDeadline | None = None,
+) -> list[DocumentCard | None]:
+    return reader.read_cards(set_id=SET_ID, document_ids=ids, is_authorized=allow, deadline=deadline or _deadline())
+
+
+def _card_row(document_id: str, *, card: Any = CARD, users: list[str] | None = None) -> dict[str, Any]:
+    return {
+        "id": document_id,
+        "name": f"{document_id}.pdf",
+        "doc_id_hash": "h1",
+        "allowed_users": users,
+        "kg_document_card": card,
+    }
+
+
+class TestReadCards:
+    def test_cards_come_in_the_requested_order(self, storage):
+        _store(storage=storage, rows=[_card_row("a"), _card_row("b"), _card_row("c", card=None)])
+
+        assert _read_cards(reader=_reader(storage=storage), ids=["c", "b", "a"]) == [
+            DocumentCard(document_id="c", document_name="c.pdf"),
+            DocumentCard(
+                document_id="b", document_name="b.pdf", kind="Lease", title="Clinic lease", summary="A lease of rooms."
+            ),
+            DocumentCard(
+                document_id="a", document_name="a.pdf", kind="Lease", title="Clinic lease", summary="A lease of rooms."
+            ),
+        ]
+
+    def test_a_table_without_a_card_column_gives_names_only(self, storage):
+        _store(storage=storage, rows=[{"id": "a", "name": "a.pdf", "doc_id_hash": "h1"}])
+
+        assert _read_cards(reader=_reader(storage=storage), ids=["a"]) == [
+            DocumentCard(document_id="a", document_name="a.pdf")
+        ]
+
+    @pytest.mark.parametrize("card", ["not json", "[]", '"text"', '{"kind": 3, "title": " ", "summary": null}'])
+    def test_a_malformed_card_reads_like_a_missing_one(self, card):
+        rows = [_card_row("a", card=card), _card_row("b", card=json.dumps(CARD))]
+        canned = _CannedStorage(rows=rows, columns=list(rows[0]))
+
+        bad, good = _read_cards(reader=_reader(storage=canned), ids=["a", "b"])
+
+        assert bad == DocumentCard(document_id="a", document_name="a.pdf")
+        assert good is not None and good.kind == "Lease"
+
+    def test_a_card_is_never_selected_for_a_refused_document(self, storage):
+        _store(storage=storage, rows=[_card_row("a", users=["bob"])])
+        recording = _RecordingStorage(inner=storage)
+
+        found = _read_cards(reader=_reader(storage=recording), ids=["a"], allow=lambda document_id, row: False)
+
+        assert found == [None]
+        assert "kg_document_card" not in recording.returned_columns
+
+    def test_a_revoked_or_replaced_row_between_the_two_reads_has_no_card(self, storage):
+        _store(storage=storage, rows=[_card_row("a", users=["alice"])])
+        answers = iter([True, False])
+
+        found = _read_cards(reader=_reader(storage=storage), ids=["a"], allow=lambda document_id, row: next(answers))
+
+        assert found == [None]
+
+    def test_a_missing_and_a_repeated_row_are_unreadable(self):
+        rows = [_card_row("twice", card=None), _card_row("twice", card=None)]
+        canned = _CannedStorage(rows=rows, columns=list(rows[0]))
+
+        assert _read_cards(reader=_reader(storage=canned), ids=["twice", "missing"]) == [None, None]
+
+    def test_decoding_stops_at_the_deadline(self, monkeypatch):
+        rows = [_card_row("a", card=json.dumps(CARD)), _card_row("b", card=json.dumps(CARD))]
+        canned, deadline, decoded = _CannedStorage(rows=rows, columns=list(rows[0])), _deadline(), []
+
+        def decode_slowly(*, document_id: str, row: dict[str, Any]) -> DocumentCard:
+            decoded.append(document_id)
+            expire_now(deadline=deadline)
+            return DocumentCard(document_id=document_id)
+
+        monkeypatch.setattr(DuckDBSourceReader, "_card", staticmethod(decode_slowly))
+
+        with pytest.raises(SourceReadError):
+            _read_cards(reader=_reader(storage=canned), ids=["a", "b"], deadline=deadline)
+        assert decoded == ["a"]
+
+    def test_an_expired_deadline_and_a_missing_attachment_are_errors(self, storage):
+        with pytest.raises(SourceReadError):
+            _read_cards(reader=_reader(storage=storage), ids=["a"], deadline=_deadline(remaining=0))
+        with pytest.raises(SourceReadError):
+            _read_cards(reader=_reader(storage=storage, refs={}), ids=["a"])

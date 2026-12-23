@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from dataclasses import replace
 
+import pytest
+
 from docpipe.core.operators.graph.domain.read_contract import (
     CallDeadline,
     ChunkItem,
@@ -18,7 +20,7 @@ from docpipe.core.operators.graph.domain.read_contract import (
 )
 from docpipe.core.retrieval.application.graph_ledger import ChunkReference, EntityLookup
 from docpipe.core.retrieval.application.graph_revalidation import GraphRevalidator
-from tests.unit.core.operators.graph.domain.boundary_fixtures import make_evidence
+from tests.unit.core.operators.graph.domain.boundary_fixtures import COLLISION_ATTRIBUTES_JSON, make_evidence
 from tests.unit.core.retrieval.application.graph_run_fakes import GraphWorld, ScopeAwareChunkReader
 
 
@@ -108,6 +110,38 @@ class TestFacts:
         )
         world.store.sets["set-open"]["doc-open"].chunks = (GraphWorld.CHUNK_TEXT, GraphWorld.CHUNK_TEXT)
         _store_answer(world, replace(delivered, evidence=delivered.evidence[1:]))
+
+        result = _revalidate(world, delivered)
+
+        assert result.lost == {(world.handle, "fact-1")}
+
+    @pytest.mark.parametrize(
+        "changed",
+        [
+            {"statement": "Acme no longer supplies Northwind."},
+            {"predicate": "supplied"},
+            {"attributes_json": COLLISION_ATTRIBUTES_JSON.replace("}", ', "fee": "900"}', 1)},
+            {"sources": ("structure",)},
+            {"source_revision": "content:h9"},
+        ],
+        ids=lambda changed: next(iter(changed)),
+    )
+    def test_a_fact_that_changed_around_the_same_quote_is_lost(self, changed):
+        world = GraphWorld()
+        delivered = world.fact(fact_id="fact-1")
+        _store_answer(world, replace(delivered, **changed))
+
+        result = _revalidate(world, delivered)
+
+        assert result.lost == {(world.handle, "fact-1")}
+
+    def test_new_text_around_the_same_quote_and_offsets_loses_the_fact(self):
+        world = GraphWorld()
+        delivered = world.fact(fact_id="fact-1")
+        new_text = f"{GraphWorld.CHUNK_TEXT} The fee is 900."
+        world.store.sets["set-open"]["doc-open"].chunks = (new_text,)
+        (entry,) = delivered.evidence
+        _store_answer(world, replace(delivered, evidence=(replace(entry, source_text=new_text),)))
 
         result = _revalidate(world, delivered)
 
@@ -229,6 +263,15 @@ class TestChunks:
         assert result.lost_chunks == (chunk,)
         (read,) = reader.reads(method="get_chunk_context")
         assert "content:h3" in [grant.documents.get("doc-prot") for grant in read["scope"].active_grants]
+
+    def test_a_chunk_that_no_longer_shows_a_delivered_entity_is_lost(self):
+        world, _, chunk = self._world()
+        still_shown = replace(chunk, entity_ids=("entity-1",))
+        gone = replace(chunk, entity_ids=("entity-1", "entity-2"))
+
+        result = _revalidate(world, chunks=(still_shown, gone))
+
+        assert (result.surviving_chunks, result.lost_chunks) == ((still_shown,), (gone,))
 
     def test_a_reader_failure_loses_the_chunk(self):
         world, reader, chunk = self._world()

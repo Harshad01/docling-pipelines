@@ -15,6 +15,7 @@ from docpipe.core.assets.derivatives.domain.models.derivative import (
 )
 from docpipe.core.assets.derivatives.domain.ports.derivative_resolver import DerivativeResolverPort
 from docpipe.core.retrieval.application.graph_connections import GraphConnectionMap
+from docpipe.core.retrieval.application.vector_retriever import VectorRetriever
 from docpipe.core.retrieval.domain.agent_run import VectorHit
 from docpipe.core.retrieval.domain.embedding_allowlist import EmbeddingAllowlist
 from docpipe.core.retrieval.domain.vector_search import VectorSearchPort, VectorSearchTarget
@@ -110,3 +111,14 @@ class FakeEmbedder:
         if model_id in self.failing_models:
             raise RuntimeError("embedding host unreachable")
         return [0.1, 0.2, 0.3, 0.4]
+
+
+def fake_retriever(*, resolver: DerivativeResolverPort, searcher: VectorSearchPort | None = None) -> VectorRetriever:
+    """A retriever whose model and stores are in memory."""
+    return VectorRetriever(
+        resolver=resolver,
+        connections=connections(),
+        allowlist=allowlist(),
+        embedder=FakeEmbedder(),
+        searchers={"opensearch": searcher or FakeSearcher()},
+    )

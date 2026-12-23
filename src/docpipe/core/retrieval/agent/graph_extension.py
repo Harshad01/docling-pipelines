@@ -197,7 +197,7 @@ class GraphRun(ExtensionRun):
         self._initialization.handles.close()
 
     def _describing(self, *, tool: AgentTool) -> AgentTool:
-        """``describe_library`` plus one line per graph handle and the reasons some targets have none."""
+        """``describe_library`` after one line per graph handle, and the reasons some targets have none."""
         graph_items = [
             {"graph_id": graph_id, "graph": "available", "document_set_ids": list(binding.member_set_ids)}
             for graph_id, binding in self._initialization.handles.issued()
@@ -210,7 +210,8 @@ class GraphRun(ExtensionRun):
             if outcome.error is not None:
                 return outcome
             return ToolOutcome(
-                items=[*outcome.items, *graph_items],
+                # First, because a long result is cut from its end and no graph tool works without a handle.
+                items=[*graph_items, *outcome.items],
                 incomplete=outcome.incomplete or initialization.incomplete,
                 reasons=merge_reasons(outcome.reasons, initialization.reasons),
                 notes=(*outcome.notes, *initialization.notes),

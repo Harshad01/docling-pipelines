@@ -45,25 +45,36 @@ def build_retrieval_agent_run() -> AgentRunCallback | None:
     without it the agent runs the baseline. A graph arm that cannot be built keeps the agent off.
     """
     reserved = frozenset({LOCAL_PRINCIPAL_USERNAME})
+    source_reader = None
     extension = None
     try:
         settings = RetrievalAgentSettings.load()
         if settings.enabled and settings.graph_tools:
-            extension = _graph_extension(settings=settings, reserved_principals=reserved)
+            source_reader = _source_reader()
+            extension = _graph_extension(settings=settings, reserved_principals=reserved, source_reader=source_reader)
+        elif settings.enabled:
+            source_reader = _optional_source_reader()
     except Exception as exc:
         logger.error(
             "The graph arm of the retrieval agent could not be built, so the agent stays off: %s", type(exc).__name__
         )
         return None
     return RetrievalAgentFactory.create(
-        resolver_factory=_derivative_resolver, reserved_principals=reserved, extension=extension
+        resolver_factory=_derivative_resolver,
+        reserved_principals=reserved,
+        source_reader=source_reader,
+        extension=extension,
     )
 
 
-def _graph_extension(*, settings: RetrievalAgentSettings, reserved_principals: frozenset[str]) -> AgentExtension:
+def _graph_extension(
+    *, settings: RetrievalAgentSettings, reserved_principals: frozenset[str], source_reader: DuckDBSourceReader | None
+) -> AgentExtension:
     """Compose the graph arm over the same asset stores and the ``retrieval`` config blocks."""
+    if source_reader is None:
+        msg = "graph tools need the DuckDB document set store"
+        raise ValueError(msg)
     config = RetrievalConfig.load()
-    source_reader = _source_reader()
     resolver = GraphTargetResolver(
         resolver=_derivative_resolver(),
         membership=source_reader,
@@ -80,12 +91,20 @@ def _graph_extension(*, settings: RetrievalAgentSettings, reserved_principals: f
     )
 
 
-def _source_reader() -> DuckDBSourceReader:
-    """Read library membership and source chunks from the DuckDB store the document sets live in."""
+def _optional_source_reader() -> DuckDBSourceReader | None:
+    """The reader for counts and table tools; the baseline also runs without them."""
+    try:
+        return _source_reader()
+    except Exception as exc:
+        logger.error("The retrieval agent runs without counts and table tools: %s", type(exc).__name__)
+        return None
+
+
+def _source_reader() -> DuckDBSourceReader | None:
+    """The reader of the DuckDB store the document sets live in, or None when they live in another store."""
     _, repo_config = AssetRepositoryFactory.get_repository_config(asset_type_name=DocumentSet.get_config_key())
     if repo_config.get("storage_adapter", RepositoryType.DUCKDB.value) != RepositoryType.DUCKDB.value:
-        msg = "graph tools need the DuckDB document set store"
-        raise ValueError(msg)
+        return None
     database_path = repo_config.get("database_path", DocpipeConstants.DOCUMENT_SET_DEFAULT_DB_PATH)
     return DuckDBSourceReader(
         table_storage=StorageFactory.create_table_storage(storage_type="duckdb", database_path=database_path),

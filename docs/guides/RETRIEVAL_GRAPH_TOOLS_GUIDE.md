@@ -101,6 +101,9 @@ Graph read access is isolated from tabular SQL query tools:
 - Citation recovery reads raw chunks from document set storage or verified vector stores, never through document-table
   SQL helpers.
 
+The agent's own table tools are separate from both. They read the tables inside documents and follow the same access rule
+as graph reads. See the [Retrieval Table Tools Guide](RETRIEVAL_TABLE_TOOLS_GUIDE.md).
+
 ### Lifecycle revalidation
 
 Graph evidence is checked against current storage when it is recovered. Source recovery proves each cited chunk against
@@ -108,7 +111,8 @@ the current attachment: its revision, its ACL for the caller, and its exact chun
 omitted with the reason `source_unavailable`. See [Chunk binding proof](#chunk-binding-proof).
 
 During an agent run, revalidation runs both before and after answer synthesis: every fact, entity lookup, and chunk
-shown to the model is re-verified against a fresh read scope. If any evidence is lost (for example, due to ACL changes,
+shown to the model is re-verified against a fresh read scope. A fact must be the same in every field, including its
+sources and the revision it was read from; an unchanged quote in a changed document is not enough. If any evidence is lost (for example, due to ACL changes,
 revision updates, or store unavailability), the generated answer is discarded and replaced by a deterministic summary
 of surviving facts, the run status is marked `partial`, and reason codes explain the cause. Only sources that pass
 revalidation can be cited in the response. All checks are bounded by the remaining time of the run; if the deadline

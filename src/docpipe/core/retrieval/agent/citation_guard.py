@@ -8,8 +8,13 @@ from collections.abc import Collection
 from dataclasses import dataclass
 
 # The prompt asks for ``[doc:<document_id>]``, and in the graph arm ``[chunk:<document_id>:<sequence>]``.
-# A model may also join several in one bracket: ``[doc:a, chunk:a:2]``.
-_CITATION = re.compile(r"(\s?)\[((?:doc|chunk):\s*[^\]]+?)\s*\]")
+# A model may also join several in one bracket, ``[doc:a, chunk:a:2]``, or write the brackets as ``【doc:a】``.
+# A bracket that is never closed must not swallow the citation that follows it.
+_NO_NEW_CITATION = r"(?![\[【](?:doc|chunk):)"
+_CITATION = re.compile(
+    rf"\s?(?:\[((?:doc|chunk):\s*(?:{_NO_NEW_CITATION}[^\]])+?)\s*\]"
+    rf"|【((?:doc|chunk):\s*(?:{_NO_NEW_CITATION}[^】])+?)\s*】)"
+)
 _PART = re.compile(r"^(doc|chunk):\s*(.*)$", re.DOTALL)
 
 
@@ -37,7 +42,7 @@ class CitationGuard:
         def keep_or_drop(match: re.Match[str]) -> str:
             """Keep a citation whose parts were all retrieved; drop it and count it otherwise."""
             nonlocal rejected
-            parts = CitationGuard._split(cited=match.group(2))
+            parts = CitationGuard._split(cited=match.group(1) or match.group(2))
             if all(
                 CitationGuard._is_retrieved(part=part, document_ids=retrieved_document_ids, chunks=retrieved_chunks)
                 for part in parts

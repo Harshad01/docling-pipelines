@@ -304,7 +304,11 @@ class EvidenceAssemblyService:
         fact_reasons: list[ReasonCode] = []
         for index, entry in enumerate(fact.evidence):
             assembled_entry, entry_reasons = self._recover_entry(
-                entry=entry, original_index=index, scope=scope, deadline=deadline
+                entry=entry,
+                original_index=index,
+                source_revision=fact.source_revision,
+                scope=scope,
+                deadline=deadline,
             )
             fact_reasons.extend(entry_reasons)
             recovered_entries.append(assembled_entry)
@@ -337,10 +341,11 @@ class EvidenceAssemblyService:
         *,
         entry: EvidenceEntry,
         original_index: int,
+        source_revision: str,
         scope: ReadScope,
         deadline: CallDeadline,
     ) -> tuple[AssembledEvidence | None, list[ReasonCode]]:
-        """Prove one entry across each active set grant without reading denied set text."""
+        """Prove one entry across the active grants for its revision without reading denied set text."""
         if deadline.expired():
             return None, [_DEADLINE]
 
@@ -349,7 +354,7 @@ class EvidenceAssemblyService:
         hit_deadline = False
         for grant in scope.active_grants:
             revision = grant.documents.get(entry.document_id)
-            if revision is None or not self._is_content_revision(revision=revision):
+            if revision != source_revision or not self._is_content_revision(revision=source_revision):
                 continue
             if deadline.expired():
                 hit_deadline = True
@@ -357,7 +362,7 @@ class EvidenceAssemblyService:
             outcome = self._recovery.recover_evidence(
                 grant=grant,
                 chunk=chunk_ref,
-                source_revision=revision,
+                source_revision=source_revision,
                 graph_text=entry.source_text,
                 quote=entry.quote,
                 quote_start=entry.quote_start,

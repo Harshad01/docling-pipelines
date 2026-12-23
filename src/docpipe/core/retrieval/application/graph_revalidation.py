@@ -5,7 +5,7 @@
 
 Revalidation reads again instead of trusting what a call returned earlier: membership, revisions and ACLs
 come from a fresh resolution, each fact is read by ID through the same scoped reader, its evidence is proved
-again and its role IDs are projected again. A fact whose roles, anchor or evidence list differ is lost, and
+again and its role IDs are projected again. A fact that differs in anything the model saw is lost, and
 so is a fact that cannot be read at all, because evidence that cannot be verified is not delivered. Each
 delivered chunk is read again on its own through the same reader, so a chunk that carries no facts is checked too.
 """
@@ -119,7 +119,8 @@ class GraphRevalidator:
             )
             for fact in delivered:
                 key = (fact.graph_id, fact.fact_id)
-                if self._unchanged(delivered=fact, fresh=fresh.get(key)):
+                # The whole fact is compared: a replaced document can keep the quote and change the text around it.
+                if fresh.get(key) == fact:
                     surviving[key] = fact
         held_lookups = tuple(
             lookup
@@ -166,24 +167,6 @@ class GraphRevalidator:
             fresh.update({(item.fact.graph_id, item.fact.fact_id): item.fact for item in assembled.facts})
         return fresh
 
-    @staticmethod
-    def _unchanged(*, delivered: GraphFact, fresh: GraphFact | None) -> bool:
-        """Same roles, same anchor and the same evidence entries in the same order."""
-        return (
-            fresh is not None
-            and fresh.roles == delivered.roles
-            and fresh.anchor_id == delivered.anchor_id
-            and GraphRevalidator._evidence_keys(fact=fresh) == GraphRevalidator._evidence_keys(fact=delivered)
-        )
-
-    @staticmethod
-    def _evidence_keys(*, fact: GraphFact) -> list[tuple[str, int, str, int | None, int | None]]:
-        """The identity of each evidence entry, in order."""
-        return [
-            (entry.document_id, entry.chunk_sequence_number, entry.quote, entry.quote_start, entry.quote_end)
-            for entry in fact.evidence
-        ]
-
     def _lookup_holds(self, *, lookup: EntityLookup, current: CurrentTarget | None, deadline: CallDeadline) -> bool:
         """Every delivered entity is still found with at least the aliases and sources it was delivered with."""
         if current is None:
@@ -206,7 +189,7 @@ class GraphRevalidator:
         return all(self._entity_holds(delivered=item, fresh=found.get(item.entity_id)) for item in lookup.items)
 
     def _chunk_holds(self, *, chunk: ChunkReference, current: CurrentTarget | None, deadline: CallDeadline) -> bool:
-        """The chunk is still read, and proved against its source, as the current scope allows."""
+        """The chunk is still read and proved as the current scope allows, and still shows its entity IDs."""
         if current is None:
             return False
         ref = ChunkRef(document_id=chunk.document_id, chunk_sequence_number=chunk.chunk_sequence_number)
@@ -225,7 +208,9 @@ class GraphRevalidator:
             logger.warning("A graph chunk could not be revalidated: %s", type(exc).__name__)
             return False
         return any(
-            item.document_id == chunk.document_id and item.chunk_sequence_number == chunk.chunk_sequence_number
+            item.document_id == chunk.document_id
+            and item.chunk_sequence_number == chunk.chunk_sequence_number
+            and set(chunk.entity_ids) <= set(item.entity_ids)
             for item in fresh.items
         )
 

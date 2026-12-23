@@ -27,9 +27,12 @@ from docpipe.api.middleware.error_handler import (
 )
 from docpipe.api.routes.retrieval_agent import get_library_exists, retrieval_agent_lifespan, retrieval_agent_router
 from docpipe.core.adapters.llm_adapter_factory import LLMAdapterFactory
+from docpipe.core.operators.graph.domain.read_contract import CallDeadline
+from docpipe.core.retrieval.agent.table_tools import TABLE_TOOL_NAMES
 from docpipe.exceptions.docpipe_exceptions import DocpipeException
 from docpipe.utils.infrastructure.config_utils import DocpipeConfigLoader
 from tests.unit.core.retrieval.agent.fake_llm import ScriptedLLM, asks, call, says
+from tests.unit.core.retrieval.application.table_fakes import FakeTableStore, grid, library
 from tests.unit.core.retrieval.vector_fakes import FakeResolver, derivative, vector_store
 
 SUBMIT = "/v2/retrieval/agent/search"
@@ -65,7 +68,9 @@ class Backend:
 def make_client(monkeypatch):
     clients: list[TestClient] = []
 
-    def make(*, llm: ScriptedLLM, rows=(), derivatives=None, retrieval=RETRIEVAL) -> tuple[TestClient, Backend]:
+    def make(
+        *, llm: ScriptedLLM, rows=(), derivatives=None, retrieval=RETRIEVAL, tables=None
+    ) -> tuple[TestClient, Backend]:
         backend = Backend(llm=llm, rows=list(rows))
         DocpipeConfigLoader._config = {"retrieval": retrieval}
         monkeypatch.setattr(LLMAdapterFactory, "create_inference_adapter", MagicMock(return_value=llm))
@@ -75,6 +80,7 @@ def make_client(monkeypatch):
         monkeypatch.setattr(OPENSEARCH_CLIENT, MagicMock(return_value=backend.opensearch))
         resolver = FakeResolver(*(derivatives or [derivative(vector_store(), set_id="set-1")]))
         monkeypatch.setattr(retrieval_agent_wiring, "_derivative_resolver", lambda: resolver)
+        monkeypatch.setattr(retrieval_agent_wiring, "_source_reader", lambda: tables or FakeTableStore())
 
         app = FastAPI(lifespan=retrieval_agent_lifespan)
         app.state.retrieval_agent_run = retrieval_agent_wiring.build_retrieval_agent_run()
@@ -166,13 +172,52 @@ class TestBaselineArm:
             "max_elapsed_ms": 120000,
         }
 
-    def test_the_model_is_offered_exactly_the_two_baseline_tools(self, make_client):
+    def test_the_model_is_offered_the_baseline_and_the_table_tools(self, make_client):
         llm = search_then("Done.")
         client, _ = make_client(llm=llm, rows=[row("doc-1", 0.9, "text")])
 
         submit_and_poll(client)
 
-        assert [tool["function"]["name"] for tool in llm.requests[0]["tools"]] == ["describe_library", "vector_search"]
+        assert [tool["function"]["name"] for tool in llm.requests[0]["tools"]] == [
+            "describe_library",
+            "vector_search",
+            "list_documents",
+            *TABLE_TOOL_NAMES,
+        ]
+
+    def test_a_run_that_used_every_table_tool_can_be_polled(self, make_client):
+        prices = FakeTableStore()
+        prices.put("doc-1", grid(header=["Item", "Price"], rows=[["Chair", "40"], ["Table", "95"]]))
+        layouts = library(store=prices).list_layouts(deadline=CallDeadline.start())
+        table_id = layouts.items[1]["table_id"]
+        maximum = {"table_id": table_id, "column": "Price", "operation": "maximum"}
+        llm = ScriptedLLM(
+            asks(call("list_tables")),
+            asks(call("read_table_rows", arguments={"table_id": table_id})),
+            asks(call("calculate_table_column", arguments=maximum)),
+            says("The table costs most, 95 [doc:doc-1]."),
+        )
+        client, _ = make_client(llm=llm, tables=prices)
+
+        _, response = submit_and_poll(client)
+
+        assert response.status_code == 200
+        body = response.json()
+        assert (body["generated_text"], body["status"]) == ("The table costs most, 95 [doc:doc-1].", "success")
+        assert [step["tool"] for step in body["additional_info"]["agent_trace"]] == list(TABLE_TOOL_NAMES)
+
+    def test_a_run_that_listed_the_documents_can_be_polled(self, make_client):
+        documents = FakeTableStore()
+        documents.put("doc-1", card={"kind": "Lease", "title": "Clinic lease"})
+        llm = ScriptedLLM(asks(call("list_documents", arguments={"kind": "lease"})), says("There is one lease."))
+        client, _ = make_client(llm=llm, tables=documents)
+
+        _, response = submit_and_poll(client)
+
+        assert response.status_code == 200
+        body = response.json()
+        assert (body["generated_text"], body["status"]) == ("There is one lease.", "success")
+        assert [step["tool"] for step in body["additional_info"]["agent_trace"]] == ["list_documents"]
 
     def test_the_caller_name_reaches_a_protected_store_as_the_filter_and_the_local_principal_matches_nothing(
         self, make_client

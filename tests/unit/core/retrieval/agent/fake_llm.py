@@ -120,3 +120,8 @@ class Gate:
     def __call__(self) -> None:
         self.entered.set()
         self.open.wait(timeout=5)
+
+
+def change_before_the_answer(llm: ScriptedLLM, change: Callable[[], Any]) -> None:
+    """Run ``change`` after the first tool results and before the model answers."""
+    llm.on_call = lambda: change() if llm.calls == 2 else None
