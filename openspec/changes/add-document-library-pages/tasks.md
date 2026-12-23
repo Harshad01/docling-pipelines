@@ -50,6 +50,13 @@ Each task is at most two hours. The upstream data-card, derivative, retrieval-se
 - [x] 5.5 [frontend] (1h) Perform keyboard and screen-reader checks across tables, dialogs, tabs, chat, retry, and citation disclosure; verify no keyboard trap or focus loss outside intentional modal focus containment. Real screen-reader check waived by lead; automated keyboard and semantic checks accepted.
 - [x] 5.6 [both] (1h) Run `openspec validate add-document-library-pages --strict`, reconcile scenario coverage against implementation tests, and obtain approval before archive; verify every advertised capability has evidence and remaining limitations are explicit.
 
+## 6. Chat panel
+
+- [ ] 6.1 [frontend] Render answers as Markdown; verify tables, lists, code, raw HTML, images, unsafe links and a wide table on a narrow screen.
+- [ ] 6.2 [frontend] Show citations as numbers that open their source; verify repeated documents, both bracket forms, several references in one bracket, code blocks, missing evidence and keyboard use.
+- [ ] 6.3 [frontend] Rebuild the chat layout with a scrolling transcript and a fixed composer; verify Enter, Shift+Enter, input methods, scrolling, focus and the existing chat states.
+- [ ] 6.4 [frontend] Update the user guide and check the panel in a browser in both themes, on a wide and a narrow screen.
+
 ## Workflow follow-up
 
 - Archive only after implementation, required tests, and approval are complete.

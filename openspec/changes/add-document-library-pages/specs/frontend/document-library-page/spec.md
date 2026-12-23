@@ -76,6 +76,43 @@ Chat SHALL display `generated_text`, SQL/vector `results`, and typed `additional
 - **WHEN** generated text is absent but either SQL/vector results or graph evidence is nonempty
 - **THEN** the UI shows the returned evidence and states that answer text is unavailable rather than claiming no evidence
 
+### Requirement: Formatted answer text
+Chat SHALL render `generated_text` as Markdown with paragraphs, headings, lists, emphasis, code and tables. Raw HTML in an answer SHALL be shown as text. Images SHALL NOT be loaded. Only `http` and `https` links SHALL be active. A wide table SHALL scroll inside the answer, never the page. The question SHALL be shown as plain text.
+
+#### Scenario: Answer with a table
+- **WHEN** an answer contains a Markdown table with 20 rows and a long text column
+- **THEN** a table with header cells is shown, its text wraps, and the page has no horizontal scrollbar at 375 pixels width
+
+#### Scenario: Unsafe content in an answer
+- **WHEN** an answer contains a script tag, an image with a remote address and a link with a `javascript:` address
+- **THEN** no script runs, no request leaves the browser and the link is plain text
+
+### Requirement: Readable citations
+Chat SHALL show each `[doc:<id>]` and `[chunk:<id>:<n>]` citation as a small number instead of the ID, also when it is written with `【】`. The same document SHALL keep its number within an answer. The accessible name SHALL state the document name when returned, otherwise the ID. Activating a number SHALL open the sources and move focus to that document. A cited document without returned evidence SHALL have a number that is not a control.
+
+#### Scenario: Two citations of one document
+- **WHEN** an answer cites document A, then B, then A again
+- **THEN** the numbers 1, 2 and 1 are shown and no document ID is visible in the answer text
+
+#### Scenario: Open a cited source
+- **WHEN** a keyboard user activates number 2
+- **THEN** the sources open and focus moves to the evidence of document B
+
+#### Scenario: Citation inside code
+- **WHEN** the text `[doc:x]` is inside a code block
+- **THEN** it stays unchanged
+
+### Requirement: Chat layout
+The transcript SHALL scroll between a fixed header and a composer that stays visible. A question and its answer SHALL be distinguishable without relying on color alone. Enter SHALL send and Shift+Enter SHALL add a line, but Enter SHALL NOT send while an input method is composing text. A new question SHALL be scrolled into view. When an answer arrives, the transcript SHALL scroll only if the reader was at its end.
+
+#### Scenario: Long answer
+- **WHEN** an answer is longer than the window
+- **THEN** the composer stays visible and only the transcript scrolls
+
+#### Scenario: Reader scrolled up
+- **WHEN** the reader looks at an earlier answer while a new answer arrives
+- **THEN** the scroll position does not change
+
 ### Requirement: Pending work and errors
 Leaving Chat or changing identity/library SHALL stop local polling and prevent late responses from appearing elsewhere. The UI SHALL explain that stopping local polling does not cancel server work. It SHALL show normalized errors for 400/401/403/404/500, disabled service for 501, and busy service for 503. A retry SHALL require an explicit action and never duplicate a pending submission automatically.
 
