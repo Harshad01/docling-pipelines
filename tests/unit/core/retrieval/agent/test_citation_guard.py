@@ -95,3 +95,9 @@ def test_a_chunk_number_written_in_non_ascii_digits_is_not_a_citation_of_the_chu
     answer = guard_with_chunks("Supplied [chunk:doc-1:\u0660].")
 
     assert (answer.text, answer.rejected) == ("Supplied.", 1)
+
+
+def test_a_citation_in_other_brackets_is_checked_as_well():
+    guarded = CitationGuard.apply(text="Acme【doc:d1】 and Beta【doc:set-1】.", retrieved_document_ids={"d1"})
+
+    assert (guarded.text, guarded.rejected) == ("Acme【doc:d1】 and Beta.", 1)

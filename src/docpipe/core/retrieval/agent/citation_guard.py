@@ -8,8 +8,8 @@ from collections.abc import Collection
 from dataclasses import dataclass
 
 # The prompt asks for ``[doc:<document_id>]``, and in the graph arm ``[chunk:<document_id>:<sequence>]``.
-# A model may also join several in one bracket: ``[doc:a, chunk:a:2]``.
-_CITATION = re.compile(r"(\s?)\[((?:doc|chunk):\s*[^\]]+?)\s*\]")
+# A model may also join several in one bracket, ``[doc:a, chunk:a:2]``, or write the brackets as ``【doc:a】``.
+_CITATION = re.compile(r"(\s?)[\[【]((?:doc|chunk):\s*[^\]】]+?)\s*[\]】]")
 _PART = re.compile(r"^(doc|chunk):\s*(.*)$", re.DOTALL)
 
 
