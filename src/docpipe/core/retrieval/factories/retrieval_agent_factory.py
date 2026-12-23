@@ -43,7 +43,7 @@ class RetrievalAgentFactory:
 
         The agent stays off, with one log line that names no setting value, when the routes are disabled,
         ``retrieval.llm`` is missing or unusable, or the model adapter cannot call tools. Without a
-        ``source_reader`` the agent has no counts and no table tools. ``extension`` is the only difference
+        ``source_reader`` the agent has no counts, no document list and no table tools. ``extension`` is the only difference
         between the two evaluation arms.
         """
         try:
@@ -84,6 +84,7 @@ class RetrievalAgentFactory:
                 retriever=retriever,
                 limits=settings.limits,
                 table_source=table_source,
+                card_reader=source_reader,
                 extension=extension,
             )
         except Exception as exc:

@@ -210,6 +210,7 @@ class TestTerminalBody:
         assert [tool["function"]["name"] for tool in llm.requests[0]["tools"]] == [
             "describe_library",
             "vector_search",
+            "list_documents",
             *TABLE_TOOL_NAMES,
         ]
 
@@ -222,6 +223,7 @@ class TestTerminalBody:
         assert [tool["function"]["name"] for tool in llm.requests[0]["tools"]] == [
             "describe_library",
             "vector_search",
+            "list_documents",
             *TABLE_TOOL_NAMES,
             "find_entities",
             "expand_entity",

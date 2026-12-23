@@ -1,7 +1,7 @@
 # Retrieval Table Tools Guide
 
-This guide explains how the retrieval agent counts documents and reads the tables inside them. It covers what each tool
-returns, how numbers are read, who can see which rows, and what makes a result incomplete.
+This guide explains how the retrieval agent counts and lists documents and reads the tables inside them. It covers what
+each tool returns, how numbers are read, who can see which rows, and what makes a result incomplete.
 
 ## Table of Contents
 
@@ -9,7 +9,8 @@ returns, how numbers are read, who can see which rows, and what makes a result i
 - [Availability](#availability)
 - [Access](#access)
 - [Tool contracts](#tool-contracts)
-  - [Document counts](#document-counts)
+  - [Document counts and kinds](#document-counts-and-kinds)
+  - [list_documents](#list_documents)
   - [list_tables](#list_tables)
   - [read_table_rows](#read_table_rows)
   - [calculate_table_column](#calculate_table_column)
@@ -29,7 +30,8 @@ read, so they can answer such questions exactly:
 
 | Question | Tool |
 | --- | --- |
-| How many documents are there? | `describe_library` |
+| How many documents are there, and of which kinds? | `describe_library` |
+| Which documents are there? Which one is the clinic lease? | `list_documents` |
 | Which item has the highest gross value? | `calculate_table_column` with `maximum` |
 | What is the total net worth? | `calculate_table_column` with `sum` |
 | List all shoes. | `read_table_rows`, page by page |
@@ -43,16 +45,18 @@ copied, so a change of the document set shows up in the next call.
 
 The tools are part of the retrieval agent, with and without graph tools. They need no setting of their own.
 
-- The document sets must be stored in DuckDB. With another store the agent runs without counts and table tools. Graph
+- The document sets must be stored in DuckDB. With another store the agent runs without counts, document list and table tools. Graph
   tools need DuckDB themselves: with `graph_tools: true` and another store the agent stays off.
 - Documents must be chunked with native structure. A document that was stored without it is reported as
   `source_unavailable`. Run its flow again to add the structure.
+- Kinds, titles and summaries come from the card that `kg_extract` writes for each document. A document without a card
+  is counted and listed by name.
 
 ---
 
 ## Access
 
-Membership, revision and access are resolved for the calling user on every call, before any cell is read:
+Membership, revision and access are resolved for the calling user on every call, before any cell or card is read:
 
 | Set ACL state | Rows the caller gets |
 | --- | --- |
@@ -69,10 +73,38 @@ revision is used once. If the two sets hold different revisions, it counts once,
 
 Every result has `items`, `incomplete` and `reasons`. The first item is a summary.
 
-### Document counts
+### Document counts and kinds
 
-`describe_library` starts with `library_document_count`, which counts each document once, and adds `document_count` to
-each document set. A count is `null` when it is not known.
+`describe_library` starts with `library_document_count`, which counts each document once, and adds these fields to each
+document set. A value is `null` when it is not known.
+
+| Field | Meaning |
+| --- | --- |
+| `document_count` | Documents of the set that the caller may read. |
+| `kinds` | Up to 20 kinds, each with its number of `documents`, the most frequent first. |
+| `kinds_left_out` | Kinds that are not listed. Fewer than 20 are listed when a library has many sets. |
+| `documents_without_kind` | Documents without a card, or with a card that has no kind. |
+
+Kinds that differ only in case or white space are one kind. The `summary` and `purpose` that people write for a document
+set are shown unchanged next to these fields. Nothing is written back to the document set.
+
+### `list_documents`
+
+| Argument | Type | Required | Description |
+| --- | --- | --- | --- |
+| `kind` | string | No | Return only documents of this kind. |
+| `words` | string | No | Return only documents with all of these words in their name, kind, title or summary. |
+| `offset` | integer | No | Where to start. Default `0`. |
+
+The summary holds `documents_total` and `offset`. The total is `null` when some documents could not be read. Each item
+after it is a document with `document_id`, `document_set_id`, `document_name`, `kind`, `title` and `summary`, ordered by
+name. A page has up to 20 documents, or fewer when the result would be too long. The last item holds `next_offset`.
+
+Words are matched against names and cards, not against the text of the documents. When nothing matches, the word can
+still occur in a document.
+
+A card is generated text. The agent uses it to choose documents and never as proof: a citation of a document that was
+seen only in this list is removed, and the status is `partial`.
 
 ### `list_tables`
 
@@ -161,7 +193,7 @@ the same note. Any incomplete result makes the status of the run `partial`.
 ## Check before delivery
 
 The answer may cite the documents that a table tool returned. Before the answer is delivered, every document behind a
-table result must still be readable by the caller, in the same document set and at the revision that was read. A count
+table result and every document that `list_documents` showed must still be readable by the caller, in the same document set and at the revision that was read. A count
 alone is not checked again. If one was removed, replaced or
 revoked, or if there is no time left to check, the answer is replaced by a fixed text and the status is `partial`. A
 document that was added in the meantime does not matter.
@@ -174,6 +206,10 @@ document that was added in the meantime does not matter.
 | --- | ---: |
 | Documents per library | 10,000 |
 | Layouts per result | 50 |
+| Kinds per document set | 20 |
+| Documents per page | 20, or less when `max_tool_result_chars` is reached |
+| Characters of a name, title or summary | 300 |
+| Characters of a kind | 80 |
 | Rows per page | 100, or less when `max_tool_result_chars` is reached |
 | Tied rows | 10 |
 | Units per calculation | 20 |

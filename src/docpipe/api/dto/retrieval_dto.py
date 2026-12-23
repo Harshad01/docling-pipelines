@@ -20,6 +20,7 @@ from pydantic import (
 AgentToolName = Literal[
     "describe_library",
     "vector_search",
+    "list_documents",
     "list_tables",
     "read_table_rows",
     "calculate_table_column",

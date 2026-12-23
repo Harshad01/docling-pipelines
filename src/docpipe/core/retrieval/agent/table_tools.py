@@ -58,7 +58,7 @@ class TableTools:
         """Return the three tools."""
 
         def list_tables(*, arguments: ListTablesArguments, deadline: CallDeadline) -> ToolOutcome:
-            return TableTools._deliver(tables=tables, result=tables.list_layouts(deadline=deadline), deadline=deadline)
+            return TableTools.deliver(tables=tables, result=tables.list_layouts(deadline=deadline), deadline=deadline)
 
         def read_table_rows(*, arguments: ReadTableRowsArguments, deadline: CallDeadline) -> ToolOutcome:
             result = tables.read_rows(
@@ -70,7 +70,7 @@ class TableTools:
                 offset=arguments.offset,
                 deadline=deadline,
             )
-            return TableTools._deliver(tables=tables, result=result, deadline=deadline)
+            return TableTools.deliver(tables=tables, result=result, deadline=deadline)
 
         def calculate_table_column(*, arguments: CalculateTableColumnArguments, deadline: CallDeadline) -> ToolOutcome:
             result = tables.calculate(
@@ -80,7 +80,7 @@ class TableTools:
                 document_id=arguments.document_id,
                 deadline=deadline,
             )
-            return TableTools._deliver(tables=tables, result=result, deadline=deadline)
+            return TableTools.deliver(tables=tables, result=result, deadline=deadline)
 
         return [
             AgentTool.typed(
@@ -106,7 +106,8 @@ class TableTools:
         ]
 
     @staticmethod
-    def _deliver(*, tables: LibraryTables, result: TableResult, deadline: CallDeadline) -> ToolOutcome:
+    def deliver(*, tables: LibraryTables, result: TableResult, deadline: CallDeadline) -> ToolOutcome:
+        """Hand a result to the agent and record its documents, unless it came too late."""
         if deadline.expired():
             return ToolOutcome(incomplete=True, reasons=("deadline",))
         tables.record_delivery(result=result)

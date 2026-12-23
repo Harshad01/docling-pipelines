@@ -18,6 +18,7 @@ from docpipe.core.assets.document_sets.adapters.duckdb.source_reader import Duck
 from docpipe.core.operators.graph.domain.read_contract import CallDeadline
 from docpipe.core.retrieval.agent.agent_tool import AgentTool, ToolOutcome
 from docpipe.core.retrieval.agent.baseline_tools import BaselineTools
+from docpipe.core.retrieval.application.library_cards import LibraryCards
 from docpipe.core.retrieval.application.library_population import LibraryPopulationReader
 from docpipe.core.retrieval.application.library_tables import LibraryTableSource
 from docpipe.core.retrieval.application.vector_retriever import VectorRetriever
@@ -51,6 +52,7 @@ def document(document_id: str, *tables: dict[str, Any], text: str = "Invoice", u
         "doc_id_hash": f"hash-{document_id}",
         "allowed_users": users,
         "chunked_content": [chunk],
+        "kg_document_card": {"kind": text, "title": f"{text} {document_id}", "summary": None},
     }
 
 
@@ -71,7 +73,7 @@ def tools(tmp_path: Path) -> dict[str, AgentTool]:
             header=["Description", "Networth", "Gross worth"],
             users=listed,
         ),
-        document("contract", text="The parties agree on delivery by sea.", users=listed),
+        document("contract", text="Contract", users=listed),
         invoice("not-yours", [["Yacht", "9 000,00", "9 900,00"]], users=["bob"]),
     ]
     storage = StorageFactory.create_table_storage(storage_type="duckdb", database_path=str(tmp_path / "sets.duckdb"))
@@ -100,7 +102,9 @@ def tools(tmp_path: Path) -> dict[str, AgentTool]:
     )
     request = AgentRunRequest(owner=CALLER, document_library_id="lib-1", query="q", limit=3)
     tables = source.open_run(library_id="lib-1", caller=CALLER)
-    return {tool.name: tool for tool in BaselineTools.build(retriever=retriever, request=request, tables=tables)}
+    cards = LibraryCards(reader=reader, tables=tables, max_result_chars=2_000)
+    built = BaselineTools.build(retriever=retriever, request=request, tables=tables, cards=cards)
+    return {tool.name: tool for tool in built}
 
 
 def run(tool: AgentTool, **arguments: Any) -> ToolOutcome:
@@ -115,6 +119,15 @@ def line_table(tools) -> str:
 
 def test_the_count_covers_every_readable_document_with_and_without_tables(tools):
     assert run(tools["describe_library"]).items[0] == {"library_document_count": 4}
+
+
+def test_the_kinds_and_the_list_come_from_the_stored_cards(tools):
+    overview = run(tools["describe_library"]).items[1]
+    contracts = run(tools["list_documents"], kind="contract", words="contract.pdf")
+
+    assert overview["kinds"] == [{"kind": "Invoice", "documents": 3}, {"kind": "Contract", "documents": 1}]
+    assert [item["title"] for item in contracts.items[1:-1]] == ["Contract contract"]
+    assert contracts.incomplete is False
 
 
 def test_the_line_tables_of_all_invoices_are_one_layout(tools):

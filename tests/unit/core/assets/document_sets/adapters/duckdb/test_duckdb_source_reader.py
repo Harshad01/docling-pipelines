@@ -23,6 +23,7 @@ from docpipe.core.operators.graph.domain.ports.library_membership import (
 )
 from docpipe.core.operators.graph.domain.ports.source_chunk_read import SourceReadError, SourceRow
 from docpipe.core.operators.graph.domain.read_contract import CallDeadline
+from docpipe.core.retrieval.domain.ports.source_card_read import DocumentCard
 from docpipe.storage import StorageFactory
 from docpipe.storage.exceptions import StorageException
 from docpipe.utils.core.memmap_file_utils import write_chunks_to_file
@@ -844,3 +845,87 @@ class TestIterTables:
             _iter_tables(reader=_reader(storage=storage), ids=["a"], deadline=_deadline(remaining=0))
         with pytest.raises(SourceReadError):
             _iter_tables(reader=_reader(storage=storage, refs={}), ids=["a"])
+
+
+CARD = {"kind": "Lease", "title": "Clinic lease", "summary": "A lease of rooms.", "party_entity_ids": ["p1"]}
+
+
+def _read_cards(
+    *,
+    reader: DuckDBSourceReader,
+    ids: list[str],
+    allow: Callable[[str, SourceRow], bool] = lambda document_id, row: True,
+    deadline: CallDeadline | None = None,
+) -> list[DocumentCard | None]:
+    return reader.read_cards(set_id=SET_ID, document_ids=ids, is_authorized=allow, deadline=deadline or _deadline())
+
+
+def _card_row(document_id: str, *, card: Any = CARD, users: list[str] | None = None) -> dict[str, Any]:
+    return {
+        "id": document_id,
+        "name": f"{document_id}.pdf",
+        "doc_id_hash": "h1",
+        "allowed_users": users,
+        "kg_document_card": card,
+    }
+
+
+class TestReadCards:
+    def test_cards_come_in_the_requested_order(self, storage):
+        _store(storage=storage, rows=[_card_row("a"), _card_row("b"), _card_row("c", card=None)])
+
+        assert _read_cards(reader=_reader(storage=storage), ids=["c", "b", "a"]) == [
+            DocumentCard(document_id="c", document_name="c.pdf"),
+            DocumentCard(
+                document_id="b", document_name="b.pdf", kind="Lease", title="Clinic lease", summary="A lease of rooms."
+            ),
+            DocumentCard(
+                document_id="a", document_name="a.pdf", kind="Lease", title="Clinic lease", summary="A lease of rooms."
+            ),
+        ]
+
+    def test_a_table_without_a_card_column_gives_names_only(self, storage):
+        _store(storage=storage, rows=[{"id": "a", "name": "a.pdf", "doc_id_hash": "h1"}])
+
+        assert _read_cards(reader=_reader(storage=storage), ids=["a"]) == [
+            DocumentCard(document_id="a", document_name="a.pdf")
+        ]
+
+    @pytest.mark.parametrize("card", ["not json", "[]", '"text"', '{"kind": 3, "title": " ", "summary": null}'])
+    def test_a_malformed_card_reads_like_a_missing_one(self, card):
+        rows = [_card_row("a", card=card), _card_row("b", card=json.dumps(CARD))]
+        canned = _CannedStorage(rows=rows, columns=list(rows[0]))
+
+        bad, good = _read_cards(reader=_reader(storage=canned), ids=["a", "b"])
+
+        assert bad == DocumentCard(document_id="a", document_name="a.pdf")
+        assert good is not None and good.kind == "Lease"
+
+    def test_a_card_is_never_selected_for_a_refused_document(self, storage):
+        _store(storage=storage, rows=[_card_row("a", users=["bob"])])
+        recording = _RecordingStorage(inner=storage)
+
+        found = _read_cards(reader=_reader(storage=recording), ids=["a"], allow=lambda document_id, row: False)
+
+        assert found == [None]
+        assert "kg_document_card" not in recording.returned_columns
+
+    def test_a_revoked_or_replaced_row_between_the_two_reads_has_no_card(self, storage):
+        _store(storage=storage, rows=[_card_row("a", users=["alice"])])
+        answers = iter([True, False])
+
+        found = _read_cards(reader=_reader(storage=storage), ids=["a"], allow=lambda document_id, row: next(answers))
+
+        assert found == [None]
+
+    def test_a_missing_and_a_repeated_row_are_unreadable(self):
+        rows = [_card_row("twice", card=None), _card_row("twice", card=None)]
+        canned = _CannedStorage(rows=rows, columns=list(rows[0]))
+
+        assert _read_cards(reader=_reader(storage=canned), ids=["twice", "missing"]) == [None, None]
+
+    def test_an_expired_deadline_and_a_missing_attachment_are_errors(self, storage):
+        with pytest.raises(SourceReadError):
+            _read_cards(reader=_reader(storage=storage), ids=["a"], deadline=_deadline(remaining=0))
+        with pytest.raises(SourceReadError):
+            _read_cards(reader=_reader(storage=storage, refs={}), ids=["a"])

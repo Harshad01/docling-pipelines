@@ -17,6 +17,7 @@ from docpipe.core.retrieval.agent.extension import AgentExtension, ExtensionDeli
 from docpipe.core.retrieval.agent.prompt_host import PromptHost
 from docpipe.core.retrieval.agent.table_tools import TABLE_TOOL_NAMES
 from docpipe.core.retrieval.application.agent_host_settings import AgentLimits
+from docpipe.core.retrieval.application.library_cards import LibraryCards
 from docpipe.core.retrieval.application.library_tables import LibraryTables, LibraryTableSource
 from docpipe.core.retrieval.application.vector_retriever import VectorRetriever
 from docpipe.core.retrieval.domain.agent_run import (
@@ -26,11 +27,13 @@ from docpipe.core.retrieval.domain.agent_run import (
     VectorHit,
     VectorResult,
 )
+from docpipe.core.retrieval.domain.ports.source_card_read import SourceCardReadPort
 from docpipe.utils.infrastructure.logging import get_logger
 
 logger = get_logger()
 
 _VECTOR_SEARCH = "vector_search"
+# ``list_documents`` is not here: a card is generated text, so it cannot back a citation.
 _DOCUMENT_TOOLS = frozenset({_VECTOR_SEARCH, *TABLE_TOOL_NAMES})
 _SOURCES_CHANGED = (
     "Documents behind this answer changed or can no longer be read, so no answer is given. Please ask again."
@@ -51,6 +54,7 @@ class RetrievalAgentRunner:
         retriever: VectorRetriever,
         limits: AgentLimits,
         table_source: LibraryTableSource | None = None,
+        card_reader: SourceCardReadPort | None = None,
         extension: AgentExtension | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
@@ -58,6 +62,7 @@ class RetrievalAgentRunner:
         self._retriever = retriever
         self._limits = limits
         self._table_source = table_source
+        self._card_reader = card_reader
         self._extension = extension
         self._clock = clock
 
@@ -65,7 +70,9 @@ class RetrievalAgentRunner:
         """Run the loop, then keep only citations of documents and chunks the run retrieved."""
         started_at = self._clock()
         tables = self._open_tables(request=request)
-        tools = BaselineTools.build(retriever=self._retriever, request=request, tables=tables)
+        tools = BaselineTools.build(
+            retriever=self._retriever, request=request, tables=tables, cards=self._open_cards(tables=tables)
+        )
         session = await self._start_session(request=request, started_at=started_at)
         try:
             tools = list(await asyncio.to_thread(session.tools, baseline=tools))
@@ -111,12 +118,20 @@ class RetrievalAgentRunner:
             return None
         return self._table_source.open_run(library_id=request.document_library_id, caller=request.owner)
 
+    def _open_cards(self, *, tables: LibraryTables | None) -> LibraryCards | None:
+        """The card reads of this run, or None when the document set store does not offer them."""
+        if tables is None or self._card_reader is None:
+            return None
+        return LibraryCards(
+            reader=self._card_reader, tables=tables, max_result_chars=self._limits.max_tool_result_chars
+        )
+
     async def _withhold_stale(
         self, *, delivery: ExtensionDelivery, tables: LibraryTables | None, started_at: float
     ) -> ExtensionDelivery:
-        """Replace the answer when a document behind a table result was removed, replaced or revoked.
+        """Replace the answer when a document that a table result or a document list showed is not the same any more.
 
-        A check that fails or does not finish in the time left counts as failed.
+        It may have been removed, replaced or revoked. A check that fails or does not finish in the time left counts as failed.
         """
         if delivery.answer is None or tables is None or not tables.has_evidence:
             return delivery
@@ -126,10 +141,10 @@ class RetrievalAgentRunner:
             if await asyncio.wait_for(check, timeout=max(deadline.remaining(), 0.001)):
                 return delivery
         except TimeoutError:
-            logger.warning("The documents behind a table answer could not be checked in time")
+            logger.warning("The documents behind an answer could not be checked in time")
         except Exception as error:
             # The answer must not leave unchecked, whatever went wrong in the store.
-            logger.warning("The documents behind a table answer could not be checked: %s", type(error).__name__)
+            logger.warning("The documents behind an answer could not be checked: %s", type(error).__name__)
         return replace(delivery, answer=_SOURCES_CHANGED, incomplete=True)
 
     async def _start_session(self, *, request: AgentRunRequest, started_at: float) -> ExtensionRun:

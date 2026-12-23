@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: The Docling-pipeline Contributors
 # SPDX-License-Identifier: MIT
 
-"""The tools every arm has: ``describe_library``, ``vector_search`` and the table tools. SQL is not offered."""
+"""The tools every arm has: ``describe_library``, ``vector_search``, the card and the table tools. No SQL."""
 
 from typing import Any
 
@@ -9,7 +9,9 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from docpipe.core.operators.graph.domain.read_contract import CallDeadline, ReasonCode, merge_reasons
 from docpipe.core.retrieval.agent.agent_tool import AgentTool, ToolOutcome
+from docpipe.core.retrieval.agent.card_tools import CardTools
 from docpipe.core.retrieval.agent.table_tools import TableTools
+from docpipe.core.retrieval.application.library_cards import GENERATED_NOTE, LibraryCards
 from docpipe.core.retrieval.application.library_tables import LibraryTables
 from docpipe.core.retrieval.application.vector_retriever import VectorRetriever
 from docpipe.core.retrieval.domain.agent_run import AgentRunRequest
@@ -39,9 +41,16 @@ class BaselineTools:
 
     @staticmethod
     def build(
-        *, retriever: VectorRetriever, request: AgentRunRequest, tables: LibraryTables | None = None
+        *,
+        retriever: VectorRetriever,
+        request: AgentRunRequest,
+        tables: LibraryTables | None = None,
+        cards: LibraryCards | None = None,
     ) -> list[AgentTool]:
-        """Return the tools of this run. Without ``tables`` there are no counts and no table tools."""
+        """Return the tools of this run.
+
+        Without ``tables`` there are no counts and no table tools; without ``cards`` no kinds and no document list.
+        """
 
         def describe_library(*, arguments: DescribeLibraryArguments, deadline: CallDeadline) -> ToolOutcome:
             if deadline.expired():
@@ -57,7 +66,8 @@ class BaselineTools:
                 }
                 for document_set in description.sets
             ]
-            reasons: tuple[ReasonCode, ...] = ("unavailable",) if description.notes else ()
+            notes = description.notes
+            reasons: tuple[ReasonCode, ...] = ("unavailable",) if notes else ()
             if tables is not None:
                 population = tables.population(deadline=deadline)
                 counts = population.set_counts
@@ -66,7 +76,12 @@ class BaselineTools:
                     *(item | {"document_count": counts.get(item["document_set_id"])} for item in items),
                 ]
                 reasons = merge_reasons(reasons, population.reasons)
-            return ToolOutcome(items=items, incomplete=bool(reasons), reasons=reasons, notes=description.notes)
+                if cards is not None:
+                    overview, card_reasons = cards.describe_sets(population=population, deadline=deadline)
+                    items = [item | overview.get(item.get("document_set_id"), {}) for item in items]
+                    reasons = merge_reasons(reasons, card_reasons)
+                    notes = (*notes, GENERATED_NOTE)
+            return ToolOutcome(items=items, incomplete=bool(reasons), reasons=reasons, notes=notes)
 
         def vector_search(*, arguments: VectorSearchArguments, deadline: CallDeadline) -> ToolOutcome:
             limit = min(arguments.limit or request.limit, request.limit)
@@ -92,8 +107,8 @@ class BaselineTools:
         baseline = [
             AgentTool.typed(
                 name="describe_library",
-                description="List the document sets of the library with their purpose, how many documents they hold "
-                "and whether they can be searched.",
+                description="List the document sets of the library with their purpose, how many documents they hold, "
+                "of which kinds, and whether they can be searched.",
                 arguments=DescribeLibraryArguments,
                 handler=describe_library,
             ),
@@ -105,4 +120,8 @@ class BaselineTools:
                 handler=vector_search,
             ),
         ]
-        return baseline if tables is None else [*baseline, *TableTools.build(tables=tables)]
+        if tables is None:
+            return baseline
+        if cards is not None:
+            baseline.append(CardTools.build(cards=cards, tables=tables))
+        return [*baseline, *TableTools.build(tables=tables)]

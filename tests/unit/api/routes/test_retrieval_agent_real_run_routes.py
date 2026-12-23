@@ -181,6 +181,7 @@ class TestBaselineArm:
         assert [tool["function"]["name"] for tool in llm.requests[0]["tools"]] == [
             "describe_library",
             "vector_search",
+            "list_documents",
             *TABLE_TOOL_NAMES,
         ]
 
@@ -204,6 +205,19 @@ class TestBaselineArm:
         body = response.json()
         assert (body["generated_text"], body["status"]) == ("The table costs most, 95 [doc:doc-1].", "success")
         assert [step["tool"] for step in body["additional_info"]["agent_trace"]] == list(TABLE_TOOL_NAMES)
+
+    def test_a_run_that_listed_the_documents_can_be_polled(self, make_client):
+        documents = FakeTableStore()
+        documents.put("doc-1", card={"kind": "Lease", "title": "Clinic lease"})
+        llm = ScriptedLLM(asks(call("list_documents", arguments={"kind": "lease"})), says("There is one lease."))
+        client, _ = make_client(llm=llm, tables=documents)
+
+        _, response = submit_and_poll(client)
+
+        assert response.status_code == 200
+        body = response.json()
+        assert (body["generated_text"], body["status"]) == ("There is one lease.", "success")
+        assert [step["tool"] for step in body["additional_info"]["agent_trace"]] == ["list_documents"]
 
     def test_the_caller_name_reaches_a_protected_store_as_the_filter_and_the_local_principal_matches_nothing(
         self, make_client

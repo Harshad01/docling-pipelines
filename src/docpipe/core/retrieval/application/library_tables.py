@@ -256,7 +256,7 @@ class LibraryTables:
         for item in in_scope:
             by_set.setdefault(item.set_id, []).append(item)
         for set_id, documents in by_set.items():
-            is_authorized = self._authorizer(documents=documents, protected=set_id in population.protected_set_ids)
+            is_authorized = self.row_authorizer(documents=documents, protected=set_id in population.protected_set_ids)
             entries = self._source.reader.iter_tables(
                 set_id=set_id,
                 document_ids=[item.document_id for item in documents],
@@ -292,7 +292,9 @@ class LibraryTables:
                     _SourceTable(document_id=entry.document_id, document_name=entry.document_name, content=content)
                 )
 
-    def _authorizer(self, *, documents: Sequence[LibraryDocument], protected: bool) -> Callable[[str, SourceRow], bool]:
+    def row_authorizer(
+        self, *, documents: Sequence[LibraryDocument], protected: bool
+    ) -> Callable[[str, SourceRow], bool]:
         """Accept a row only at the listed revision and, in a protected set, only when it lists the caller.
 
         A row without a revision is refused, because a later change of it could not be noticed.
