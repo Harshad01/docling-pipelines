@@ -112,6 +112,7 @@ class DocumentExtractor:
                 on_chunks_attempted=on_chunks_attempted,
             )
         result.call_counts["extraction"] = semantic.calls
+        result.counts["entries_left_out"] = semantic.left_out
         result.warnings += semantic.warnings
 
         proposals = SourceProposals()

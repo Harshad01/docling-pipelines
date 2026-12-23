@@ -3,8 +3,8 @@
 
 """One specific-thing admission check for every proposed name, run in fixed-size batches.
 
-Names are grouped into candidates first: identical local mentions share a candidate, same-name mentions that the model
-gave different ids in one answer stay apart. The check decides each candidate from its source text, whatever source
+Names are grouped into candidates first: identical local mentions share a candidate, same-name mentions that the text
+tells apart by a bracketed qualifier do not. The check decides each candidate from its source text, whatever source
 proposed it.
 """
 
@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from itertools import batched
 
 from docpipe.core.operators.extract.kg.application.answer_parsers import AdmissionDecision, parse_admission
+from docpipe.core.operators.extract.kg.application.answer_schemas import ADMISSION_FORMAT
 from docpipe.core.operators.extract.kg.application.model_calls import AskModel
 from docpipe.core.operators.extract.kg.application.prompts import (
     ADMISSION_BATCH_SIZE,
@@ -24,7 +25,7 @@ from docpipe.core.operators.extract.kg.application.prompts import (
     load_prompt,
     render_admission_message,
 )
-from docpipe.core.operators.extract.kg.domain.models import SOURCE_OPEN, SOURCE_SCHEMA, AliasClaim, Mention
+from docpipe.core.operators.extract.kg.domain.models import AliasClaim, Mention
 from docpipe.core.operators.graph.domain.identity import normalize_name
 from docpipe.core.operators.graph.domain.models import Evidence
 
@@ -73,16 +74,9 @@ class AdmissionResult:
 def group_mentions(*, document_id: str, mentions: Sequence[Mention]) -> list[MentionGroup]:
     """Group the located mentions of a document into candidates, keeping homonyms apart.
 
-    Mentions with one normalized name share a candidate. When one answer gives two different ids to one name, the
-    name is ambiguous and each mention stays its own candidate, keyed by where it was found. When the quotes of one
-    name carry different bracketed qualifiers, as in "Alex Lee (tenant)" and "Alex Lee (guarantor)", each qualifier
-    is its own candidate.
+    Mentions with one normalized name share a candidate. When the quotes of one name carry different bracketed
+    qualifiers, as in "Alex Lee (tenant)" and "Alex Lee (guarantor)", each qualifier is its own candidate.
     """
-    refs_by_answer: dict[tuple[str, str], set[str]] = defaultdict(set)
-    for mention in mentions:
-        if mention.source in (SOURCE_OPEN, SOURCE_SCHEMA):
-            refs_by_answer[(_answer_of(ref=mention.ref), normalize_name(mention.name))].add(mention.ref)
-    ambiguous = {name for (_, name), refs in refs_by_answer.items() if len(refs) > 1}
     qualifiers: dict[str, set[str]] = defaultdict(set)
     for mention in mentions:
         if qualifier := _qualifier(mention=mention):
@@ -91,12 +85,7 @@ def group_mentions(*, document_id: str, mentions: Sequence[Mention]) -> list[Men
     groups: dict[str, MentionGroup] = {}
     for mention in mentions:
         name = normalize_name(mention.name)
-        if name in ambiguous:
-            key = f"{name}\x1f{_place(evidence=mention.evidence)}"
-        elif name in qualified:
-            key = f"{name}\x1f{_qualifier(mention=mention)}"
-        else:
-            key = name
+        key = f"{name}\x1f{_qualifier(mention=mention)}" if name in qualified else name
         groups.setdefault(key, MentionGroup(key=key, document_id=document_id, mentions=[])).mentions.append(mention)
     return list(groups.values())
 
@@ -125,7 +114,9 @@ def admit(
         )
         result.calls += 1
         try:
-            decisions = parse_admission(text=ask(system=system, user=message), candidate_ids=list(numbered))
+            decisions = parse_admission(
+                text=ask(system=system, user=message, answer_format=ADMISSION_FORMAT), candidate_ids=list(numbered)
+            )
         except Exception as error:  # the batch's names stay unadmitted; the document is recorded failed
             _mark_failed(result=result, candidates=list(numbered.values()), error=error)
             continue
@@ -186,18 +177,8 @@ def _mark_failed(*, result: AdmissionResult, candidates: Sequence[_Candidate], e
             )
 
 
-def _answer_of(*, ref: str) -> str:
-    """Name the model answer a reference came from: its part before the first colon, such as `c3` in `c3:e1`."""
-    return ref.partition(":")[0]
-
-
 def _qualifier(*, mention: Mention) -> str:
     """Return the unquoted bracketed text right after the name in the mention's quote, or an empty string."""
     name = r"\s+".join(re.escape(word) for word in mention.name.split())
     found = re.search(rf"{name}\s*\(([^()\"\u201c\u201d\u201e\u00ab\u00bb]+)\)", mention.evidence.quote, re.IGNORECASE)
     return normalize_name(found.group(1)) if found else ""
-
-
-def _place(*, evidence: Evidence) -> str:
-    """Return where a mention was found, to tell homonyms apart."""
-    return f"{evidence.chunk_sequence_number}:{evidence.quote_start}"

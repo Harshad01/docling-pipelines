@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: The Docling-pipeline Contributors
 # SPDX-License-Identifier: MIT
 
-"""Worked examples of the five prompts: the user message sent and the answer a model is expected to give."""
+"""Worked examples of the five prompts: the user message sent and the answer a model is expected to give, in the notation of `notation.py`."""
 
 # Taken from the prompt drafts of the design, so the prompts, parsers and fixtures stay in step.
 

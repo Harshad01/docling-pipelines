@@ -10,7 +10,4 @@ Decide each candidate from its source text:
   blank = an empty field, a placeholder or template text
   reference = a pronoun, or a phrase that only points to something named elsewhere
 
-Answer every candidate exactly once, in the given order, and finish with END:
-KEEP|<id>|<type>
-DROP|<id>|<reason>
-Write nothing else.
+Return one JSON object and nothing else. Its "decisions" list answers every candidate exactly once, in the given order, with "id", "keep" (true for KEEP, false for DROP), "type" (empty when dropped or not shown) and "reason" (empty when kept).

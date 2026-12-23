@@ -11,7 +11,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from typing import Any
 
-from docpipe.core.operators.extract.kg.application.answer_parsers import (
+from docpipe.core.operators.extract.kg.application.answer_schemas import (
     SHAPE_CONTINUES,
     SHAPE_HEADED,
     SHAPE_LABEL_VALUE,

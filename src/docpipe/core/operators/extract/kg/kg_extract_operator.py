@@ -110,6 +110,7 @@ _COUNTERS = (
     "rejected_names",
     "alias_conflicts",
     "ambiguous_table_rows",
+    "entries_left_out",
     "chunks_extracted",
     "chunks_empty",
     "chunks_failed",

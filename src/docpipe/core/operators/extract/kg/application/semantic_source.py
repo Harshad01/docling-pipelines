@@ -6,7 +6,9 @@
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 
+from docpipe.core.operators.extract.kg.application.answer_json import ResponseError
 from docpipe.core.operators.extract.kg.application.answer_parsers import ParsedExtraction, parse_extraction
+from docpipe.core.operators.extract.kg.application.answer_schemas import EXTRACTION_FORMAT
 from docpipe.core.operators.extract.kg.application.document_structure import DocumentStructure
 from docpipe.core.operators.extract.kg.application.evidence import build_evidence
 from docpipe.core.operators.extract.kg.application.model_calls import AskModel
@@ -15,7 +17,6 @@ from docpipe.core.operators.extract.kg.application.prompts import (
     extraction_system_prompt,
     render_extraction_message,
 )
-from docpipe.core.operators.extract.kg.application.response_parser import ResponseError
 from docpipe.core.operators.extract.kg.domain.models import (
     SOURCE_OPEN,
     SOURCE_SCHEMA,
@@ -34,8 +35,8 @@ from docpipe.core.operators.graph.domain.models import Evidence, SourceChunk
 class SemanticOutcome:
     """What the model proposed for a document.
 
-    `answered` are the chunks the model answered cleanly (with facts or a valid NONE), `failed` maps a chunk to why its
-    answer could not be used.
+    `answered` are the chunks the model answered cleanly, with facts or an empty list. `failed` maps a chunk to why its
+    answer could not be used. `left_out` counts the entries that were incomplete.
     """
 
     proposals: SourceProposals = field(default_factory=SourceProposals)
@@ -43,6 +44,7 @@ class SemanticOutcome:
     failed: dict[int, str] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
     calls: int = 0
+    left_out: int = 0
 
 
 @dataclass(frozen=True)
@@ -120,9 +122,8 @@ class SemanticSource:
         sequences = [piece.chunk.sequence for piece in pieces]
         namespace = f"c{self._calls}"
         try:
-            parsed = parse_extraction(
-                text=self._ask(system=self._system, user=self._message(pieces=pieces)), chunks=sequences
-            )
+            answer = self._ask(system=self._system, user=self._message(pieces=pieces), answer_format=EXTRACTION_FORMAT)
+            parsed = parse_extraction(text=answer, chunks=sequences)
         except ResponseError:
             self._reason = "the model answer was malformed"
             return set(sequences)
@@ -130,6 +131,7 @@ class SemanticSource:
             self._reason = f"the model call failed ({type(error).__name__})"
             return set(sequences)
         self._add_proposals(parsed=parsed, namespace=namespace)
+        self._outcome.left_out += parsed.left_out
         if parsed.unanswered:
             self._reason = "the model answer was incomplete for the chunk"
         return set(parsed.unanswered)
@@ -170,41 +172,41 @@ class SemanticSource:
         self._outcome.failed[chunk.sequence] = f"extraction failed: {self._reason}"
 
     def _add_proposals(self, *, parsed: ParsedExtraction, namespace: str) -> None:
-        """Turn the parsed lines of the answered chunks into proposals checked against their chunks."""
+        """Turn the parsed entries of the answered chunks into proposals checked against their chunks."""
         answered = set(parsed.none_chunks) | {fact.chunk for fact in parsed.facts}
         usable = answered - parsed.unanswered
         self._outcome.answered |= usable
         proposals = self._outcome.proposals
-        for line in parsed.entities:
-            if line.chunk in usable:
+        for entry in parsed.entities:
+            if entry.chunk in usable:
                 proposals.mentions.append(
                     Mention(
-                        ref=f"{namespace}:{line.ref}",
-                        name=line.name,
-                        entity_type=line.entity_type,
-                        evidence=self._evidence(chunk=line.chunk, quote=line.quote),
+                        ref=f"{namespace}:{entry.ref}",
+                        name=entry.name,
+                        entity_type=entry.entity_type,
+                        evidence=self._evidence(chunk=entry.chunk, quote=entry.quote),
                         source=self._source,
                     )
                 )
         proposals.aliases.extend(
             AliasClaim(
-                ref=f"{namespace}:{line.ref}",
-                short_name=line.short_name,
-                full_name=line.full_name,
-                evidence=self._evidence(chunk=line.chunk, quote=line.quote),
+                ref=f"{namespace}:{entry.ref}",
+                short_name=entry.short_name,
+                full_name=entry.full_name,
+                evidence=self._evidence(chunk=entry.chunk, quote=entry.quote),
                 source=self._source,
             )
-            for line in parsed.aliases
-            if line.chunk in usable
+            for entry in parsed.aliases
+            if entry.chunk in usable
         )
         proposals.parties.extend(
             PartyClaim(
-                ref=f"{namespace}:{line.ref}",
-                role=line.role,
-                evidence=self._evidence(chunk=line.chunk, quote=line.quote),
+                ref=f"{namespace}:{entry.ref}",
+                role=entry.role,
+                evidence=self._evidence(chunk=entry.chunk, quote=entry.quote),
             )
-            for line in parsed.parties
-            if line.chunk in usable
+            for entry in parsed.parties
+            if entry.chunk in usable
         )
         for fact in parsed.facts:
             if fact.chunk in usable:

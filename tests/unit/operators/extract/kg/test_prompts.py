@@ -3,6 +3,15 @@
 
 """Prompts are versioned files; user messages reproduce the design's worked examples."""
 
+import pytest
+
+from docpipe.core.operators.extract.kg.application.answer_parsers import parse_extraction
+from docpipe.core.operators.extract.kg.application.answer_schemas import (
+    ADMISSION_FORMAT,
+    CARD_FORMAT,
+    EXTRACTION_FORMAT,
+    TABLE_SHAPE_FORMAT,
+)
 from docpipe.core.operators.extract.kg.application.prompts import (
     PROMPT_FILES,
     AdmissionCandidate,
@@ -23,7 +32,7 @@ from tests.unit.operators.extract.kg import prompt_examples as examples
 
 def test_there_are_exactly_five_versioned_prompt_files():
     assert set(PROMPT_FILES) == {"open_extraction", "schema_section", "admission", "table_shape", "card"}
-    assert set(prompt_versions().values()) == {"v1"}
+    assert set(prompt_versions().values()) == {"v2"}
     assert all(load_prompt(name=name).strip() for name in PROMPT_FILES)
 
 
@@ -122,3 +131,36 @@ def test_shape_message_matches_the_worked_example_and_cuts_long_cells():
 
     assert message == examples.SHAPE_INPUT.split("\n\nTABLE t3")[0]
     assert cut.split("\n")[1] == f"row 1: {'x' * 57}..."
+
+
+@pytest.mark.parametrize(
+    ("name", "answer_format"),
+    [
+        ("open_extraction", EXTRACTION_FORMAT),
+        ("admission", ADMISSION_FORMAT),
+        ("table_shape", TABLE_SHAPE_FORMAT),
+        ("card", CARD_FORMAT),
+    ],
+)
+def test_a_prompt_names_every_field_so_it_also_works_without_an_enforced_schema(name, answer_format):
+    prompt = load_prompt(name=name)
+
+    missing = [field for field in _fields(schema=answer_format["json_schema"]["schema"]) if f'"{field}"' not in prompt]
+
+    assert missing == []
+
+
+def _fields(*, schema: dict) -> set[str]:
+    nested = [*schema.get("properties", {}).values(), *([schema["items"]] if "items" in schema else [])]
+    return set(schema.get("properties", {})).union(*(_fields(schema=item) for item in nested))
+
+
+def test_the_example_of_the_extraction_prompt_is_a_valid_answer_that_quotes_its_text():
+    example = load_prompt(name="open_extraction").split("Example for a chunk 7 with the text: ")[1]
+    text, answer = example.split("\n", 1)
+
+    parsed = parse_extraction(text=answer, chunks=[7])
+
+    assert (len(parsed.entities), len(parsed.aliases), len(parsed.facts), parsed.left_out) == (3, 1, 1, 0)
+    assert all(item.quote in text for item in [*parsed.entities, *parsed.aliases, *parsed.facts])
+    assert {ref for _, ref in parsed.facts[0].roles} == {entity.ref for entity in parsed.entities}

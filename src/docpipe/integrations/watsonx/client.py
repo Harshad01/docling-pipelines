@@ -196,6 +196,9 @@ class WatsonXClient(BaseLLMClient):
                 "time_limit": self.timeout * 1000,  # Convert to milliseconds
             }
 
+            if response_format := kwargs.get("response_format"):
+                payload["response_format"] = response_format
+
             # Add container ID
             payload[f"{self.container_kind}_id"] = self.container_id
 

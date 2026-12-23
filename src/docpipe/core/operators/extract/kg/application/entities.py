@@ -107,12 +107,18 @@ def build_entities(
 ) -> EntityIndex:
     """Build entity records for admitted groups, then resolve aliases against them.
 
-    `skipped_names` maps the reference of every mention that was never a candidate (its quote was not found) to its name.
+    `skipped_names` maps the reference of every mention that was never a candidate (its quote was not found) to its name. A
+    name that stands for two things of one answer is treated the same way, so its facts keep the words without a link.
     """
-    index = EntityIndex(skipped_names=skipped_names)
+    index = EntityIndex(skipped_names=dict(skipped_names))
+    ambiguous = set()
     for group in admission.groups:
         for ref in group.refs:
+            if ref in index.groups_by_ref:
+                ambiguous.add(ref)
             index.groups_by_ref[ref] = group
+    for ref in ambiguous:  # one name for two things: a link by name would be a guess
+        index.skipped_names[ref] = index.groups_by_ref.pop(ref).name
     admitted = [group for group in admission.groups if group.admitted]
     index.counts["admitted_names"] = len(admitted)
     rejected = [group for group in admission.groups if group.admitted is False]
