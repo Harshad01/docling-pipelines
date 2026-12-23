@@ -271,10 +271,7 @@ class GraphRun(ExtensionRun):
         self, *, query: str, document_id: str | None, deadline: CallDeadline
     ) -> tuple[list[dict[str, Any]], tuple[ReasonCode, ...]]:
         """The best facts of every graph, taken in turn, because the ranks of two graphs cannot be compared."""
-        results = [
-            self._executor.search_facts(graph_id=graph_id, query=query, document_id=document_id, deadline=deadline)
-            for graph_id in self._initialization.handles.graph_ids()
-        ]
+        results = self._executor.search_facts(query=query, document_id=document_id, deadline=deadline)
         in_turn = chain.from_iterable(zip_longest(*(result.items for result in results)))
         facts = [{FACT_KEY: fact} for fact in in_turn if fact is not None]
         return facts[:MAX_FACT_SEARCH_LIMIT], merge_reasons(*(result.reasons for result in results))

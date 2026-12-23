@@ -38,7 +38,7 @@ def search_words(*, text: str) -> tuple[str, ...]:
 
 
 def word_pattern(*, word: str) -> str:
-    """Return a regular expression that finds the word as a whole, or anywhere for a script without spaces."""
+    """Return a pattern for lower-case text: the word as a whole, or anywhere for a script without spaces."""
     if _UNSPACED.fullmatch(word):
         return word
     return f"(?:^|[^{_WORD_CLASS}]){re.escape(word)}(?:[^{_WORD_CLASS}]|$)"

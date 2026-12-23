@@ -71,9 +71,13 @@ class OpenSearchVectorSearch(VectorSearchPort):
 
     @staticmethod
     def _document_filter(*, field: str, document_id: str) -> dict[str, Any]:
-        """Match the whole ID. An index made by the vectordb operator has it in the ``keyword`` part of a text field."""
-        exact = [{"term": {name: document_id}} for name in (field, f"{field}.keyword")]
-        return {"bool": {"should": exact, "minimum_should_match": 1}}
+        """Match the whole ID: in the ``keyword`` part of a text field, or in the field itself when it has no such part.
+
+        A text field on its own would also match longer IDs, and their passages would take the places of the right ones.
+        """
+        keyword = f"{field}.keyword"
+        plain = {"filter": [{"term": {field: document_id}}], "must_not": [{"exists": {"field": keyword}}]}
+        return {"bool": {"should": [{"term": {keyword: document_id}}, {"bool": plain}], "minimum_should_match": 1}}
 
     @staticmethod
     def _open_client(*, target: VectorSearchTarget, timeout_seconds: float) -> OpenSearch:

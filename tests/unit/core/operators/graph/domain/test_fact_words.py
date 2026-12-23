@@ -45,6 +45,7 @@ def test_a_long_question_keeps_identifiers_and_long_words():
     [
         ("inv-12", "Invoice INV-12 is due", True),
         ("inv-12", "Invoice INV-123 is due", False),
+        ("2025/17", "Invoice NW-2025/17 is due", True),
         ("art", "Either party may end it", False),
         ("a.b", "axb", False),
         ("übung", "Die ÜBUNG endet", True),
@@ -53,7 +54,7 @@ def test_a_long_question_keeps_identifiers_and_long_words():
     ],
 )
 def test_a_pattern_finds_the_whole_word(word, text, found):
-    (result,) = duckdb.execute("SELECT regexp_matches(?, ?, 'i')", [text, word_pattern(word=word)]).fetchone()
+    (result,) = duckdb.execute("SELECT regexp_matches(lower(?), ?)", [text, word_pattern(word=word)]).fetchone()
 
     assert result is found
 

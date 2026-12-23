@@ -224,16 +224,16 @@ def facts_with_words(*, words: Sequence[str], weights: Sequence[float], document
 def _word_matches(*, words: Sequence[str], document_id: str | None) -> Query:
     """Per usable fact and word: 1.0 in the predicate or statement, 0.5 only in a located quote, else 0.0."""
     hits = ", ".join(
-        f"CASE WHEN regexp_matches(said, ?, 'i') THEN 1.0::DOUBLE "
-        f"WHEN regexp_matches(quoted, ?, 'i') THEN 0.5::DOUBLE ELSE 0.0::DOUBLE END AS h{i}"
+        f"CASE WHEN regexp_matches(said, ?) THEN 1.0::DOUBLE "
+        f"WHEN regexp_matches(quoted, ?) THEN 0.5::DOUBLE ELSE 0.0::DOUBLE END AS h{i}"
         for i in range(len(words))
     )
     one_document = "" if document_id is None else " AND f.document_id = ?"
     return Query(
         sql=f"SELECT namespace, document_id, fact_id, {hits} FROM ("  # nosec B608
-        "SELECT f.namespace, f.document_id, f.fact_id, any_value(f.predicate || ' ' || f.statement) AS said, "
+        "SELECT f.namespace, f.document_id, f.fact_id, any_value(lower(f.predicate || ' ' || f.statement)) AS said, "
         # A line break ends a word, so two quotes never form one.
-        "string_agg(g.quote, chr(10)) AS quoted "
+        "lower(string_agg(g.quote, chr(10))) AS quoted "
         "FROM kg_facts f JOIN kg_groundings g ON g.namespace = f.namespace AND g.document_id = f.document_id "
         "AND g.fact_id = f.fact_id AND g.quote_start IS NOT NULL AND g.quote_end IS NOT NULL "
         f"{_visible('f')} WHERE f.disposition = '{DISPOSITION_ACCEPTED}'{one_document} "

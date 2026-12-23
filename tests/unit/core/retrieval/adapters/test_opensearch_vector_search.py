@@ -166,7 +166,15 @@ def test_a_document_limit_joins_the_users_filter_and_drops_other_ids():
                 {"term": {"allowed_users": CALLER}},
                 {
                     "bool": {
-                        "should": [{"term": {"doc": "report-1"}}, {"term": {"doc.keyword": "report-1"}}],
+                        "should": [
+                            {"term": {"doc.keyword": "report-1"}},
+                            {
+                                "bool": {
+                                    "filter": [{"term": {"doc": "report-1"}}],
+                                    "must_not": [{"exists": {"field": "doc.keyword"}}],
+                                }
+                            },
+                        ],
                         "minimum_should_match": 1,
                     }
                 },

@@ -22,7 +22,7 @@ When the run has at least one usable graph, `vector_search` SHALL return the pas
 - **THEN** the passages are returned alone and the result is not marked incomplete because of it
 
 ### Requirement: Facts are found by whole words
-A fact SHALL match when its statement, its predicate or a located quote holds a whole word of the query, ignoring case. An identifier or number that contains a digit SHALL be matched whole, with its inner punctuation. Words of scripts written without spaces SHALL be matched by pairs of characters. Text of diagnostics, rejected values and flagged facts SHALL NOT be searched.
+A fact SHALL match when its statement, its predicate or a located quote holds a whole word of the query, ignoring case. An identifier or number that contains a digit SHALL be matched whole, with its inner punctuation, and no letter or digit may touch it in the text. Words of scripts written without spaces SHALL be matched by pairs of characters. Text of diagnostics, rejected values and flagged facts SHALL NOT be searched.
 
 #### Scenario: Fact without an entity
 - **WHEN** an accepted fact without any role states `The tax ID is 998-99-5253.` and the query is `998-99-5253`
@@ -31,6 +31,10 @@ A fact SHALL match when its statement, its predicate or a located quote holds a 
 #### Scenario: Identifier inside a longer one
 - **WHEN** the query is `INV-12` and the facts mention `INV-123` and `INV-12`
 - **THEN** only the fact with `INV-12` matches on that identifier
+
+#### Scenario: Part of an identifier
+- **WHEN** the query is `2025/17` and a fact mentions `NW-2025/17`
+- **THEN** the fact matches
 
 #### Scenario: Word inside a longer word
 - **WHEN** the query holds the word `art` and a fact mentions `party`
@@ -64,7 +68,7 @@ Matching facts SHALL be ordered by the words they hold, where a word counts more
 - **THEN** the same query returns the same fact IDs in the same order
 
 ### Requirement: Search sees only what the caller may read
-Facts SHALL be limited to accepted, source-backed facts of completed documents that the caller may read at the served revision, before any fact is counted, ranked or cut. Hidden documents SHALL change neither the facts, nor their order, nor the reasons of a result.
+Facts SHALL be limited to accepted facts with a located quote, of completed documents that the caller may read at the served revision, before any fact is counted, ranked or cut. The source of a fact SHALL be proved before the fact is returned. Hidden documents SHALL change neither the facts, nor their order, nor the reasons of a result.
 
 #### Scenario: Hidden document
 - **WHEN** a document that the caller may not read holds the best match, or many facts with a word of the query
@@ -73,6 +77,10 @@ Facts SHALL be limited to accepted, source-backed facts of completed documents t
 #### Scenario: Replaced document
 - **WHEN** a document was replaced and the older revision held the match
 - **THEN** the older fact is not returned, and a matching fact of the new revision is
+
+#### Scenario: Best matches without a proved source
+- **WHEN** the source of the 20 best matches cannot be proved and other facts match as well
+- **THEN** the best of the other facts are returned, and the result is incomplete with `source_unavailable`
 
 ### Requirement: Search can be limited to one document
 `vector_search` SHALL accept an optional `document_id`. The limit SHALL be applied inside the passage store and the graph before ranking. It SHALL only narrow what the caller may read. An unknown or hidden document SHALL give an empty result that does not tell which of the two it is.
@@ -124,7 +132,7 @@ Facts SHALL take at most a quarter of the size of one tool result. Whole facts S
 - **THEN** it is left out, and the next facts that fit are returned
 
 ### Requirement: Search facts follow the evidence rules
-A fact from the search SHALL be recorded and checked like a fact from a graph tool: source proof when it is read, a check before the final answer is written, and a check before delivery. It SHALL appear in `graph_evidence`, and every fact search SHALL appear in `graph_coverage` with the tool value `search_facts`, next to the names of the five graph tools. A document SHALL become citable through a fact only after the last check.
+A fact from the search SHALL be recorded and checked at the same points as a fact from a graph tool, the last time before the answer is delivered. It SHALL appear in `graph_evidence`, and every fact search SHALL appear in `graph_coverage` with the tool value `search_facts`, next to the names of the five graph tools. A document SHALL become citable through a fact only after the last check.
 
 #### Scenario: Access lost after the search
 - **WHEN** a fact was delivered by a search and its document is revoked before the answer is delivered

@@ -145,6 +145,8 @@ DEFAULT_EXPAND_ENTITY_LIMIT = 20
 MAX_EXPAND_ENTITY_LIMIT = 50
 MAX_GET_FACTS_LIMIT = 50
 MAX_FACT_SEARCH_LIMIT = 6
+# Ranked rows a search may look at, so matches without a proved source do not leave the result short.
+FACT_SEARCH_CANDIDATES = 60
 DEFAULT_FIND_PATH_LIMIT = 5
 MAX_FIND_PATH_LIMIT = 20
 MAX_PATH_FACTS = 2

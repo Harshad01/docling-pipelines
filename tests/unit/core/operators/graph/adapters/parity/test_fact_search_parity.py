@@ -34,6 +34,7 @@ _STATEMENTS = {
     "japanese": "本契約は東京で終了する。",
     "special": "The rate is 5% (net) of A*B\\C.",
     "umlaut": "Die ÜBUNG endet im Mai.",
+    "old_letter": "The ſupply ends.",
 }
 
 
@@ -74,8 +75,10 @@ def _ids(result) -> list[str]:
         ("東京の契約", ["japanese"]),
         ("5% (net)", ["special"]),
         ("übung", ["umlaut"]),
+        ("supply", []),
         ("nothing here matches", []),
         ("(*%\\", []),
+        ("99-5253", ["tax"]),
     ],
 )
 def test_facts_are_found_by_whole_words(tmp_path, query, found):
@@ -197,13 +200,13 @@ def test_a_replaced_revision_is_not_found(tmp_path):
 
 
 def test_a_match_without_a_proved_source_makes_room_for_the_next(tmp_path):
-    statements = {f"n{i}": f"The amber lamp {i} is on." for i in range(9)}
+    statements = {f"n{i:02}": f"The amber lamp {i:02} is on." for i in range(26)}
     world = single_set_world(_document(statements=statements))
-    verifier = world.verifier(attachment_overrides={("set-open", "doc-a", 0): "Changed text."})
+    verifier = world.verifier(attachment_overrides={("set-open", "doc-a", i): "Changed text." for i in range(20)})
 
     result = _search(world=world, tmp_path=tmp_path, query="amber", verifier=verifier)
 
-    assert _ids(result) == ["n1", "n2", "n3", "n4", "n5", "n6"]
+    assert _ids(result) == ["n20", "n21", "n22", "n23", "n24", "n25"]
     assert result.reasons == ("source_unavailable",)
 
 

@@ -37,7 +37,7 @@ Next to the passages, a search by meaning added nothing that lasted across both 
 
 ### 3. Match in the store, on the stored text
 
-Both stores can match a regular expression, so the query needs no new column. Each word becomes one escaped pattern: the word with a non-word character or the end of the text on both sides. A pair of characters from a script without spaces has no such border. DuckDB and Neo4j read patterns with different engines, so the pattern names its character classes, and the Neo4j reader adds flags for letter case and line breaks. In Neo4j a pattern is slow, so a plain text comparison decides first and the pattern only when that is not enough. The word splitting, the weights and the order are plain functions in the graph domain that both readers share. Only the pattern matching runs in the store.
+Both stores can match a regular expression, so the query needs no new column. Each word becomes one escaped pattern: the word with a non-word character or the end of the text on both sides. A pair of characters from a script without spaces has no such border. DuckDB and Neo4j read patterns with different engines, so the pattern names its character classes, and both compare lower-case text. In Neo4j a pattern is slow, so a plain text comparison decides first and the pattern only when that is not enough. The word splitting, the weights and the order are plain functions in the graph domain that both readers share. Only the pattern matching runs in the store.
 
 A search makes two statements inside one read transaction. The first counts the visible facts and how many of them hold each word. The second ranks with those weights and returns the best rows. Counts are taken over visible facts only, so a hidden document cannot show through the order.
 
@@ -68,7 +68,7 @@ A fact carries statement, predicate, roles, literals, time and quotes. It leaves
 
 ### 7. Document filter
 
-OpenSearch stores the ID as analyzed text with a `keyword` field in indexes made by the pipeline, and as `keyword` in others. The filter asks for either, and the adapter drops hits whose ID is not exactly the requested one. Milvus gets the ID as a quoted value in its filter expression. Both are applied inside the search, together with the access filter.
+OpenSearch stores the ID as analyzed text with a `keyword` field in indexes made by the pipeline, and as `keyword` in others. The filter asks for the `keyword` field, and for the plain field only where no `keyword` field exists. Asking the analyzed text as well would let passages of `report-1-annex` take the places of `report-1`. The adapter drops hits whose ID is not exactly the requested one. Milvus gets the ID as a quoted value in its filter expression. Both filters are applied inside the search, together with the access filter.
 
 ## Risks / Trade-offs
 

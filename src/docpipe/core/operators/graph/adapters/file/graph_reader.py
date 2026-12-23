@@ -27,6 +27,7 @@ from docpipe.core.operators.graph.domain.fact_words import search_words, word_we
 from docpipe.core.operators.graph.domain.identity import normalize_name
 from docpipe.core.operators.graph.domain.ports.graph_read import ChunkBindingVerifier, GraphReadPort
 from docpipe.core.operators.graph.domain.read_contract import (
+    FACT_SEARCH_CANDIDATES,
     DEFAULT_CHUNK_NEIGHBORS,
     DEFAULT_EXPAND_ENTITY_LIMIT,
     DEFAULT_FIND_ENTITIES_LIMIT,
@@ -222,9 +223,9 @@ class FileGraphReader(GraphReadPort):
                 return
             (counted,) = readers.session.fetch(body=word_counts(words=words, document_id=document_id))
             weights = word_weights(total=counted["total"], counts=[counted[f"n{i}"] for i in range(len(words))])
-            # Twice the cap, so a match whose source cannot be proved does not leave a gap.
             for row in readers.session.fetch(
-                body=facts_with_words(words=words, weights=weights, document_id=document_id), limit=2 * cap
+                body=facts_with_words(words=words, weights=weights, document_id=document_id),
+                limit=FACT_SEARCH_CANDIDATES,
             ):
                 fact = readers.facts.build(row=row)
                 if fact is not None:

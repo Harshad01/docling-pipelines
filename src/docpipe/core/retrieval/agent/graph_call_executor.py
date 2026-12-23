@@ -163,12 +163,23 @@ class GraphCallExecutor:
         )
         return GraphCallResult(items=read.items, reasons=reasons)
 
-    def search_facts(
-        self, *, graph_id: str, query: str, document_id: str | None, deadline: CallDeadline
+    def search_facts(self, *, query: str, document_id: str | None, deadline: CallDeadline) -> list[GraphCallResult]:
+        """Find facts by words in every graph of the run. The caller has validated the arguments."""
+        # The library is resolved once for all graphs.
+        targets = self._current_targets(deadline=deadline)
+        return [
+            self._search_graph(
+                targets=targets, graph_id=graph_id, query=query, document_id=document_id, deadline=deadline
+            )
+            for graph_id in self._handles.graph_ids()
+        ]
+
+    def _search_graph(
+        self, *, targets: CurrentTargets, graph_id: str, query: str, document_id: str | None, deadline: CallDeadline
     ) -> GraphCallResult:
-        """Find facts by words for a library search. The caller has validated the arguments."""
+        """Search one graph and record the call; a failure becomes a reason."""
         try:
-            target = self._current_targets(deadline=deadline).get(graph_id=graph_id)
+            target = targets.get(graph_id=graph_id)
             if target is None:
                 return self._refused(error=None, tool=_SEARCH_FACTS, graph_id=graph_id)
             found = target.reader.search_facts(

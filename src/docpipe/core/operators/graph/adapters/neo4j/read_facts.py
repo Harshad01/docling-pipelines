@@ -14,6 +14,7 @@ from docpipe.core.operators.graph.adapters.neo4j.read_session import ProvedChunk
 from docpipe.core.operators.graph.domain.chunk_pages import pages_from_structure
 from docpipe.core.operators.graph.domain.fact_words import search_words, word_pattern, word_weights
 from docpipe.core.operators.graph.domain.read_contract import (
+    FACT_SEARCH_CANDIDATES,
     MAX_EXPANSION_FANOUT,
     EntityId,
     EvidenceEntry,
@@ -99,10 +100,10 @@ class ReadFacts:
         words = search_words(text=query)
         if not words:
             return []
-        # Neo4j matches a pattern against the whole text; the flags ignore case in every script.
+        # Neo4j matches a pattern against the whole text, so it needs both ends open, across line breaks.
         params = {
             "words": [
-                {"text": word, "between_blanks": f" {word} ", "pattern": f"(?isu).*{word_pattern(word=word)}.*"}
+                {"text": word, "between_blanks": f" {word} ", "pattern": f"(?s).*{word_pattern(word=word)}.*"}
                 for word in words
             ],
             "document": document_id,
@@ -111,8 +112,9 @@ class ReadFacts:
         if not complete or not counts:
             return []
         weights = word_weights(total=counts[0]["total"], counts=[row["found"] for row in counts])
-        # Twice the limit, so a match whose source cannot be proved does not leave a gap.
-        rows, _ = self._session.rows(query=cypher.FACTS_WITH_WORDS, weights=weights, matches=2 * limit, **params)
+        rows, _ = self._session.rows(
+            query=cypher.FACTS_WITH_WORDS, weights=weights, matches=FACT_SEARCH_CANDIDATES, **params
+        )
         facts: list[GraphFact] = []
         for row in rows:
             fact = self._project(row)

@@ -221,9 +221,7 @@ def test_a_set_that_left_the_library_gives_no_facts():
     world = world_with("fact-1")
     world.resolver.derivatives.clear()
 
-    result = world.executor.search_facts(
-        graph_id=world.handle, query=QUESTION, document_id=None, deadline=CallDeadline.start()
-    )
+    (result,) = world.executor.search_facts(query=QUESTION, document_id=None, deadline=CallDeadline.start())
 
     assert (result.items, result.reasons) == ((), ("unavailable",))
     assert world.reader.reads(method="search_facts") == []
