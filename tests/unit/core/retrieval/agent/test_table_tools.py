@@ -88,6 +88,7 @@ class TestTools:
             ("read_table_rows", {"table_id": "t-1", "columns": []}),
             ("read_table_rows", {}),
             ("calculate_table_column", {"table_id": "t-1", "column": "Price", "operation": "median"}),
+            ("calculate_table_column", {"table_id": "t-1", "column": "Price", "operation": "sum", "row_ids": []}),
         ],
     )
     def test_arguments_the_tool_does_not_define_are_refused_before_any_read(self, store, name, arguments):
@@ -167,6 +168,30 @@ class TestAgentRun:
 
         assert (result.generated_text, result.status) == ("The desk costs 99 [doc:d1].", AgentRunStatus.SUCCESS)
         assert "Yacht" not in json.dumps(llm.requests[1]["messages"])
+
+    def test_the_agent_can_add_up_rows_it_chose_from_a_page(self, store, table_id):
+        page = library(store=store, resolver=FakeResolver(derivative(protected=True))).read_rows(
+            layout_id=table_id,
+            columns=None,
+            sort_by=None,
+            descending=False,
+            document_id=None,
+            offset=0,
+            deadline=CallDeadline.start(),
+        )
+        furniture = [row_id for item in page.items for row_id, row in item.get("rows", {}).items() if row[0] != "Lamp"]
+        arguments = {"table_id": table_id, "column": "Price", "operation": "sum", "row_ids": furniture}
+        llm = ScriptedLLM(
+            asks(call("read_table_rows", arguments={"table_id": table_id})),
+            asks(call("calculate_table_column", arguments=arguments)),
+            says("Furniture costs 109 [doc:d1]."),
+        )
+
+        result = run(store=store, llm=llm)
+
+        assert all(row_id in json.dumps(llm.requests[1]["messages"]) for row_id in furniture)
+        assert '"109"' in json.dumps(llm.requests[2]["messages"]).replace("\\", "")
+        assert (result.generated_text, result.status) == ("Furniture costs 109 [doc:d1].", AgentRunStatus.SUCCESS)
 
     def test_a_citation_of_a_document_no_tool_returned_is_removed(self, store, table_id):
         result = run(store=store, llm=maximum_then("Desk [doc:d1], yacht [doc:hidden].", table_id=table_id))

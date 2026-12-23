@@ -160,13 +160,32 @@ def test_the_total_net_worth_joins_both_header_spellings(tools, line_table):
     assert outcome.incomplete is False
 
 
+def test_chosen_rows_of_two_documents_are_added_exactly(tools, line_table):
+    offset: int | None = 0
+    row_ids = {}
+    while offset is not None:
+        _, *items, last = run(tools["read_table_rows"], table_id=line_table, offset=offset).items
+        row_ids |= {row[0]: row_id for item in items for row_id, row in item["rows"].items()}
+        offset = last["next_offset"]
+
+    outcome = run(
+        tools["calculate_table_column"],
+        table_id=line_table,
+        column="Net worth",
+        operation="sum",
+        row_ids=[row_ids["Lamp"], row_ids["Chair"]],
+    )
+
+    assert (outcome.items[1]["value"], outcome.items[1]["documents"]) == ("30.50", 2)
+
+
 def test_following_the_pages_returns_every_row_once(tools, line_table):
     descriptions: list[str] = []
     pages = 0
     offset: int | None = 0
     while offset is not None:
         _, *items, last = run(tools["read_table_rows"], table_id=line_table, offset=offset).items
-        descriptions += [row[0] for item in items for row in item["rows"]]
+        descriptions += [row[0] for item in items for row in item["rows"].values()]
         offset = last["next_offset"]
         pages += 1
 

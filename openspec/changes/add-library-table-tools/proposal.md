@@ -10,7 +10,7 @@ The retrieval agent cannot answer questions about a whole library, such as how m
 - Add three tools over the native table cells stored with the document chunks:
   - `list_tables` lists the table layouts of the library with their columns, row and document counts.
   - `read_table_rows` returns the rows of one layout in pages, optionally for one document, a few columns, or sorted by a column.
-  - `calculate_table_column` returns the sum, average, minimum or maximum of one column, with the winning rows for a minimum or maximum. Code does the arithmetic, never the model.
+  - `calculate_table_column` returns the sum, average, minimum or maximum of one column, with the winning rows for a minimum or maximum. It takes every row, or only the rows the agent chose from `read_table_rows`, such as the items of a kind. Code does the arithmetic, never the model.
 - Every read covers the caller's whole authorized library or says that it does not. Document membership, revision and the caller's access are checked before any cell is read, counted, sorted or shown.
 - Before delivery, the documents behind table results are checked again, and an answer whose documents were removed, replaced or revoked is withheld.
 - The agent prompt states that passage search is never a complete list and names the tool to use for counts, totals, rankings and lists.

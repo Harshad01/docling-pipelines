@@ -55,7 +55,11 @@ def calculate(tables: LibraryTables, operation: str, *, column: str = "Net worth
 
 
 def rows_of(result: TableResult) -> list[list[str]]:
-    return [row for item in result.items for row in item.get("rows", [])]
+    return [row for item in result.items for row in item.get("rows", {}).values()]
+
+
+def ids_by_name(result: TableResult) -> dict[str, str]:
+    return {row[0]: row_id for item in result.items for row_id, row in item.get("rows", {}).items()}
 
 
 def next_offset(result: TableResult) -> int | None:
@@ -129,10 +133,21 @@ class TestRows:
 
         result = read(library(store=store))
 
-        assert result.items[1:-1] == (
-            {"document_id": "a", "document_name": "a.pdf", "rows": [["Chair", "1"], ["Lamp", "2"]]},
-            {"document_id": "b", "document_name": "b.pdf", "rows": [["Desk", "3"]]},
-        )
+        items = result.items[1:-1]
+        assert [(item["document_id"], item["document_name"]) for item in items] == [("a", "a.pdf"), ("b", "b.pdf")]
+        assert [list(item["rows"].values()) for item in items] == [[["Chair", "1"], ["Lamp", "2"]], [["Desk", "3"]]]
+
+    def test_a_row_keeps_its_id_in_every_call_and_shares_it_with_no_other_row(self):
+        same_table = invoice(["Chair", "2"], ["Lamp", "1"])
+        tables = library(store=store_with(a=[same_table, same_table], b=[same_table]))
+
+        in_order = {row_id for item in read(tables).items for row_id in item.get("rows", {})}
+        by_price = {row_id for item in read(tables, sort_by="Net worth").items for row_id in item.get("rows", {})}
+        of_b = {row_id for item in read(tables, document_id="b").items for row_id in item.get("rows", {})}
+
+        assert len(in_order) == 6
+        assert by_price == in_order
+        assert len(of_b) == 2 and of_b < in_order
 
     def test_a_row_larger_than_the_page_is_still_returned(self):
         tables = library(store=store_with(a=[invoice(["x" * 2_000, "1"], ["Lamp", "2"])]), max_result_chars=1_000)
@@ -441,6 +456,56 @@ class TestSourcesHold:
         assert not tables.has_evidence
         tables.record_delivery(result=result)
         assert tables.has_evidence
+
+
+class TestChosenRows:
+    @pytest.fixture
+    def store(self) -> FakeTableStore:
+        return store_with(
+            a=[invoice(["Shoes", "10,00"], ["Lamp", "20,00"], ["Total", "30,00"])], b=[invoice(["Boots", "30,50"])]
+        )
+
+    def test_only_the_chosen_rows_are_added_each_once(self, store):
+        tables = library(store=store)
+        ids = ids_by_name(read(tables))
+
+        result = calculate(tables, "sum", row_ids=[ids["Shoes"], ids["Boots"], ids["Shoes"]])
+
+        assert values_of(result) == {"": "40.50"}
+        assert (result.items[0]["rows_used"], result.reasons) == (2, ())
+
+    def test_a_chosen_total_row_is_still_left_out(self, store):
+        tables = library(store=store)
+        ids = ids_by_name(read(tables))
+
+        result = calculate(tables, "sum", row_ids=[ids["Shoes"], ids["Total"]])
+
+        assert values_of(result) == {"": "10.00"}
+        assert result.items[0]["total_rows_left_out"] == 1
+
+    def test_an_unknown_row_gives_no_value(self, store):
+        tables = library(store=store)
+        ids = ids_by_name(read(tables))
+
+        result = calculate(tables, "sum", row_ids=[ids["Shoes"], "none"])
+
+        assert (result.items, result.notes) == (({"row_ids_not_found": ["none"]},), ("row_not_found",))
+
+    def test_a_row_of_a_document_that_changed_since_it_was_read_gives_no_value(self, store):
+        tables = library(store=store)
+        ids = ids_by_name(read(tables))
+        store.put("a", invoice(["Shoes", "99,00"], ["Lamp", "20,00"]), revision="h2")
+
+        result = calculate(tables, "sum", row_ids=[ids["Shoes"], ids["Boots"]])
+
+        assert result.items == ({"row_ids_not_found": [ids["Shoes"]]},)
+
+    def test_a_document_added_since_does_not_change_which_rows_are_meant(self, store):
+        tables = library(store=store)
+        ids = ids_by_name(read(tables))
+        store.put("0-first", invoice(["Hat", "500,00"]))
+
+        assert values_of(calculate(tables, "sum", row_ids=[ids["Shoes"], ids["Lamp"]])) == {"": "30.00"}
 
 
 def test_pages_do_not_overlap():

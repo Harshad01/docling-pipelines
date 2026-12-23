@@ -82,6 +82,13 @@ The table tools SHALL resolve membership, revision and access for the calling us
 - **WHEN** a call names a `table_id`, column or document that the caller's library does not have
 - **THEN** the call returns no rows and a fixed note, the same for hidden and missing names
 
+### Requirement: Row identifiers
+`read_table_rows` SHALL return every row with a `row_id` that depends on its document, the revision of that document and the row's position, and not on the order or selection of the call.
+
+#### Scenario: Same row in two calls
+- **WHEN** the same row is read twice, once sorted and once for its document only, while the document is unchanged
+- **THEN** both results give it the same `row_id`, and no other returned row has it
+
 ### Requirement: Calculations over a column
 `calculate_table_column` SHALL compute `sum`, `average`, `minimum` or `maximum` over every row of a layout, or of one document, using exact decimal arithmetic. Results SHALL be separate for each currency or unit. A minimum or maximum SHALL come with the rows that hold it, including ties, up to 10 rows and with the number of tied rows. The result SHALL state how many rows were used, had no number, and were left out as total rows.
 
@@ -104,6 +111,21 @@ The table tools SHALL resolve membership, revision and access for the calling us
 #### Scenario: Tie for the maximum
 - **WHEN** two rows hold the highest value
 - **THEN** both rows are returned
+
+### Requirement: Calculations over chosen rows
+`calculate_table_column` MAY take the `row_id` values of up to 500 rows and SHALL then use those rows only, each once, with the same rules for units, unreadable numbers and total rows. When any of them is not a row the call can read now, the result SHALL hold no value, name some of the missing identifiers and carry a fixed note. The agent's instructions SHALL state that numbers are added by this tool and not by the model.
+
+#### Scenario: Sum of the items of a kind
+- **WHEN** a column holds 10.00, 20.00 and 30.00 and the call names the rows with 10.00 and 30.00
+- **THEN** the sum is 40.00 and the result reports two used rows
+
+#### Scenario: Row named twice
+- **WHEN** a call names the same `row_id` twice
+- **THEN** its number is used once
+
+#### Scenario: Document changed after its rows were read
+- **WHEN** the document of a chosen row has another revision than when its `row_id` was read
+- **THEN** no value is returned and the note is `row_not_found`
 
 ### Requirement: Exact values
 Sums, minimums and maximums SHALL be exact. An average SHALL be rounded to two decimals more than its numbers have. A number with more than 28 digits or with two signs SHALL be handled as unreadable.

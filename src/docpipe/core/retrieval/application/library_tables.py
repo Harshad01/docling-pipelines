@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
@@ -60,10 +61,12 @@ class TableResult:
 
 @dataclass(frozen=True, kw_only=True)
 class _SourceTable:
-    """One headed table and the document it belongs to."""
+    """One headed table, its position in its document, and that document."""
 
     document_id: str
     document_name: str | None
+    revision: str | None
+    number: int
     content: HeadedTable
 
 
@@ -83,8 +86,15 @@ class _Row:
     """One row with its document and, when a column was read as numbers, the number."""
 
     table: _SourceTable
+    number: int
     cells: tuple[str, ...]
     quantity: Quantity | None = None
+
+    @property
+    def row_id(self) -> str:
+        """An ID that names this row until its document changes, in any order and selection of rows."""
+        parts = (self.table.document_id, self.table.revision, self.table.number, self.number)
+        return hashlib.sha256(json.dumps(parts).encode()).hexdigest()[:8]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -183,7 +193,11 @@ class LibraryTables:
             return self._unknown_column(names=names, scan=scan)
         summary: dict[str, Any] = {"columns": [names[position] for position in shown]}
         if sort_position is None:
-            rows = [_Row(table=table, cells=cells) for table in scan.tables for cells in table.content.rows]
+            rows = [
+                _Row(table=table, number=number, cells=cells)
+                for table in scan.tables
+                for number, cells in enumerate(table.content.rows)
+            ]
         else:
             rows, sorted_as = self._sorted_rows(tables=scan.tables, position=sort_position, descending=descending)
             summary["sorted_as"] = sorted_as
@@ -198,9 +212,16 @@ class LibraryTables:
         )
 
     def calculate(
-        self, *, layout_id: str, column: str, operation: Operation, document_id: str | None, deadline: CallDeadline
+        self,
+        *,
+        layout_id: str,
+        column: str,
+        operation: Operation,
+        document_id: str | None,
+        deadline: CallDeadline,
+        row_ids: Sequence[str] | None = None,
     ) -> TableResult:
-        """Calculate over every row that is not a total row, separately for each unit."""
+        """Calculate over every row, or the chosen ones, separately for each unit. Total rows are left out."""
         scan = self._scan(deadline=deadline, layout_id=layout_id, document_id=document_id)
         if refusal := self._refusal(scan=scan):
             return refusal
@@ -209,6 +230,12 @@ class LibraryTables:
         if position is None:
             return self._unknown_column(names=names, scan=scan)
         rows = list(self._numbered_rows(tables=scan.tables, position=position))
+        if row_ids is not None:
+            wanted = set(row_ids)
+            rows = [row for row in rows if row.row_id in wanted]
+            if len(rows) != len(wanted):
+                # A number over the remaining rows would look like the answer, so nothing is calculated.
+                return self._unknown_rows(missing=wanted - {row.row_id for row in rows}, scan=scan)
         counted = [row for row in rows if not is_total_row(row=row.cells)]
         by_unit: dict[str, list[_Row]] = {}
         unreadable: list[str] = []
@@ -283,13 +310,19 @@ class LibraryTables:
         except (KeyError, TypeError, ValueError):
             scan.reasons.append("source_unavailable")
             return
-        for content in contents:
+        for number, content in enumerate(contents):
             if content is None:
                 scan.without_header += 1
             elif layout_id in (None, table_id(columns=content.columns)):
                 scan.documents.add(document)
                 scan.tables.append(
-                    _SourceTable(document_id=entry.document_id, document_name=entry.document_name, content=content)
+                    _SourceTable(
+                        document_id=entry.document_id,
+                        document_name=entry.document_name,
+                        revision=document.revision,
+                        number=number,
+                        content=content,
+                    )
                 )
 
     def row_authorizer(
@@ -334,6 +367,15 @@ class LibraryTables:
         )
 
     @staticmethod
+    def _unknown_rows(*, missing: set[str], scan: _Scan) -> TableResult:
+        return TableResult(
+            items=({"row_ids_not_found": sorted(missing)[:_MAX_EXAMPLES]},),
+            reasons=merge_reasons(scan.reasons),
+            notes=("row_not_found",),
+            documents=frozenset(scan.documents),
+        )
+
+    @staticmethod
     def _position(*, names: Sequence[str], wanted: str) -> int | None:
         """The column with this name, ignoring case and white space. Names are unique in a layout."""
         by_name = {normalized_name(name=name): position for position, name in enumerate(names)}
@@ -351,8 +393,9 @@ class LibraryTables:
         """Every row with the number in one column, read in the number format of its own table."""
         for table in tables:
             mark = decimal_mark(texts=(text for cells in table.content.rows for text in cells))
-            for cells in table.content.rows:
-                yield _Row(table=table, cells=cells, quantity=read_quantity(text=cells[position], mark=mark))
+            for number, cells in enumerate(table.content.rows):
+                quantity = read_quantity(text=cells[position], mark=mark)
+                yield _Row(table=table, number=number, cells=cells, quantity=quantity)
 
     @staticmethod
     def _sorted_rows(
@@ -377,14 +420,15 @@ class LibraryTables:
         for count, row in enumerate(rows[:MAX_PAGE_ROWS]):
             values = [row.cells[position] for position in shown]
             starts_item = previous is None or previous.document_id != row.table.document_id
-            item = {"document_id": row.table.document_id, "document_name": row.table.document_name, "rows": [values]}
-            remaining -= len(json.dumps(item if starts_item else values)) + 2
+            rows_by_id = {row.row_id: values}
+            item = {"document_id": row.table.document_id, "document_name": row.table.document_name, "rows": rows_by_id}
+            remaining -= len(json.dumps(item if starts_item else rows_by_id)) + 2
             if remaining < 0 and count:
                 break
             if starts_item:
                 items.append(item)
             else:
-                items[-1]["rows"].append(values)
+                items[-1]["rows"] |= rows_by_id
             previous = row.table
         return items
 

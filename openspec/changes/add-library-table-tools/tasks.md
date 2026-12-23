@@ -25,6 +25,11 @@
   Recorded on 20 invoices: count 3/3, highest 3/3, average 3/3, total 9/9 after the note on sums, all items of a kind 2/3 (one item missed). The seller of an invoice found by one of its items was not answered (0/3), because no tool reads the rest of a document. Open: a library with prose documents.
 - [x] 4.3 [backend] Run the unit tests, scoped lint and type checks and `openspec validate add-library-table-tools --strict`; verify all pass and record skipped external services (1h).
 
+## 5. Calculations over chosen rows
+
+- [x] 5.1 [backend] Give every row a `row_id`, let `calculate_table_column` take a list of them, and tell the agent to add numbers only with the tool; verify with unit tests for a chosen sum, a repeated, unknown and outdated identifier, a total row and another sort order (2h).
+- [ ] 5.2 [backend] Ask a live model for the count and total of two kinds of items over a real library, three times, and record the answers beside the known values (1h).
+
 ## Workflow follow-up
 
 - Archive only after code acceptance, together with or after `add-graph-retrieval-tools`.

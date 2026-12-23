@@ -35,6 +35,7 @@ read, so they can answer such questions exactly:
 | Which item has the highest gross value? | `calculate_table_column` with `maximum` |
 | What is the total net worth? | `calculate_table_column` with `sum` |
 | List all shoes. | `read_table_rows`, page by page |
+| What do all shoes cost together? | `read_table_rows`, then `calculate_table_column` with the `row_ids` of the shoes |
 
 The tools read the table cells that the chunker stores with each document (`structure.tables`). Nothing is indexed or
 copied, so a change of the document set shows up in the next call.
@@ -129,6 +130,9 @@ The summary holds `layouts_total` and `tables_without_header`. Each other item i
 The summary holds `columns`, `rows_total` and `offset`. The items after it hold the `rows` of one document each, with its
 `document_id` and `document_name`. Values are returned as written, with white space collapsed to single spaces.
 
+`rows` maps the `row_id` of each row to its values. The same row has the same `row_id` in every call, whatever the sort
+order, columns or document, until its document changes.
+
 The last item holds `next_offset`, which is `null` after the last row. A page without `next_offset` was cut because the
 run had too little room left. Go on at `offset` plus the number of rows received.
 
@@ -146,6 +150,11 @@ the rows and decides from their text.
 | `column` | string | Yes | The column that holds the numbers. |
 | `operation` | string | Yes | `sum`, `average`, `minimum` or `maximum`. |
 | `document_id` | string | No | Use only rows of this document. |
+| `row_ids` | list of strings | No | Use only these rows, at most 500. Each value is a `row_id` from `read_table_rows`. |
+
+With `row_ids` the agent picks the rows, for example all shoes, and the tool does the arithmetic. If one of the rows does
+not exist or its document has changed since it was read, there is no value. The result then holds the note
+`row_not_found` and up to 5 of the missing identifiers under `row_ids_not_found`.
 
 There is one result per currency or unit with `unit`, `value`, `rows` and `documents`. Values in different units are
 never added together. An average is rounded to two decimals more than its numbers have; all other values are exact.
@@ -212,6 +221,7 @@ document that was added in the meantime does not matter.
 | Characters of a name, title or summary | 300 |
 | Characters of a kind | 80 |
 | Rows per page | 100, or less when `max_tool_result_chars` is reached |
+| Chosen rows per calculation | 500 |
 | Tied rows | 10 |
 | Units per calculation | 20 |
 

@@ -47,6 +47,8 @@ Rows whose first cell is a total label (`total`, `subtotal`, `grand total`) are 
 
 A calculation needs every row. If the deadline is reached, it returns no value. If single documents cannot be read, it returns the value with the reason `source_unavailable`, so the answer is marked partial. Pages carry `rows_total` and `next_offset`, and the service sizes them below the result cap. `next_offset` is the last item, because the loop cuts results from the end: a page that lost rows also lost its `next_offset`, so no row can be skipped unnoticed.
 
+The agent decides which rows belong to a kind, and code adds them up. For that, `read_table_rows` gives every row a `row_id` and `calculate_table_column` accepts a list of them. In a trial the agent chose 33 rows correctly and then added 19 of them wrongly itself. The identifier is a digest of the document, its revision and the row's position. Plain row numbers were rejected, because they shift when a document is added and would then name another row without any sign. A missing row gives no value, since a sum over the rest would look like the answer.
+
 No keyword filter is offered. In trials the model filtered by the category word and lost most of the matching rows, because item names often omit it.
 
 ### 7. Check before delivery

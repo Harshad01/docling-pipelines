@@ -48,6 +48,9 @@ class CalculateTableColumnArguments(BaseModel):
     column: str = Field(min_length=1, description="The column that holds the numbers.")
     operation: Literal["sum", "average", "minimum", "maximum"]
     document_id: str | None = Field(default=None, description="Only rows of this document.")
+    row_ids: list[str] | None = Field(
+        default=None, min_length=1, max_length=500, description="Only these rows, by their row_id from read_table_rows."
+    )
 
 
 class TableTools:
@@ -78,6 +81,7 @@ class TableTools:
                 column=arguments.column,
                 operation=arguments.operation,
                 document_id=arguments.document_id,
+                row_ids=arguments.row_ids,
                 deadline=deadline,
             )
             return TableTools.deliver(tables=tables, result=result, deadline=deadline)
@@ -92,14 +96,14 @@ class TableTools:
             AgentTool.typed(
                 name="read_table_rows",
                 description="Read all rows of a table layout across the library, page by page. Use it to list items, "
-                "rank them, or see what else is in one document.",
+                "rank them, or see what else is in one document. Each row comes under its row_id.",
                 arguments=ReadTableRowsArguments,
                 handler=read_table_rows,
             ),
             AgentTool.typed(
                 name="calculate_table_column",
-                description="Calculate the sum, average, minimum or maximum of a column over all rows. A minimum or "
-                "maximum comes with the rows that hold it.",
+                description="Calculate the sum, average, minimum or maximum of a column over all rows, or over the "
+                "rows you chose with row_ids. A minimum or maximum comes with the rows that hold it.",
                 arguments=CalculateTableColumnArguments,
                 handler=calculate_table_column,
             ),
