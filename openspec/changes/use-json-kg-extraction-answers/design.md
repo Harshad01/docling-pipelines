@@ -47,7 +47,7 @@ One thing is lost. A model could give two ids to one name to keep two things apa
 
 ### Layers
 
-Everything stays in `core/operators/extract/kg/application`. The operator still talks to `LLMInferencePort` only. The one change outside is in `integrations/watsonx`, where the client now passes `response_format` on.
+Everything stays in `core/operators/extract/kg/application`. The operator still talks to `LLMInferencePort` only. Two small changes are outside: the client in `integrations/watsonx` passes `response_format` on, and `LLMAdapterFactory` passes `extra_body` from the provider settings to the LiteLLM adapter.
 
 ### What it replaces
 

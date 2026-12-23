@@ -92,3 +92,14 @@ A fact, party or alias SHALL refer to a named thing by the name listed in the sa
 #### Scenario: Valid JSON with a false quote
 - **WHEN** an answer matches the schema but a quote is not in its chunk
 - **THEN** the fact is flagged with `quote_not_found`
+
+### Requirement: Server settings reach the model
+With the `litellm` provider, `extra_body` in the provider settings of a flow SHALL be sent with every chat request as it is. Its content SHALL NOT be checked or changed.
+
+#### Scenario: Thinking mode
+- **WHEN** a flow sets `extra_body` to `{"chat_template_kwargs": {"enable_thinking": true}}`
+- **THEN** every request of the flow's extraction carries it
+
+#### Scenario: Nothing set
+- **WHEN** a flow sets no `extra_body`
+- **THEN** the requests are the same as before

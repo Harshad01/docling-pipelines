@@ -14,7 +14,7 @@ A graph should not depend on how well one model knows a private format.
 - A provider that rejects schemas still works. The operator asks again without one, warns once, and reads the JSON from the text.
 - One incomplete entry costs only itself. It is left out and counted, and the rest of the answer is used.
 - Facts name their participants instead of using ids that the model makes up.
-- The watsonx client passes `response_format` on. Today it drops it without a word.
+- The watsonx client passes `response_format` on, and the LiteLLM adapter passes `extra_body` on. Today both are dropped without a word. `extra_body` is how a flow turns on the thinking mode of a model.
 - The five prompts get version 2. Only the part about the format changes. The line parser is removed.
 
 The checks of quotes, names and values stay as they are. No model name appears in the code.
@@ -39,4 +39,4 @@ The checks of quotes, names and values stay as they are. No model name appears i
 
 ## Impact
 
-**Layer: backend-only.** Affected operator: `kg_extract`. Affected adapter: the watsonx client. The LiteLLM client already passes the setting on. Flow settings stay the same. The run metadata gets one more count, `entries_left_out`. A library gets the better graph only after its flow runs again.
+**Layer: backend-only.** Affected operator: `kg_extract`. Affected adapters: the watsonx client and the factory that builds the LiteLLM adapter. The LiteLLM client already passes `response_format` on. Flow settings stay the same. The run metadata gets one more count, `entries_left_out`. A library gets the better graph only after its flow runs again.

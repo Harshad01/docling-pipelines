@@ -239,6 +239,27 @@ the default `document_type_column`:
 }
 ```
 
+A reasoning model on a vLLM server, with its thinking mode turned on. With the `litellm` provider, `extra_body` is sent
+with every request as it is. Its fields and allowed values depend on the server:
+
+```json
+{
+  "type": "kg_extract",
+  "name": "extract_knowledge",
+  "config": {
+    "provider": "litellm",
+    "model_name": "openai/<model>",
+    "provider_config": {
+      "api_base": "http://localhost:8000/v1",
+      "api_key": "${VLLM_API_KEY}",
+      "extra_body": {"chat_template_kwargs": {"enable_thinking": true}}
+    },
+    "max_output_tokens": 16384
+  },
+  "depends_on": ["chunk_documents"]
+}
+```
+
 Larger chunks per call, with more context, for a model with a long window:
 
 ```json

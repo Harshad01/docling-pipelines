@@ -4,6 +4,7 @@
 
 - [x] 1.1 [backend] (1 h) Send `response_format` from the watsonx client; verify with a unit test that the request body holds the schema when one is given and no such field otherwise
 - [x] 1.2 [backend] (2 h) Let the model caller send the schema of its step and go on without it when the provider rejects it; test accepted, rejected, provider down, and one warning per batch
+- [x] 1.3 [backend] (0.5 h) Pass `extra_body` from the provider settings to the LiteLLM adapter; test that it is passed when set and absent otherwise
 
 ## 2. Ask for JSON and read it
 
