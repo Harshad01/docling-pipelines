@@ -55,6 +55,8 @@ The run remembers the documents behind its table results that were ready in time
 
 The check covers every result that was ready in time, also when the output limit later cut all of its rows. This can withhold an answer that did not need the lost document, which is the safe side. It also covers a set whose protection changes while its rows are read: the rows were judged by the state at the start of the call, and the check before delivery uses the new state.
 
+The table evidence check runs before the runner hands its answer to the queue, and the result route may serve that answer for up to 900 seconds without checking source access again. This holds for passages, graph facts and tables alike. One check at the result route for all three is separate work.
+
 The revision is the one graph and passage evidence use: it is built from the hash of the source file. A set that is written again from the same file therefore keeps its revision, although a new conversion can store other cells. Such an answer still describes the same source for the same reader. A revision of the stored projection would have to change for all evidence kinds together and is not part of this change.
 
 ## Risks / Trade-offs
