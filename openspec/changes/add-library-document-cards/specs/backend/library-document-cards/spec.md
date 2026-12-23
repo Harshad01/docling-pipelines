@@ -21,6 +21,10 @@ Tell the retrieval agent what a document library holds, and let it find document
 - **WHEN** the documents of a set can be listed, reading its cards fails or uses up the time set aside for it, and the call was not stopped from outside
 - **THEN** its document count is still reported, its kinds are null, and the result is incomplete with the reason
 
+#### Scenario: No room for kinds
+- **WHEN** the other fields of the document sets leave no room for kinds
+- **THEN** the kind fields are left out, everything else is reported, and the result is incomplete with `output_limit`
+
 ### Requirement: Curated summary stays separate
 The `summary` and `purpose` of a document set's data card SHALL be reported unchanged next to the overview. The overview SHALL NOT be written to the data card or to any other store.
 

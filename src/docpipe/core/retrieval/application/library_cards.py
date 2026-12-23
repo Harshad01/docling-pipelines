@@ -24,9 +24,9 @@ MAX_PAGE_DOCUMENTS = 20
 MAX_KINDS = 20
 MAX_KIND_CHARS = 80
 MAX_TEXT_CHARS = 300
-# For a document that does not fit with longer texts. One character can take 12 in the result.
-_SHORT_TEXT_CHARS = 40
-# Room for the summary item, the notes, the next offset and the result envelope.
+# Shorter texts are for a document that does not fit alone. One character can take 12 in the result.
+_TEXT_CHARS_TO_TRY = (MAX_TEXT_CHARS, 40, 10)
+# Room for the notes, the result envelope, and the next offset or the graphs that come last.
 _RESERVED_CHARS = 700
 # Room for the names and numbers of the kind fields of one set.
 _KIND_FIELDS_CHARS = 80
@@ -51,10 +51,13 @@ class LibraryCards:
 
         ``used_chars`` is the size of the result without kinds. Kinds take at most half of the time and of the
         room that are left, so that the counts still arrive and the graphs listed after the sets are not cut.
+        Without any room the result has no entry for any set.
         """
-        card_deadline = CallDeadline.start(remaining_seconds=deadline.remaining() / 2)
         set_count = max(len(population.set_counts), 1)
-        free_chars = self._max_result_chars - used_chars - _KIND_FIELDS_CHARS * set_count
+        free_chars = self._max_result_chars - used_chars - _RESERVED_CHARS - _KIND_FIELDS_CHARS * set_count
+        if free_chars <= 0:
+            return {}, ("output_limit",)
+        card_deadline = CallDeadline.start(remaining_seconds=deadline.remaining() / 2)
         chars_per_set = free_chars // 2 // set_count
         documents_by_set = self._by_set(documents=population.memberships)
         overview: dict[str, Mapping[str, Any]] = {}
@@ -149,9 +152,13 @@ class LibraryCards:
 
     def _page(self, *, matches: Sequence[_ListedCard]) -> list[dict[str, Any]]:
         """The first matches that fit into one result, and at least one, so that following the offsets ends."""
-        items = [self._item(match=match, max_chars=MAX_TEXT_CHARS) for match in matches]
-        fitting = self._that_fit(items=items, max_chars=self._max_result_chars - _RESERVED_CHARS)
-        return fitting or [self._item(match=match, max_chars=_SHORT_TEXT_CHARS) for match in matches[:1]]
+        items: list[dict[str, Any]] = []
+        for text_chars in _TEXT_CHARS_TO_TRY:
+            items = [self._item(match=match, max_chars=text_chars) for match in matches]
+            fitting = self._that_fit(items=items, max_chars=self._max_result_chars - _RESERVED_CHARS)
+            if fitting:
+                return fitting
+        return items[:1]
 
     @staticmethod
     def _item(*, match: _ListedCard, max_chars: int) -> dict[str, Any]:
@@ -206,9 +213,10 @@ class LibraryCards:
 
     @staticmethod
     def _is_kind(*, card_kind: str, wanted: str) -> bool:
-        """Compare without case and white space. A kind that was shown cut finds every kind that starts like it."""
+        """Compare without case and white space. A kind that was shown cut finds every long kind that starts like it."""
         name, wanted_name = normalized_name(name=card_kind), normalized_name(name=wanted)
-        if wanted_name.endswith(_CUT_MARK):
+        was_cut = len(wanted) == MAX_KIND_CHARS and wanted.endswith(_CUT_MARK)
+        if was_cut and len(card_kind) > MAX_KIND_CHARS:
             return name.startswith(wanted_name.removesuffix(_CUT_MARK))
         return name == wanted_name
 

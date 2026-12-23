@@ -924,6 +924,21 @@ class TestReadCards:
 
         assert _read_cards(reader=_reader(storage=canned), ids=["twice", "missing"]) == [None, None]
 
+    def test_decoding_stops_at_the_deadline(self, monkeypatch):
+        rows = [_card_row("a", card=json.dumps(CARD)), _card_row("b", card=json.dumps(CARD))]
+        canned, deadline, decoded = _CannedStorage(rows=rows, columns=list(rows[0])), _deadline(), []
+
+        def decode_slowly(*, document_id: str, row: dict[str, Any]) -> DocumentCard:
+            decoded.append(document_id)
+            expire_now(deadline=deadline)
+            return DocumentCard(document_id=document_id)
+
+        monkeypatch.setattr(DuckDBSourceReader, "_card", staticmethod(decode_slowly))
+
+        with pytest.raises(SourceReadError):
+            _read_cards(reader=_reader(storage=canned), ids=["a", "b"], deadline=deadline)
+        assert decoded == ["a"]
+
     def test_an_expired_deadline_and_a_missing_attachment_are_errors(self, storage):
         with pytest.raises(SourceReadError):
             _read_cards(reader=_reader(storage=storage), ids=["a"], deadline=_deadline(remaining=0))

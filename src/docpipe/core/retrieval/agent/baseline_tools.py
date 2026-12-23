@@ -83,7 +83,7 @@ class BaselineTools:
                     )
                     items = [item | overview.get(item.get("document_set_id"), {}) for item in items]
                     reasons = merge_reasons(reasons, card_reasons)
-                    notes = (*notes, GENERATED_NOTE)
+                    notes = (*notes, GENERATED_NOTE) if overview else notes
             return ToolOutcome(items=items, incomplete=bool(reasons), reasons=reasons, notes=notes)
 
         def vector_search(*, arguments: VectorSearchArguments, deadline: CallDeadline) -> ToolOutcome:

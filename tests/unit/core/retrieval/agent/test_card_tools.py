@@ -44,11 +44,15 @@ def store() -> FakeTableStore:
 
 
 def tools(
-    store: FakeTableStore, *, with_cards: bool = True, resolver: FakeResolver | None = None
+    store: FakeTableStore,
+    *,
+    with_cards: bool = True,
+    resolver: FakeResolver | None = None,
+    max_result_chars: int = 8_000,
 ) -> dict[str, AgentTool]:
     resolver = resolver or FakeResolver(derivative(vector_store(), protected=True))
     tables = library(store=store, resolver=resolver)
-    cards = library_cards(store=store, tables=tables) if with_cards else None
+    cards = library_cards(store=store, tables=tables, max_result_chars=max_result_chars) if with_cards else None
     built = BaselineTools.build(
         retriever=fake_retriever(resolver=resolver), request=REQUEST, tables=tables, cards=cards
     )
@@ -105,6 +109,14 @@ class TestTools:
         free = 8_000 - len(plain.to_json())
         assert len(with_kinds.to_json()) < 8_000 - free // 3
         assert all(item["kinds"] and len(item["kinds"]) + item["kinds_left_out"] == 20 for item in with_kinds.items[1:])
+
+    def test_kinds_are_left_out_when_the_other_fields_leave_no_room(self, store):
+        offered = tools(store, max_result_chars=900)
+
+        outcome = offered["describe_library"].run(raw_arguments={}, deadline=CallDeadline.start())
+
+        assert "kinds" not in outcome.items[1] and outcome.items[1]["document_count"] == 2
+        assert (outcome.reasons, outcome.notes) == (("output_limit",), ())
 
     def test_a_document_revoked_after_the_overview_is_not_listed(self, store):
         offered = tools(store)

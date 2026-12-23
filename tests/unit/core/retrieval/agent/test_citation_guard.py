@@ -3,6 +3,8 @@
 
 """Unit tests for the citation guard."""
 
+import pytest
+
 from docpipe.core.retrieval.agent.citation_guard import CitationGuard
 
 RETRIEVED = {"doc-1", "doc-2"}
@@ -97,10 +99,18 @@ def test_a_chunk_number_written_in_non_ascii_digits_is_not_a_citation_of_the_chu
     assert (answer.text, answer.rejected) == ("Supplied.", 1)
 
 
-def test_an_opening_bracket_without_its_partner_does_not_swallow_a_valid_citation():
-    guarded = CitationGuard.apply(text="Write 【doc: first, then [doc:d1].", retrieved_document_ids={"d1"})
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Write 【doc: first, then [doc:d1].",
+        "Write [doc: first, then 【doc:d1】 and [doc:d1].",
+        "Write [doc: first, then [doc:d1] and 【doc:d1】.",
+    ],
+)
+def test_an_opening_bracket_without_its_partner_does_not_swallow_a_valid_citation(text):
+    guarded = CitationGuard.apply(text=text, retrieved_document_ids={"d1"})
 
-    assert (guarded.text, guarded.rejected) == ("Write 【doc: first, then [doc:d1].", 0)
+    assert (guarded.text, guarded.rejected) == (text, 0)
 
 
 def test_a_citation_in_other_brackets_is_checked_as_well():

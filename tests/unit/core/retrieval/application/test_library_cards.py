@@ -194,15 +194,16 @@ class TestPages:
 
         assert seen == [f"d{index:03}" for index in range(30)]
 
-    def test_a_document_that_is_too_long_for_a_page_is_shown_with_shorter_texts(self):
+    @pytest.mark.parametrize(("max_result_chars", "text_chars"), [(8_000, 40), (2_000, 10)])
+    def test_a_document_that_is_too_long_for_a_page_is_shown_with_shorter_texts(self, max_result_chars, text_chars):
         long_text = "\N{GRINNING FACE}" * 400
         store = store_with(2, kind=long_text, title=long_text, summary=long_text)
 
-        page = listed(store)
+        first = listed(store, max_result_chars=max_result_chars)
 
-        assert len(ToolOutcome(items=page.items, notes=page.notes).to_json()) <= 8_000
-        assert ids(page) == ["d000"]
-        assert (len(page.items[1]["title"]), page.items[-1]) == (40, {"next_offset": 1})
+        assert len(ToolOutcome(items=first.items, notes=first.notes).to_json()) <= max_result_chars
+        assert ids(first)[0] == "d000"
+        assert len(first.items[1]["title"]) == text_chars
 
     def test_an_offset_after_the_end_gives_an_empty_last_page(self):
         assert listed(store_with(2), offset=5).items == (
@@ -251,6 +252,13 @@ class TestMatching:
         assert (len(shown), shown[-1]) == (80, "…")
         assert document["kind"] == shown
         assert (len(document["title"]), document["title"][-1]) == (300, "…")
+
+    @pytest.mark.parametrize("kind", ["…", "Lease…"])
+    def test_a_mark_that_somebody_wrote_is_not_a_cut_kind(self, kind):
+        store = store_with(1, kind="Lease renewal")
+        store.put("none")
+
+        assert ids(listed(store, kind=kind)) == []
 
     def test_long_kinds_that_start_alike_stay_two_kinds(self):
         store = FakeTableStore()

@@ -181,12 +181,15 @@ class DuckDBSourceReader(LibraryMembershipPort, SourceChunkReadPort, SourceTable
                 is_authorized=is_authorized,
                 deadline=deadline,
             )
+            cards: list[DocumentCard | None] = []
+            for document_id in document_ids:
+                if deadline.expired():
+                    raise _AttachmentUnreadableError("deadline reached")
+                row = contents.get(document_id)
+                cards.append(None if row is None else self._card(document_id=document_id, row=row))
         except _AttachmentUnreadableError as error:
             raise SourceReadError("attachment cards cannot be read") from error
-        return [
-            self._card(document_id=document_id, row=contents[document_id]) if document_id in contents else None
-            for document_id in document_ids
-        ]
+        return cards
 
     def _batch_tables(
         self,
