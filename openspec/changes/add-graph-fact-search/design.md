@@ -1,0 +1,78 @@
+# Design
+
+## Context
+
+The agent has two ways into the documents. `vector_search` finds passages by meaning. The five graph tools read facts, but the first step must be an entity name, a document ID or a fact ID. Extraction writes many facts without an entity, because "The due date is 7 May" names nobody. These facts are stored, checked and citable, and no search reaches them.
+
+In a test with 64 questions the agent had both a passage search and a separate fact search. It used the passage search 266 times and the fact search 31 times.
+
+## What was measured
+
+The searches that the agent really made in that test were replayed. A search counts as a hit when a returned text holds the expected answer. All variants had the same total size.
+
+| Question set | Graph | Passages only | Passages + 6 facts by words | Passages + 6 facts by words and meaning |
+|---|---|---|---|---|
+| Answer spread over an invoice and its contract | current extraction | 45% | 63% | 53% |
+| Answer spread over an invoice and its contract | trial extraction | 45% | 56% | 58% |
+| Answer in one document, mixed document types | current extraction | 92% | 93% | 93% |
+| Answer in one document, mixed document types | trial extraction | 90% | 91% | 91% |
+
+The multi-document set is small (73 searches of 7 questions), so the numbers show a direction, not an exact gain. Whole words did as well as variants with word stems or a length penalty.
+
+## Goals / Non-Goals
+
+**Goals:** any accepted fact can be found by what it says; one search covers both sources; simple questions stay as good as before; existing graphs work without a new flow run.
+
+**Non-Goals:** as in the proposal.
+
+## Decisions
+
+### 1. Extend `vector_search`, add no tool
+
+A sixth graph tool would have to be chosen by the model, and the test shows that it rarely is. Published comparisons point the same way: an agent with an extra graph tool did worse than the agent without it, while graph facts delivered next to documents helped. The name `vector_search` stays because prompts, traces and the frontend know it.
+
+### 2. Words, not vectors
+
+Next to the passages, a search by meaning added nothing that lasted across both graphs. The passages already cover paraphrases. Vectors would need a new column in both stores, an embedding call per search and a new flow run.
+
+### 3. Match in the store, on the stored text
+
+Both stores can match a regular expression, so the query needs no new column. Each word becomes one escaped pattern: the word with a non-word character or the end of the text on both sides. The word splitting, the weights and the order are plain functions in the graph domain that both readers share. Only the pattern matching runs in the store.
+
+A search makes two statements inside one read transaction. The first counts the visible facts and how many of them hold each word. The second ranks with those weights and returns the best rows. Counts are taken over visible facts only, so a hidden document cannot show through the order.
+
+The weight of a word is `ln(1 + (N - n + 0.5) / (n + 0.5))`, with `N` visible facts and `n` facts that hold the word. It is close to zero for a word that nearly every fact holds, so no list of stop words is needed and the search works in any language.
+
+Alternatives considered:
+- *A full-text index.* DuckDB and Neo4j have different ones with different word rules, and both need a write step.
+- *Search in the passage store.* A second copy of the facts would have its own life cycle and could not follow a document replacement in one step.
+
+### 4. The quote is searched instead of the literal values
+
+A literal value of an accepted fact must occur in its quote, so the quote covers the values. `attributes_json` also holds diagnostics with rejected values, and Neo4j cannot read inside that JSON text.
+
+### 5. Layers
+
+- **Domain** (`core/operators/graph/domain/`): the word rules, and one method on `GraphReadPort`: `search_facts(graph_id, scope, query, document_id, limit, verifier, deadline, budget)`.
+- **Adapters:** the DuckDB and Neo4j readers add the two statements and hand the rows to their existing fact readers, which prove the source and project the entity IDs. The OpenSearch and Milvus searches get the document filter next to the access filter.
+- **Application:** the passage search passes the document ID through.
+- **Agent:** the graph extension already wraps `describe_library`. It wraps `vector_search` in the same way and calls the graph call executor, which records the facts for the checks before delivery.
+
+A library without a graph runs the plain tool.
+
+### 6. Facts are wrapped, and small
+
+Facts come as `{"fact": {...}}` after the passages. The wrapper keeps them apart from passages for the vector results and the citation check: a document of a passage is citable at once, a document of a fact only after the last check.
+
+A fact carries statement, predicate, roles, literals, time and quotes. It leaves out the source chunk, which can be 1,700 characters long, and the diagnostics. `graph_evidence` of the response still has the full fact.
+
+### 7. Document filter
+
+OpenSearch stores the ID as analyzed text with a `keyword` field in indexes made by the pipeline, and as `keyword` in others. The filter asks for either, and the adapter drops hits whose ID is not exactly the requested one. Milvus gets the ID as a quoted value in its filter expression. Both are applied inside the search, together with the access filter.
+
+## Risks / Trade-offs
+
+- **The words of the question differ from the words of the fact.** The passages cover this. The agent can also search again with other words.
+- **A pattern search reads every visible fact.** The spec sets 100,000 facts within one call as the limit, and a task measures it. Past that size a full-text index is the next step.
+- **Facts take a quarter of the result.** In the measurement, 6,000 characters of passages found as much as 8,000.
+- **A wrong fact is now shown more often.** It always comes with its quote, and `improve-kg-extraction-quality` lowers the number of wrong facts.
