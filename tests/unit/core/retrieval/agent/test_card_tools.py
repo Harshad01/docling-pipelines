@@ -6,6 +6,7 @@
 import asyncio
 import json
 import re
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -88,10 +89,21 @@ class TestTools:
     def test_describe_library_shows_the_kinds_next_to_the_curated_fields(self, store):
         outcome = tools(store)["describe_library"].run(raw_arguments={}, deadline=CallDeadline.start())
 
-        _, document_set, kinds = outcome.items
+        _, document_set, note, kinds = outcome.items
         assert (document_set["purpose"], document_set["summary"], document_set["document_count"]) == (None, None, 2)
         assert kinds["kinds"] == [{"kind": "Invoice", "documents": 1}, {"kind": "Lease", "documents": 1}]
-        assert (outcome.incomplete, outcome.notes) == (False, (GENERATED_NOTE,))
+        assert (outcome.incomplete, note) == (False, {"note": GENERATED_NOTE})
+
+    def test_kinds_never_cost_a_document_set_its_place_in_the_result(self, store):
+        without_kinds = tools(store, with_cards=False)["describe_library"].run(
+            raw_arguments={}, deadline=CallDeadline.start()
+        )
+        cut = replace(without_kinds, incomplete=True, reasons=("output_limit",))
+        llm = ScriptedLLM(asks(call("describe_library")), says("Done."))
+
+        run(store=store, llm=llm, max_tool_result_chars=len(cut.to_json()))
+
+        assert llm.requests[1]["messages"][-1]["content"] == cut.to_json()
 
     def test_a_document_revoked_after_the_overview_is_not_listed(self, store):
         offered = tools(store)
@@ -107,7 +119,7 @@ class TestTools:
 
         outcome = tools(store)["describe_library"].run(raw_arguments={}, deadline=CallDeadline.start())
 
-        assert (outcome.items[1]["document_count"], outcome.items[2]["kinds"]) == (2, None)
+        assert (outcome.items[1]["document_count"], outcome.items[-1]["kinds"]) == (2, None)
         assert outcome.reasons == ("unavailable",)
 
     def test_a_store_without_cards_offers_neither_kinds_nor_the_list(self, store):

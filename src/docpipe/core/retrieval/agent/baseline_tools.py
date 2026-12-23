@@ -78,10 +78,9 @@ class BaselineTools:
                 reasons = merge_reasons(reasons, population.reasons)
                 if cards is not None:
                     kind_items, card_reasons = cards.describe_sets(population=population, deadline=deadline)
-                    # The agent loop cuts a long result from its end, so the kinds come last.
-                    items += kind_items
+                    # The agent loop cuts a long result from its end, so the kinds and their note come last.
+                    items += [{"note": GENERATED_NOTE}, *kind_items]
                     reasons = merge_reasons(reasons, card_reasons)
-                    notes = (*notes, GENERATED_NOTE)
             return ToolOutcome(items=items, incomplete=bool(reasons), reasons=reasons, notes=notes)
 
         def vector_search(*, arguments: VectorSearchArguments, deadline: CallDeadline) -> ToolOutcome:
