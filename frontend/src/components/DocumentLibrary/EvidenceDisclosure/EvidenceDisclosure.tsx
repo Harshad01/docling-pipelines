@@ -162,8 +162,12 @@ export function EvidenceDisclosure({
     if (!target) {
       return;
     }
-    target.focus();
-    target.scrollIntoView?.({ block: 'nearest' });
+    // Carbon opens the accordion one render after `open` changes, and hidden content cannot take the focus.
+    const frame = requestAnimationFrame(() => {
+      target.focus();
+      target.scrollIntoView?.({ block: 'nearest' });
+    });
+    return () => { cancelAnimationFrame(frame); };
   }, [focusRequest, open]);
 
   const vectorGroups = results.filter((group) => group.data.length > 0);

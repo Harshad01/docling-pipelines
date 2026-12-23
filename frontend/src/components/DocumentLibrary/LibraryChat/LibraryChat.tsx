@@ -277,7 +277,7 @@ export function LibraryChat({ libraryId, isEmptyLibrary }: LibraryChatProps): Re
                 hasIconOnly
                 renderIcon={Send}
                 iconDescription={intl.formatMessage(messages.sendButton)}
-                tooltipPosition="top"
+                tooltipPosition="left"
                 disabled={!canSubmit}
               />
             </div>

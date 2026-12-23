@@ -13,7 +13,7 @@ const BRACKET_CITATIONS_RE = new RegExp(
   'gs'
 );
 const PART_RE = /^(doc|chunk):\s*(.*)$/s;
-const LINE_BREAK_HTML_RE = /^<br\s*\/?>$/i;
+const LINE_BREAK_HTML_RE = /^(?:<br\s*\/?>\s*)+$/i;
 const SKIP_CONTAINERS = new Set(['code', 'inlineCode', 'definition']);
 
 function splitCitationParts(cited: string): string[] {

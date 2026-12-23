@@ -29,6 +29,15 @@
     padding-left: $spacing-06;
   }
 
+  // Carbon's reset removes the markers of all lists.
+  ul {
+    list-style: disc;
+  }
+
+  ol {
+    list-style: decimal;
+  }
+
   li + li {
     margin-top: $spacing-02;
   }
@@ -38,6 +47,10 @@
     padding: $spacing-02 $spacing-04;
     border-left: 3px solid $border-strong-01;
     color: $text-secondary;
+
+    > :last-child {
+      margin-bottom: 0;
+    }
   }
 
   hr {

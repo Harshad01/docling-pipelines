@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { screen, within } from '@testing-library/react';
+import { screen, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Routes, Route } from 'react-router-dom';
 import { http, HttpResponse } from 'msw';
@@ -112,7 +112,7 @@ describe('DocumentLibrary Chat readable citations', () => {
     const vectorSection = screen.getByRole('region', { name: 'Vector results' });
     const docBRow = within(vectorSection).getByText('doc-b').closest('tr');
     expect(docBRow).not.toBeNull();
-    expect(docBRow).toHaveFocus();
+    await waitFor(() => { expect(docBRow).toHaveFocus(); });
     expect(within(docBRow!).getByText('2')).toBeInTheDocument();
 
     const graphSection = screen.getByRole('region', { name: 'Graph evidence' });
@@ -134,7 +134,7 @@ describe('DocumentLibrary Chat readable citations', () => {
 
     expect(sourcesToggle).toHaveAttribute('aria-expanded', 'true');
     const vectorSection = screen.getByRole('region', { name: 'Vector results' });
-    expect(within(vectorSection).getByText('doc-b').closest('tr')).toHaveFocus();
+    await waitFor(() => { expect(within(vectorSection).getByText('doc-b').closest('tr')).toHaveFocus(); });
 
     // Close Sources, then reopen via its own button: focus must stay on the toggle.
     await user.click(sourcesToggle);

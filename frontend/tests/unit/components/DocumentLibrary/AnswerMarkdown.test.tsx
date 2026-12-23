@@ -173,6 +173,8 @@ describe('AnswerMarkdown and collectCitations', () => {
       '| Label | Value |',
       '| --- | --- |',
       '| Total<br>Tax | Line<br/>Two<br />Three <b>bold</b> |',
+      '',
+      '<br><br>',
     ].join('\n');
 
     renderWithProviders(
