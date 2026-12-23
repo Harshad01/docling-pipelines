@@ -21,7 +21,8 @@
 ## 4. Acceptance
 
 - [x] 4.1 [backend] Add an integration test over a real DuckDB library with several invoices of one seller, two header spellings, a tie, a denied document and a prose document; verify count, maximum, sum per unit and a complete paged read against known values (2h).
-- [x] 4.2 [backend] Ask a live model count, highest value, total, one-document and prose questions over a real library, three times each; record the answers beside the known values and any wrong answer (1h).
+- [ ] 4.2 [backend] Ask a live model count, highest value, total, one-document and prose questions over a real library, three times each; record the answers beside the known values and any wrong answer (1h).
+  Recorded on 20 invoices: count 3/3, highest 3/3, average 3/3, total 9/9 after the note on sums, all items of a kind 2/3 (one item missed). The seller of an invoice found by one of its items was not answered (0/3), because no tool reads the rest of a document. Open: a library with prose documents.
 - [x] 4.3 [backend] Run the unit tests, scoped lint and type checks and `openspec validate add-library-table-tools --strict`; verify all pass and record skipped external services (1h).
 
 ## Workflow follow-up
