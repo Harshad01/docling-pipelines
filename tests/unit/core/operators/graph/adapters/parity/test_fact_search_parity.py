@@ -34,7 +34,7 @@ _STATEMENTS = {
     "japanese": "本契約は東京で終了する。",
     "special": "The rate is 5% (net) of A*B\\C.",
     "umlaut": "Die ÜBUNG endet im Mai.",
-    "old_letter": "The ſupply ends.",
+    "old_letter": "The \u017fupply ends.",
 }
 
 
