@@ -4,7 +4,7 @@ import { useIntl } from 'react-intl';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { safeHttpUrl } from '../EvidenceDisclosure';
-import { remarkCitations } from './remarkCitations';
+import { remarkCitations, remarkLineBreaks } from './remarkCitations';
 import { messages } from './AnswerMarkdown.messages';
 import styles from './AnswerMarkdown.module.scss';
 
@@ -34,7 +34,7 @@ export function AnswerMarkdown({
   const intl = useIntl();
 
   const remarkPlugins = useMemo(
-    () => [remarkGfm, () => remarkCitations(citationNumbers)],
+    () => [remarkGfm, remarkLineBreaks, () => remarkCitations(citationNumbers)],
     [citationNumbers]
   );
 
@@ -108,8 +108,9 @@ export function AnswerMarkdown({
       }
       return (
         <sup className={styles.citationSup}>
-          <span className={styles.citationStatic} aria-label={label}>
-            {numStr}
+          <span className={styles.citationStatic}>
+            <span className={styles.srOnly}>{label}</span>
+            <span aria-hidden="true">{numStr}</span>
           </span>
         </sup>
       );

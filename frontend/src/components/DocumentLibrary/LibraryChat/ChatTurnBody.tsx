@@ -71,6 +71,13 @@ export function ChatTurnBody({
     setFocusRequest((prev) => ({ docId, seq: (prev?.seq ?? 0) + 1 }));
   }, []);
 
+  const handleSourcesOpenChange = useCallback((nextOpen: boolean): void => {
+    setSourcesOpen(nextOpen);
+    if (!nextOpen) {
+      setFocusRequest(null);
+    }
+  }, []);
+
   if (turn.status === 'submitting') {
     return <InlineLoading description={intl.formatMessage(messages.submittingStatus)} />;
   }
@@ -140,7 +147,7 @@ export function ChatTurnBody({
         graphEvidence={answer.additional_info?.graph_evidence}
         citationNumbers={citationNumbers}
         open={sourcesOpen}
-        onOpenChange={setSourcesOpen}
+        onOpenChange={handleSourcesOpenChange}
         focusRequest={focusRequest}
       />
     </div>

@@ -1,5 +1,5 @@
 import type React from 'react';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef } from 'react';
 import { useIntl } from 'react-intl';
 import { Accordion, AccordionItem } from '@carbon/react';
 import { DefinitionItem } from '@/components/DocumentAssets';
@@ -17,8 +17,8 @@ interface EvidenceDisclosureProps {
   readonly results: VectorResultResponse[];
   readonly graphEvidence?: GraphEvidenceItem[];
   readonly citationNumbers?: ReadonlyMap<string, number>;
-  readonly open?: boolean;
-  readonly onOpenChange?: (open: boolean) => void;
+  readonly open: boolean;
+  readonly onOpenChange: (open: boolean) => void;
   readonly focusRequest?: EvidenceFocusRequest | null;
 }
 
@@ -48,10 +48,9 @@ function buildVectorGroupKey(group: VectorResultResponse, index: number): string
 interface GraphEntryCardProps {
   readonly entry: GraphEvidenceEntry;
   readonly citationNumber?: number;
-  readonly targetRef?: (el: HTMLLIElement | null) => void;
 }
 
-function GraphEntryCard({ entry, citationNumber, targetRef }: GraphEntryCardProps): React.JSX.Element {
+function GraphEntryCard({ entry, citationNumber }: GraphEntryCardProps): React.JSX.Element {
   const intl = useIntl();
   const pages = Array.isArray(entry.pages) && entry.pages.length > 0 ? entry.pages : null;
   const pageText = pages ? pages.join(', ') : intl.formatMessage(messages.pageUnavailable);
@@ -59,8 +58,8 @@ function GraphEntryCard({ entry, citationNumber, targetRef }: GraphEntryCardProp
 
   return (
     <li
-      ref={targetRef}
-      tabIndex={targetRef ? -1 : undefined}
+      data-document-id={entry.document_id}
+      tabIndex={-1}
       className={styles.entryCard}
     >
       <dl className={styles.metaGrid}>
@@ -150,44 +149,22 @@ export function EvidenceDisclosure({
   const baseId = useId();
   const vectorHeadingId = `${baseId}-vector-heading`;
   const graphHeadingId = `${baseId}-graph-heading`;
-
-  const [internalOpen, setInternalOpen] = useState(false);
-  const isOpen = open ?? internalOpen;
-
-  const docTargetsRef = useRef<Map<string, HTMLElement>>(new Map());
-  docTargetsRef.current.clear();
-  const claimedDocs = new Set<string>();
-
-  const claimDocTarget = (docId: string): ((el: HTMLElement | null) => void) | undefined => {
-    if (claimedDocs.has(docId)) {
-      return undefined;
-    }
-    claimedDocs.add(docId);
-    return (el: HTMLElement | null) => {
-      if (el) {
-        docTargetsRef.current.set(docId, el);
-      }
-    };
-  };
+  const wrapperRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    if (!isOpen || !focusRequest) {
+    if (!open || !focusRequest || !wrapperRef.current) {
       return;
     }
-    const target = docTargetsRef.current.get(focusRequest.docId);
+    const candidates = wrapperRef.current.querySelectorAll<HTMLElement>('[data-document-id]');
+    const target = Array.from(candidates).find(
+      (el) => el.dataset.documentId === focusRequest.docId
+    );
     if (!target) {
       return;
     }
     target.focus();
-    const scrollTarget = () => { target.scrollIntoView?.({ block: 'nearest' }); };
-    scrollTarget();
-    const frameId = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(scrollTarget) : null;
-    return () => {
-      if (frameId !== null && typeof cancelAnimationFrame === 'function') {
-        cancelAnimationFrame(frameId);
-      }
-    };
-  }, [focusRequest, isOpen]);
+    target.scrollIntoView?.({ block: 'nearest' });
+  }, [focusRequest, open]);
 
   const vectorGroups = results.filter((group) => group.data.length > 0);
   const vectorHitCount = vectorGroups.reduce((sum, group) => sum + group.data.length, 0);
@@ -198,16 +175,11 @@ export function EvidenceDisclosure({
   }
 
   return (
-    <div className={styles.wrapper}>
+    <div ref={wrapperRef} className={styles.wrapper}>
       <Accordion align="start">
         <AccordionItem
-          open={isOpen}
-          onHeadingClick={({ isOpen: nextOpen }) => {
-            if (open === undefined) {
-              setInternalOpen(nextOpen);
-            }
-            onOpenChange?.(nextOpen);
-          }}
+          open={open}
+          onHeadingClick={({ isOpen: nextOpen }) => { onOpenChange(nextOpen); }}
           title={intl.formatMessage(messages.sourcesHeading, { count: totalCount })}
         >
           <div className={styles.content}>
@@ -237,12 +209,11 @@ export function EvidenceDisclosure({
                         <tbody>
                           {group.data.map((hit) => {
                             const citationNumber = citationNumbers?.get(hit.document_id);
-                            const rowRef = claimDocTarget(hit.document_id);
                             return (
                               <tr
                                 key={`${group.metadata?.document_set_id ?? 'set'}:${hit.document_id}:${hit.score}:${hit.text ?? ''}`}
-                                ref={rowRef}
-                                tabIndex={rowRef ? -1 : undefined}
+                                data-document-id={hit.document_id}
+                                tabIndex={-1}
                                 className={styles.vectorRow}
                               >
                                 <td>
@@ -277,18 +248,13 @@ export function EvidenceDisclosure({
                       {item.statement && <p className={styles.statement}>{item.statement}</p>}
                       {item.evidence.length > 0 && (
                         <ul className={styles.entryList}>
-                          {item.evidence.map((entry) => {
-                            const citationNumber = citationNumbers?.get(entry.document_id);
-                            const entryRef = claimDocTarget(entry.document_id);
-                            return (
-                              <GraphEntryCard
-                                key={buildEntryKey(item.fact_id, entry)}
-                                entry={entry}
-                                citationNumber={citationNumber}
-                                targetRef={entryRef}
-                              />
-                            );
-                          })}
+                          {item.evidence.map((entry) => (
+                            <GraphEntryCard
+                              key={buildEntryKey(item.fact_id, entry)}
+                              entry={entry}
+                              citationNumber={citationNumbers?.get(entry.document_id)}
+                            />
+                          ))}
                         </ul>
                       )}
                     </li>
