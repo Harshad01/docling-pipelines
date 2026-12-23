@@ -26,7 +26,7 @@ Give the retrieval agent exact document counts and complete, bounded reads and c
 - **THEN** the library total is 0 and the result is complete
 
 ### Requirement: Access before content
-The table tools SHALL resolve membership, revision and access for the calling user on every call, before any cell is read, counted, sorted or returned. A protected document SHALL be read only when its current access list names the caller; a missing or empty list, a reserved principal and an unknown access state SHALL deny. Results SHALL NOT reveal denied documents through counts, layouts, values or reasons.
+The table tools SHALL resolve membership, revision and access for the calling user on every call, before any cell is read, counted, sorted or returned. A protected document SHALL be read only when its current access list names the caller; a missing or empty list, a reserved principal and an unknown access state SHALL deny. Results SHALL NOT reveal denied documents through counts, layouts, values or reasons, except for the size bound.
 
 #### Scenario: Highest value is in a denied document
 - **WHEN** the row with the highest value belongs to a document that does not list the caller
@@ -168,7 +168,7 @@ Documents returned by a table tool SHALL be citable, and a citation of any other
 - **THEN** the citation is kept
 
 ### Requirement: Table evidence is checked again before delivery
-Before delivery, every document behind a table result the agent was given SHALL still be readable by the caller, in the set it was read from and at the revision that was read. A result that came too late, a count alone and an answer without table results are not checked. If a document is not readable, or the check fails or does not finish in the remaining time, the generated answer SHALL be replaced by a fixed text without document content and the status SHALL be `partial`.
+Before delivery, every document behind a table result that was ready in time SHALL still be readable by the caller, in the set it was read from and at the revision that was read. A result that came too late, a count alone and an answer without table results are not checked. If a document is not readable, or the check fails or does not finish in the remaining time, the generated answer SHALL be replaced by a fixed text without document content and the status SHALL be `partial`.
 
 #### Scenario: Document revoked before delivery
 - **WHEN** a document behind a table result stops listing the caller after the answer was generated

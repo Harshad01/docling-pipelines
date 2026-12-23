@@ -99,7 +99,7 @@ def _placed(*, cell: Any) -> tuple[range, range, str]:
     if len(valid) != len(offsets):
         raise ValueError("table cell has no valid position")
     start_row, end_row, start_col, end_col = valid
-    if any(cell.get(flag) not in (None, True, False) for flag in ("column_header", "row_section")):
+    if not all(isinstance(cell.get(flag), bool | None) for flag in ("column_header", "row_section")):
         raise ValueError("table cell has no valid role")
     if end_row <= start_row or end_col <= start_col:
         raise ValueError("table cell covers nothing")

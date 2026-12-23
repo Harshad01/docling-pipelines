@@ -71,6 +71,7 @@ def test_a_table_without_a_header_cell_has_no_layout():
         {"start_row": True},
         {"end_col": 0},
         {"row_section": "false"},
+        {"row_section": 1},
         {"column_header": "true"},
     ],
 )
