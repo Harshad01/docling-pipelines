@@ -16,6 +16,7 @@ from docpipe.core.operators.extract.kg.application.entities import build_entitie
 from docpipe.core.operators.extract.kg.application.evidence import build_evidence
 from docpipe.core.operators.extract.kg.application.facts import FactSet, build_facts
 from docpipe.core.operators.extract.kg.application.model_calls import ModelCaller
+from docpipe.core.operators.extract.kg.application.quote_extension import QuoteExtender
 from docpipe.core.operators.extract.kg.application.semantic_source import SemanticSource
 from docpipe.core.operators.extract.kg.application.source_identity import find_identity_problem
 from docpipe.core.operators.extract.kg.application.structure_source import propose_structure
@@ -139,7 +140,13 @@ class DocumentExtractor:
                 parties=proposals.parties,
                 skipped_names=skipped,
             )
-            facts = build_facts(document_id=document.document_id, claims=proposals.facts, index=index, fields=fields)
+            facts = build_facts(
+                document_id=document.document_id,
+                claims=proposals.facts,
+                index=index,
+                fields=fields,
+                extender=QuoteExtender(chunks=document.chunks, structure=structure, claims=proposals.facts),
+            )
         result.entities, result.aliases = index.entities, index.aliases
         result.facts = [fact.record for fact in facts.facts]
         result.warnings += index.warnings

@@ -16,6 +16,7 @@ from functools import cache
 
 from babel.dates import get_month_names
 from babel.localedata import locale_identifiers
+from babel.numbers import list_currencies
 
 PASSED = "passed"
 NOT_IN_QUOTE = "value_not_in_quote"
@@ -73,7 +74,15 @@ _PREFIX_UNIT = re.compile(r"(?:(?P<symbol>[$€£¥₹])|(?P<code>[A-Z]{3}|Rs)\.
 # In "12 in total", "in" is part of a phrase and carries no unit.
 _SUFFIX_UNIT = re.compile(r"(?:/-)?(?P<percent>%)|(?!(?i: in\s+total)\b) ?(?P<word>[A-Za-z]{1,3})(?![A-Za-z])")
 _SCALE = re.compile(r"(?:[KMBkmb]|bn|mn)(?![A-Za-z])|\s(?:thousand|million|billion|trillion|lakhs?|crores?)\b", re.I)
+# Docling writes a table cell as "<row label>, <column> = <value>", so a numbered row starts with "3., ".
+_ROW_LABEL_END = re.compile(r"\.,\s")
 _CURRENCY_SYMBOLS = "$€£¥₹"
+_CURRENCY_CODES = frozenset(list_currencies())
+# shortcut: a word that is not listed is only compared with a word beside the quoted number, extend when units are missed.
+_UNITS = frozenset(
+    "nm mm cm dm m km ft yd mi ha ac ml cl dl l hl mg g kg t oz lb lbs ms s min h hr hrs "
+    "w kw mw gw wh kwh mwh kj mj cal v kv mv ma hz khz mhz ghz pa kpa mpa bar psi kn mol kb mb gb tb".split()
+)
 
 
 @dataclass(frozen=True)
@@ -86,12 +95,16 @@ class Unit:
 
 @dataclass(frozen=True)
 class NumberToken:
-    """A number found in a text. `candidates` is None when the notation is not supported."""
+    """A number found in a text. `candidates` is None when the notation is not supported.
+
+    `row_label` marks the number of a table row, which is no amount: it only matches the same digits.
+    """
 
     raw: str
     candidates: tuple[Decimal | str, ...] | None
     unit: Unit | None
     scaled: bool
+    row_label: bool
     start: int
     end: int
 
@@ -190,6 +203,7 @@ def find_numbers(*, text: str, skip: Sequence[tuple[int, int]] = ()) -> list[Num
                 candidates=_with_sign(candidates=_number_candidates(body=body), negative=match.group("sign") == "-"),
                 unit=None if scaled else _unit_near(text=text, start=start, end=end),
                 scaled=scaled,
+                row_label=_ROW_LABEL_END.match(text, end) is not None,
                 start=start,
                 end=end,
             )
@@ -259,6 +273,7 @@ def _check_number(*, number: NumberToken, quote_numbers: Sequence[NumberToken]) 
         for quoted in quote_numbers
         if quoted.candidates
         and not quoted.scaled
+        and (not quoted.row_label or quoted.raw == number.raw)
         and any(own == other for own in number.candidates for other in quoted.candidates)
     ]
     if not matches:
@@ -277,7 +292,9 @@ def _check_unit(*, unit: Unit | None, matches: Sequence[NumberToken]) -> str:
         return PASSED
     if quoted_units:
         return NOT_IN_QUOTE
-    return UNCHECKABLE
+    # In "905-82-5399 and IBAN" the word after the number belongs to the sentence and is no unit.
+    is_word = unit.kind == _MEASURE and unit.token not in _UNITS
+    return PASSED if is_word and any(quoted.unit is None for quoted in matches) else UNCHECKABLE
 
 
 def _check_date(*, date: DateToken, quote_dates: Sequence[DateToken]) -> str:
@@ -338,17 +355,23 @@ def _is_grouped(*, groups: Sequence[str]) -> bool:
 
 def _unit_near(*, text: str, start: int, end: int) -> Unit | None:
     """Return the currency or unit written right before or after a number."""
-    before = _PREFIX_UNIT.search(text[:start])
-    if before:
-        return Unit(kind=_CURRENCY, token=(before.group("symbol") or before.group("code")).lower())
     after = _SUFFIX_UNIT.match(text, end)
-    if after is None:
-        return None
-    if after.group("percent"):
+    if after and after.group("percent"):
         return Unit(kind=_PERCENT, token=_PERCENT_SIGN)
-    word = after.group("word")
-    kind = _CURRENCY if word == "Rs" or (len(word) == 3 and word.isupper()) else _MEASURE
-    return Unit(kind=kind, token=word.lower())
+    before = _PREFIX_UNIT.search(text[:start])
+    if before and (before.group("symbol") or _is_currency(word=before.group("code"))):
+        return Unit(kind=_CURRENCY, token=(before.group("symbol") or before.group("code")).lower())
+    if before and before.group("code").lower() in _UNITS:
+        return Unit(kind=_MEASURE, token=before.group("code").lower())
+    word = after.group("word") if after else ""
+    if _is_currency(word=word):
+        return Unit(kind=_CURRENCY, token=word.lower())
+    return Unit(kind=_MEASURE, token=word.lower()) if word else None
+
+
+def _is_currency(*, word: str) -> bool:
+    """Tell whether a word written like a currency code is one, so that "VAT 10" is no amount of money."""
+    return word == "Rs" or word in _CURRENCY_CODES
 
 
 def _date_candidates(*, groups: dict[str, str | None]) -> tuple[DateValue, ...]:

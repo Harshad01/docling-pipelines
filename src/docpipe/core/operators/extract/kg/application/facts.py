@@ -5,13 +5,19 @@
 
 import hashlib
 import json
+import re
 from collections import Counter, defaultdict
 from collections.abc import Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from docpipe.core.operators.extract.kg.application.admission import REASON_ADMISSION_FAILED
-from docpipe.core.operators.extract.kg.application.entities import REASON_QUOTE_NOT_FOUND, EntityIndex
+from docpipe.core.operators.extract.kg.application.entities import (
+    REASON_QUOTE_NOT_FOUND,
+    EntityIndex,
+    position_of,
+)
+from docpipe.core.operators.extract.kg.application.quote_extension import QuoteExtender
 from docpipe.core.operators.extract.kg.application.text_matching import contains_folded
 from docpipe.core.operators.extract.kg.application.value_checks import (
     KIND_DATE,
@@ -25,6 +31,7 @@ from docpipe.core.operators.extract.kg.domain.models import (
     ANCHOR_DOCUMENT,
     ANCHOR_ENTITY,
     SOURCE_SCHEMA,
+    SOURCE_STRUCTURE,
     ClassField,
     FactClaim,
 )
@@ -37,7 +44,10 @@ REASON_ROLE_ORDER = "role_order_unsupported"
 REASON_UNRESOLVED_ROLE = "unresolved_role"
 REASON_ROLE_MALFORMED = "role_reference_malformed"
 REASON_SCHEMA_VIOLATION = "schema_violation"
+REASON_ROW_PARTS = "quote_joins_row_parts"
 REASON_CONFLICTING = "conflicting_proposals"
+# A product description or an amount says what takes part. A pronoun or an empty field does not.
+_DROPS_THAT_STAY_WORDS = ("label", "value")
 
 
 @dataclass(frozen=True)
@@ -90,14 +100,19 @@ class FactSet:
 
 
 def build_facts(
-    *, document_id: str, claims: Sequence[FactClaim], index: EntityIndex, fields: Sequence[ClassField]
+    *,
+    document_id: str,
+    claims: Sequence[FactClaim],
+    index: EntityIndex,
+    fields: Sequence[ClassField],
+    extender: QuoteExtender,
 ) -> FactSet:
     """Resolve every claim, merge identical statements and finish the records, in chunk order."""
     ordered = sorted(claims, key=lambda claim: claim.chunk_sequence_number)
     by_statement: dict[str, list[_Proposal]] = defaultdict(list)
     for claim in ordered:
         by_statement[normalize_name(claim.statement)].append(
-            _resolve(claim=claim, document_id=document_id, index=index, fields=fields)
+            _resolve(claim=claim, document_id=document_id, index=index, fields=fields, extender=extender)
         )
     result = FactSet()
     for proposals in by_statement.values():
@@ -110,60 +125,126 @@ def build_facts(
     return result
 
 
-def _resolve(*, claim: FactClaim, document_id: str, index: EntityIndex, fields: Sequence[ClassField]) -> _Proposal:
-    """Turn the model's role references into entity ids. A role that cannot be trusted becomes a literal or a diagnostic."""
+def _resolve(
+    *,
+    claim: FactClaim,
+    document_id: str,
+    index: EntityIndex,
+    fields: Sequence[ClassField],
+    extender: QuoteExtender,
+) -> _Proposal:
+    """Turn the model's role references into entity ids. A participant that is no entity stays in the fact as words."""
     flags: list[str] = list(claim.flags)
     literals = list(claim.literals)
     rejected: list[dict[str, Any]] = []
     roles: list[tuple[str, str]] = []
+    # Every participant in the order of the roles: an entity id, or the words of one that is no entity.
+    participants: list[str] = []
     for role, ref in claim.roles:
         group = index.groups_by_ref.get(ref)
         surface = group.name if group is not None else index.skipped_names.get(ref)
         if group is not None and group.admitted:
             roles.append((role, group.entity_id))
+            participants.append(group.entity_id)
             continue
         rejected.append({"role": role, "model_id": ref.partition(":")[2] or ref, "surface": surface})
         if surface is None:
             flags.append(REASON_ROLE_MALFORMED)
             continue
         literals.append((role, surface))
-        flags.append(
-            REASON_ADMISSION_FAILED if group is not None and group.admitted is None else REASON_UNRESOLVED_ROLE
-        )
-    flags += _role_support_problems(claim=claim, roles=roles, index=index)
+        participants.append(surface)
+        if group is not None and group.admitted is None:
+            flags.append(REASON_ADMISSION_FAILED)
+        elif group is None or group.drop_reason not in _DROPS_THAT_STAY_WORDS:
+            flags.append(REASON_UNRESOLVED_ROLE)
     if claim.source == SOURCE_SCHEMA and fields:
         flags += _schema_problems(claim=claim, fields=fields)
+    if claim.source != SOURCE_STRUCTURE and extender.joins_row_parts(evidence=claim.evidence):
+        flags.append(REASON_ROW_PARTS)
     anchor = (ANCHOR_ENTITY, roles[0][1]) if roles else (ANCHOR_DOCUMENT, document_id)
-    return _Proposal(claim, tuple(roles), tuple(literals), tuple(rejected), tuple(dict.fromkeys(flags)), anchor)
+    proposal = _Proposal(claim, tuple(roles), tuple(literals), tuple(rejected), (), anchor)
+    participants = list(dict.fromkeys(participants))
+    if not flags:
+        proposal = _with_full_quote(proposal=proposal, participants=participants, index=index, extender=extender)
+    flags += _role_support_problems(claim=proposal.claim, participants=participants, index=index)
+    return replace(proposal, flags=tuple(dict.fromkeys(flags)))
 
 
-def _role_support_problems(*, claim: FactClaim, roles: list[tuple[str, str]], index: EntityIndex) -> list[str]:
-    """Check that each role entity (or a proved alias of it) is in the quote, and in the order the quote gives.
+def _with_full_quote(
+    *, proposal: _Proposal, participants: list[str], index: EntityIndex, extender: QuoteExtender
+) -> _Proposal:
+    """Extend a quote that lacks a name of the fact.
 
-    The first role is the subject. It must be the first role entity named in the quote, and the statement must name
-    the entities in the quote's order.
+    The quote must already hold every value, except for numbers that are part of a name. A value found further away
+    could belong to something else.
+    """
+    claim = proposal.claim
+    assertions = _assertions(proposal=proposal, index=index)
+
+    def problems(quote: str) -> list[str]:
+        shown = replace(claim, evidence=replace(claim.evidence, quote=quote))
+        return [
+            *_role_support_problems(claim=shown, participants=participants, index=index),
+            *flag_reasons(checks=check_values(assertions=assertions, quote=quote, evidence_index=0)),
+        ]
+
+    if not claim.evidence.located or REASON_ROLE_NOT_IN_QUOTE not in problems(claim.evidence.quote):
+        return proposal
+    names = [name for participant in participants for name in index.surfaces.get(participant, [participant])]
+    values = [replace(assertion, text=_without(text=assertion.text, names=names)) for assertion in assertions]
+    if flag_reasons(checks=check_values(assertions=values, quote=claim.evidence.quote, evidence_index=0)):
+        return proposal
+    named = {*index.positions_in(text=claim.statement), *participants}
+    evidence = extender.extend(
+        evidence=claim.evidence,
+        statement=claim.statement,
+        supports=lambda text: not problems(text),
+        names_others=lambda text: not index.positions_in(text=text).keys() <= named,
+    )
+    return replace(proposal, claim=replace(claim, evidence=evidence))
+
+
+def _without(*, text: str, names: list[str]) -> str:
+    """Take the given names out of a text, so that only the numbers outside of them are left."""
+    longest_first = sorted(names, key=len, reverse=True)
+    pattern = "|".join(r"\s+".join(map(re.escape, name.split())) for name in longest_first)
+    return re.sub(pattern, " ", text, flags=re.IGNORECASE)
+
+
+def _role_support_problems(*, claim: FactClaim, participants: list[str], index: EntityIndex) -> list[str]:
+    """Check that each participant is in the quote, in the order the quote gives.
+
+    A participant is an entity id, found by its name or a proved alias, or the words of a participant that is no
+    entity. The first one is the subject. It must be the first one named in the quote, and the statement must name
+    them in the quote's order.
 
     shortcut: only the first role and the statement are checked against the quote. Role labels are free text, so two
     labels swapped between entities that are listed in quote order pass, a swap among later roles passes, and a passive
     restatement of the quote is flagged although it is right. Upgrade with a model check of each role.
     """
-    entity_ids = list(dict.fromkeys(entity_id for _, entity_id in roles))
-    if not entity_ids:
-        return []
-    quote_positions = index.positions_in(text=claim.evidence.quote)
-    if any(entity_id not in quote_positions for entity_id in entity_ids):
+    in_quote = _positions(text=claim.evidence.quote, participants=participants, index=index)
+    if any(name not in in_quote for name in participants):
         return [REASON_ROLE_NOT_IN_QUOTE]
-    if len(entity_ids) == 1:
+    if len(participants) < 2:
         return []
-    in_quote = sorted(entity_ids, key=quote_positions.__getitem__)
-    if in_quote[0] != entity_ids[0]:
+    quote_order = sorted(participants, key=in_quote.__getitem__)
+    if quote_order[0] != participants[0]:
         return [REASON_ROLE_ORDER]
-    statement_positions = index.positions_in(text=claim.statement)
-    if all(entity_id in statement_positions for entity_id in entity_ids) and in_quote != sorted(
-        entity_ids, key=statement_positions.__getitem__
+    in_statement = _positions(text=claim.statement, participants=participants, index=index)
+    if all(name in in_statement for name in participants) and quote_order != sorted(
+        participants, key=in_statement.__getitem__
     ):
         return [REASON_ROLE_ORDER]
     return []
+
+
+def _positions(*, text: str, participants: list[str], index: EntityIndex) -> dict[str, int]:
+    """Return where a text first names each admitted entity, and each participant that is only words."""
+    positions = index.positions_in(text=text)
+    for words in participants:
+        if words not in index.surfaces and (position := position_of(text=text, words=words)) is not None:
+            positions[words] = position
+    return positions
 
 
 def _schema_problems(*, claim: FactClaim, fields: Sequence[ClassField]) -> list[str]:
