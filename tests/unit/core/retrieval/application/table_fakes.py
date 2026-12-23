@@ -34,11 +34,20 @@ def cell(
     }
 
 
+def stored_table(*cells: dict[str, Any]) -> dict[str, Any]:
+    """A stored table that is just large enough for its cells."""
+    return {
+        "num_rows": max(item["end_row"] for item in cells),
+        "num_cols": max(item["end_col"] for item in cells),
+        "cells": list(cells),
+    }
+
+
 def grid(*, header: Sequence[str], rows: Sequence[Sequence[str]]) -> dict[str, Any]:
     """A stored table with one header row."""
     cells = [cell(text, row=0, col=col, header=True) for col, text in enumerate(header)]
     cells += [cell(text, row=index, col=col) for index, row in enumerate(rows, 1) for col, text in enumerate(row)]
-    return {"cells": cells}
+    return stored_table(*cells)
 
 
 @dataclass

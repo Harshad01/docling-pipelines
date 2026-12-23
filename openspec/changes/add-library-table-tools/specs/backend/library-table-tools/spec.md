@@ -60,14 +60,18 @@ The table tools SHALL resolve membership, revision and access for the calling us
 - **THEN** the result has no layout and is complete
 
 ### Requirement: Paged table rows
-`read_table_rows` SHALL return the rows of one layout in document and row order, or sorted by one column, with `rows_total` and the `next_offset` of the following page, which is null after the last row. Following `next_offset` SHALL return every row exactly once while the library is unchanged. A call MAY select columns and one document. Values SHALL be returned as written in the document, with the document ID and name.
+`read_table_rows` SHALL return the rows of one layout in document and row order, or sorted by one column, with `rows_total`. Its last item SHALL be the `next_offset` of the following page, which is null after the last row. Following `next_offset` SHALL return every row exactly once while the library is unchanged. A call MAY select columns and one document. Values SHALL be returned as written in the document, with white space collapsed to single spaces, and with the document ID and name.
 
 #### Scenario: Complete read
 - **WHEN** a layout has 85 rows and the caller follows `next_offset` until it is null
 - **THEN** 85 different rows were returned
 
+#### Scenario: Page cut by a size limit
+- **WHEN** the run has too little room left for a whole page of rows
+- **THEN** the result is incomplete with `output_limit` and holds no `next_offset`, so that no row is skipped
+
 #### Scenario: Numeric sort
-- **WHEN** rows are sorted in descending order by a column with the values "998,00", "32 494,00" and "1 200,50"
+- **WHEN** more than half of the filled values of a column are numbers and rows are sorted in descending order by a column with the values "998,00", "32 494,00" and "1 200,50"
 - **THEN** the order is "32 494,00", "1 200,50", "998,00", and rows without a number come last
 
 #### Scenario: Rows of one document
@@ -101,12 +105,34 @@ The table tools SHALL resolve membership, revision and access for the calling us
 - **WHEN** two rows hold the highest value
 - **THEN** both rows are returned
 
-### Requirement: Sums of repeated amounts
-A sum SHALL carry a fixed note that other tables can repeat the same amounts and that sums of different tables must not be added.
+### Requirement: Exact values
+Sums, minimums and maximums SHALL be exact. An average SHALL be rounded to two decimals more than its numbers have. A number with more than 28 digits SHALL be handled as unreadable.
+
+#### Scenario: Average of small numbers
+- **WHEN** a column holds 0.00001 and 0.00003
+- **THEN** the average is 0.0000200
+
+#### Scenario: Very long number
+- **WHEN** a value has 41 digits
+- **THEN** it is not used, the result counts it as unreadable, and the result is incomplete
+
+### Requirement: Damaged tables
+A document SHALL be handled as unreadable when a stored table has cells that overlap, lie outside the table or cover nothing, or when its table list is not a list.
+
+#### Scenario: Two cells at one position
+- **WHEN** two cells of a stored table cover the same row and column
+- **THEN** no value of that document is used and the result is incomplete with `source_unavailable`
+
+### Requirement: Repeated amounts
+Every calculated value SHALL carry a fixed note that other tables can repeat the same amounts or hold totals of a whole document, and that results of different tables must not be added or compared.
 
 #### Scenario: Lines and summary hold the same amounts
 - **WHEN** documents hold a line table and a summary table with the same net worth and the column is summed in one of them
 - **THEN** the result covers that table only and carries the note about repeated amounts
+
+#### Scenario: Summary holds a larger amount than any line
+- **WHEN** the maximum of a column is read from the line table and a summary table holds the document total under the same column name
+- **THEN** the result names the row of the line table and carries the note about repeated amounts
 
 ### Requirement: Stated coverage
 A table result SHALL be complete only when every document the caller may read was read. When the time limit is reached or the library exceeds 10,000 documents, the tools SHALL return no rows and no calculated values, with the reason. When single documents cannot be read, the tools SHALL use the others and report `source_unavailable`. An incomplete table result SHALL make the run status `partial`.
@@ -124,11 +150,14 @@ A table result SHALL be complete only when every document the caller may read wa
 - **THEN** counts are null, table calls return no values, the reason is `candidate_limit`, and passage search still works
 
 ### Requirement: Table evidence in the answer
-Documents returned by a table tool SHALL be citable, and a citation of any other document SHALL be removed. Before delivery, every document behind a table result SHALL still be readable by the caller at the revision that was read. If one is not, or this cannot be checked in the remaining time, the generated answer SHALL be replaced by a fixed text without document content and the status SHALL be `partial`. Traces and logs SHALL NOT contain table values, column names or document names.
+Documents returned by a table tool SHALL be citable, and a citation of any other document SHALL be removed. Traces and logs SHALL NOT contain table values, column names or document names.
 
 #### Scenario: Answer cites a row's document
 - **WHEN** the answer cites the document of the row with the maximum
 - **THEN** the citation is kept
+
+### Requirement: Table evidence is checked again before delivery
+Before delivery, every document behind a table result SHALL still be readable by the caller, in the set it was read from and at the revision that was read. A count alone is not checked again. If a document is not, or this cannot be checked in the remaining time, the generated answer SHALL be replaced by a fixed text without document content and the status SHALL be `partial`.
 
 #### Scenario: Document revoked before delivery
 - **WHEN** a document behind a table result stops listing the caller after the answer was generated
@@ -139,12 +168,15 @@ Documents returned by a table tool SHALL be citable, and a citation of any other
 - **THEN** the answer is delivered
 
 ### Requirement: Tool availability
-The agent SHALL offer the table tools in runs with and without graph tools, under the existing call, time and size limits. When the document sets are not stored in DuckDB, the agent SHALL offer no table tools and no counts, and the other tools SHALL keep working. Arguments SHALL be validated strictly before any read. The agent's instructions SHALL state that passage search is not a complete list.
+The agent SHALL offer the table tools in runs with and without graph tools, under the existing call, time and size limits. Arguments SHALL be validated strictly before any read. The agent's instructions SHALL state that passage search is not a complete list.
 
 #### Scenario: Unknown argument
 - **WHEN** the model sends an argument the tool does not define
 - **THEN** the call fails with `invalid_arguments` and nothing is read
 
+### Requirement: Table tools need the DuckDB document set store
+Without graph tools, when the document sets are not stored in DuckDB or their reader cannot be built, the agent SHALL offer no table tools and no counts, and the other tools SHALL keep working. A run with graph tools keeps their requirement of the DuckDB store.
+
 #### Scenario: Other document set store
-- **WHEN** the document sets are stored in PostgreSQL
+- **WHEN** the document sets are stored in PostgreSQL and graph tools are off
 - **THEN** the agent starts and offers `describe_library` without counts and `vector_search`

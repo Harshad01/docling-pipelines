@@ -80,6 +80,16 @@ class TestArmSelection:
         assert retrieval_agent_wiring.build_retrieval_agent_run() == "callback"
         assert create.call_args.kwargs["source_reader"] is None
 
+    def test_a_failing_reader_only_costs_the_baseline_its_table_tools(self, monkeypatch, caplog):
+        create = MagicMock(return_value="callback")
+        monkeypatch.setattr(RetrievalAgentFactory, "create", create)
+        monkeypatch.setattr(retrieval_agent_wiring, "_source_reader", MagicMock(side_effect=OSError("/secret/path")))
+        self._configure(agent={})
+
+        assert retrieval_agent_wiring.build_retrieval_agent_run() == "callback"
+        assert create.call_args.kwargs["source_reader"] is None
+        assert "OSError" in caplog.text and "/secret/path" not in caplog.text
+
     def test_another_document_set_store_keeps_the_graph_arm_off(self, monkeypatch):
         monkeypatch.setattr(retrieval_agent_wiring, "_source_reader", MagicMock(return_value=None))
         self._configure(agent={"graph_tools": True})

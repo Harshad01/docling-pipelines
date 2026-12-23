@@ -6,6 +6,7 @@
 import asyncio
 import json
 import re
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -16,9 +17,12 @@ from docpipe.core.retrieval.agent.agent_runner import RetrievalAgentRunner
 from docpipe.core.retrieval.agent.baseline_tools import BaselineTools
 from docpipe.core.retrieval.agent.prompt_host import PromptHost
 from docpipe.core.retrieval.agent.table_tools import TABLE_TOOL_NAMES, TableTools
+from docpipe.core.retrieval.application import library_population
+from docpipe.core.retrieval.application.library_tables import LibraryTables, TableResult
 from docpipe.core.retrieval.application.vector_retriever import VectorRetriever
-from docpipe.core.retrieval.domain.agent_run import AgentRunRequest, AgentRunStatus
+from docpipe.core.retrieval.domain.agent_run import AgentRunRequest, AgentRunStatus, VectorHit
 from tests.unit.core.retrieval.agent.fake_llm import ScriptedLLM, asks, call, limits, says
+from tests.unit.core.retrieval.application.fakes import expire_now
 from tests.unit.core.retrieval.application.table_fakes import FakeTableStore, grid, library, table_source
 from tests.unit.core.retrieval.vector_fakes import (
     CALLER,
@@ -28,6 +32,7 @@ from tests.unit.core.retrieval.vector_fakes import (
     allowlist,
     connections,
     derivative,
+    vector_store,
 )
 
 REQUEST = AgentRunRequest(owner=CALLER, document_library_id="lib-1", query="Highest price?", limit=3)
@@ -50,22 +55,22 @@ def table_id(store) -> str:
     return tables.list_layouts(deadline=CallDeadline.start()).items[1]["table_id"]
 
 
-def retriever(resolver: FakeResolver) -> VectorRetriever:
+def retriever(resolver: FakeResolver, searcher: FakeSearcher | None = None) -> VectorRetriever:
     return VectorRetriever(
         resolver=resolver,
         connections=connections(),
         allowlist=allowlist(),
         embedder=FakeEmbedder(),
-        searchers={"opensearch": FakeSearcher()},
+        searchers={"opensearch": searcher or FakeSearcher()},
     )
 
 
-def run(*, store: FakeTableStore, llm: ScriptedLLM):
-    resolver = FakeResolver(derivative(protected=True))
+def run(*, store: FakeTableStore, llm: ScriptedLLM, searcher: FakeSearcher | None = None, **limit_overrides: int):
+    resolver = FakeResolver(derivative(vector_store(), protected=True))
     runner = RetrievalAgentRunner(
         llm=llm,
-        retriever=retriever(resolver),
-        limits=limits(),
+        retriever=retriever(resolver, searcher),
+        limits=limits(**limit_overrides),
         table_source=table_source(store=store, resolver=resolver),
     )
     return asyncio.run(runner(REQUEST))
@@ -107,6 +112,15 @@ class TestTools:
 
         assert outcome.error == "invalid_arguments"
         assert store.inventory_calls == []
+
+    def test_a_result_that_is_ready_after_the_deadline_is_not_returned(self, store, monkeypatch):
+        deadline = CallDeadline.start()
+        late = TableResult(items=({"value": "1"},))
+        monkeypatch.setattr(LibraryTables, "list_layouts", lambda self, **_: expire_now(deadline=deadline) or late)
+
+        outcome = self._tools(store)["list_tables"].run(raw_arguments={}, deadline=deadline)
+
+        assert (outcome.items, outcome.reasons) == ((), ("deadline",))
 
     def test_describe_library_adds_counts_of_readable_documents_only(self, store):
         resolver = FakeResolver(derivative(protected=True))
@@ -170,6 +184,41 @@ class TestAgentRun:
         result = run(store=store, llm=llm)
 
         assert (result.generated_text.startswith(WITHHELD), result.status) == (True, AgentRunStatus.PARTIAL)
+
+    def test_a_check_that_hangs_does_not_outlast_the_run_and_withholds_the_answer(self, store, table_id, monkeypatch):
+        release = threading.Event()
+        monkeypatch.setattr(LibraryTables, "sources_hold", lambda self, **_: release.wait(timeout=5))
+        monkeypatch.setattr(
+            RetrievalAgentRunner, "_deadline", lambda self, **_: CallDeadline.start(remaining_seconds=0.05)
+        )
+        threading.Timer(1, release.set).start()
+
+        result = run(store=store, llm=maximum_then("The desk costs 99 [doc:d1].", table_id=table_id))
+
+        assert (result.generated_text.startswith(WITHHELD), result.status) == (True, AgentRunStatus.PARTIAL)
+
+    @pytest.mark.parametrize("cap", ["max_tool_result_chars", "max_synthesis_chars"])
+    def test_a_page_cut_by_the_loop_names_no_next_offset(self, store, table_id, cap):
+        store.put("d1", grid(header=["Item", "Price"], rows=[["x" * 900, "10"]]), users=(CALLER,))
+        llm = ScriptedLLM(asks(call("read_table_rows", arguments={"table_id": table_id})), says("Cut."))
+
+        result = run(store=store, llm=llm, **{cap: 600})
+
+        envelope = json.loads(llm.requests[1]["messages"][-1]["content"])
+        assert envelope["reasons"] == ["output_limit"]
+        assert not any("next_offset" in item for item in envelope["items"])
+        assert result.status == AgentRunStatus.PARTIAL
+
+    def test_a_library_over_the_bound_can_still_be_searched(self, store, monkeypatch):
+        monkeypatch.setattr(library_population, "MAX_POPULATION_DOCUMENTS", 1)
+        searches = asks(call("list_tables"), call("vector_search", arguments={"query": "desk"}))
+        llm = ScriptedLLM(searches, says("Desk [doc:d9]."))
+        searcher = FakeSearcher(hits={"index-1": [VectorHit(document_id="d9", text="desk", score=0.9)]})
+
+        result = run(store=store, llm=llm, searcher=searcher)
+
+        assert result.generated_text == "Desk [doc:d9]."
+        assert [(step.tool, step.item_count) for step in result.trace] == [("list_tables", 0), ("vector_search", 1)]
 
     def test_an_added_document_does_not_withhold_the_answer(self, store, table_id):
         llm = maximum_then("The desk costs 99 [doc:d1].", table_id=table_id)

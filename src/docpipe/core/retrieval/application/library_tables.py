@@ -32,14 +32,17 @@ from docpipe.core.retrieval.domain.ports.source_table_read import DocumentTables
 type Operation = Literal["sum", "average", "minimum", "maximum"]
 
 # Documents often repeat the sum of their lines in a summary table, so two sums can be the same money.
-SUM_NOTE = "Other tables can repeat these amounts, for example as a summary. Never add sums of different tables."
+REPEAT_NOTE = (
+    "Other tables can repeat these amounts or hold totals of a whole document. "
+    "Never add or compare results of different tables."
+)
 MAX_LAYOUTS = 50
 MAX_PAGE_ROWS = 100
 MAX_TIED_ROWS = 10
 MAX_UNITS = 20
 _MAX_EXAMPLES = 5
-# Enough digits to add any realistic column exactly; the default of 28 could round a long sum.
-_PRECISION = 60
+# Adds numbers of up to 28 digits, whole or fractional, exactly; the default of 28 could round the sum.
+_PRECISION = 80
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -100,22 +103,19 @@ class LibraryTables:
         self._source = source
         self._library_id = library_id
         self._caller = caller
-        self._revisions_read: set[tuple[str, str | None]] = set()
+        self._documents_read: set[LibraryDocument] = set()
 
     def population(self, *, deadline: CallDeadline) -> LibraryPopulation:
         """The documents the caller may read now."""
         return self._source.population.read(library_id=self._library_id, caller=self._caller, deadline=deadline)
 
     def sources_hold(self, *, deadline: CallDeadline) -> bool:
-        """Whether the caller may still read every document used so far, at the revision that was read.
+        """Whether the caller may still read every document used so far, in its set and at the same revision.
 
         A document added since then is no loss: the answer describes the library when it was read.
         """
-        revisions_read = self._revisions_read.copy()
-        if not revisions_read:
-            return True
-        readable = {(item.document_id, item.revision) for item in self.population(deadline=deadline).documents}
-        return revisions_read <= readable
+        documents_read = self._documents_read.copy()
+        return not documents_read or documents_read <= set(self.population(deadline=deadline).documents)
 
     def list_layouts(self, *, deadline: CallDeadline) -> TableResult:
         """One item per layout, the ones with the most rows first."""
@@ -151,7 +151,11 @@ class LibraryTables:
         offset: int,
         deadline: CallDeadline,
     ) -> TableResult:
-        """One page of rows, sized to fit a tool result, with the offset of the next page."""
+        """One page of rows, sized to fit a tool result.
+
+        ``next_offset`` is the last item. The agent loop cuts a result from its end, so a page that lost rows
+        never names a next offset that would skip them.
+        """
         scan = self._scan(deadline=deadline, layout_id=layout_id, document_id=document_id)
         if refusal := self._refusal(scan=scan):
             return refusal
@@ -168,8 +172,9 @@ class LibraryTables:
             summary["sorted_as"] = sorted_as
         page = self._page(rows=rows[offset:], shown=shown)
         end = offset + sum(len(item["rows"]) for item in page)
-        summary |= {"rows_total": len(rows), "offset": offset, "next_offset": end if end < len(rows) else None}
-        return TableResult(items=(summary, *page), reasons=merge_reasons(scan.reasons))
+        summary |= {"rows_total": len(rows), "offset": offset}
+        following = {"next_offset": end if end < len(rows) else None}
+        return TableResult(items=(summary, *page, following), reasons=merge_reasons(scan.reasons))
 
     def calculate(
         self, *, layout_id: str, column: str, operation: Operation, document_id: str | None, deadline: CallDeadline
@@ -213,7 +218,7 @@ class LibraryTables:
         return TableResult(
             items=(summary, *items),
             reasons=merge_reasons(scan.reasons, gaps, too_many),
-            notes=(SUM_NOTE,) if operation == "sum" else (),
+            notes=(REPEAT_NOTE,),
         )
 
     def _scan(self, *, deadline: CallDeadline, layout_id: str | None = None, document_id: str | None = None) -> _Scan:
@@ -260,7 +265,7 @@ class LibraryTables:
             if content is None:
                 scan.without_header += 1
             elif layout_id in (None, table_id(columns=content.columns)):
-                self._revisions_read.add((document.document_id, document.revision))
+                self._documents_read.add(document)
                 scan.tables.append(
                     _SourceTable(document_id=entry.document_id, document_name=entry.document_name, content=content)
                 )
@@ -361,12 +366,16 @@ class LibraryTables:
         """The value for one unit, followed by the rows that hold it for a minimum or maximum."""
         numbers = [row.quantity.value for row in rows if row.quantity is not None]
         with localcontext(prec=_PRECISION):
-            value = {
-                "sum": lambda: sum(numbers, Decimal(0)),
-                "average": lambda: round(sum(numbers, Decimal(0)) / len(numbers), 4),
-                "minimum": lambda: min(numbers),
-                "maximum": lambda: max(numbers),
-            }[operation]()
+            if operation == "minimum":
+                value = min(numbers)
+            elif operation == "maximum":
+                value = max(numbers)
+            else:
+                value = sum(numbers, Decimal(0))
+            if operation == "average":
+                # Two decimals more than the numbers have, so an average of small values does not become zero.
+                decimals = len(f"{value:f}".partition(".")[2])
+                value = round(value / len(numbers), decimals + 2)
         result = {
             "unit": unit,
             "value": f"{value:f}",

@@ -49,14 +49,14 @@ def build_retrieval_agent_run() -> AgentRunCallback | None:
     extension = None
     try:
         settings = RetrievalAgentSettings.load()
-        if settings.enabled:
-            source_reader = _source_reader()
         if settings.enabled and settings.graph_tools:
+            source_reader = _source_reader()
             extension = _graph_extension(settings=settings, reserved_principals=reserved, source_reader=source_reader)
+        elif settings.enabled:
+            source_reader = _optional_source_reader()
     except Exception as exc:
         logger.error(
-            "The document reads of the retrieval agent could not be built, so the agent stays off: %s",
-            type(exc).__name__,
+            "The graph arm of the retrieval agent could not be built, so the agent stays off: %s", type(exc).__name__
         )
         return None
     return RetrievalAgentFactory.create(
@@ -89,6 +89,15 @@ def _graph_extension(
         reserved_principals=reserved_principals,
         max_evidence_chars=settings.limits.max_synthesis_chars,
     )
+
+
+def _optional_source_reader() -> DuckDBSourceReader | None:
+    """The reader for counts and table tools; the baseline also runs without them."""
+    try:
+        return _source_reader()
+    except Exception as exc:
+        logger.error("The retrieval agent runs without counts and table tools: %s", type(exc).__name__)
+        return None
 
 
 def _source_reader() -> DuckDBSourceReader | None:

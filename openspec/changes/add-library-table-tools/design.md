@@ -39,19 +39,19 @@ Two tables share a layout when their header names match after case and white spa
 
 ### 5. Numbers keep their format and unit
 
-The decimal mark is decided per table from its unambiguous numbers. A value such as `1,234` in a table that gives no other hint is ambiguous; it is reported, never guessed. Currency signs, percent signs and unit words become the unit, and results are grouped by unit instead of being added together. Arithmetic uses `Decimal`.
+The decimal mark is decided per table from its unambiguous numbers. A value such as `1,234` in a table that gives no other hint is ambiguous; it is reported, never guessed. Currency signs, percent signs and unit words become the unit, and results are grouped by unit instead of being added together. Arithmetic uses `Decimal` with enough digits for numbers of up to 28 digits. Longer ones are reported as unreadable.
 
 Rows whose first cell is a total label (`total`, `subtotal`, `grand total`) are left out of calculations and counted separately, because adding them would double the result. Labels in other languages are not recognized; the guide says so.
 
 ### 6. Complete or stated
 
-A calculation needs every row. If the deadline is reached, it returns no value. If single documents cannot be read, it returns the value with the reason `source_unavailable`, so the answer is marked partial. Pages carry `rows_total` and `next_offset`, and the service sizes them below the result cap so that the loop does not cut a page unnoticed.
+A calculation needs every row. If the deadline is reached, it returns no value. If single documents cannot be read, it returns the value with the reason `source_unavailable`, so the answer is marked partial. Pages carry `rows_total` and `next_offset`, and the service sizes them below the result cap. `next_offset` is the last item, because the loop cuts results from the end: a page that lost rows also lost its `next_offset`, so no row can be skipped unnoticed.
 
 No keyword filter is offered. In trials the model filtered by the category word and lost most of the matching rows, because item names often omit it.
 
 ### 7. Check before delivery
 
-The run remembers the documents behind its table results. Before the answer is delivered, they must still be readable by the caller at the same revision. A lost document withholds the answer. A document added meanwhile does not, because the answer describes the library when it was read. A count alone is not checked again: it contains no document content.
+The run remembers the documents behind its table results. Before the answer is delivered, they must still be readable by the caller, in the same set and at the same revision. The check has the time that is left in the run; a check that does not finish counts as failed. A lost document withholds the answer. A document added meanwhile does not, because the answer describes the library when it was read. A count alone is not checked again: it contains no document content.
 
 ## Risks / Trade-offs
 

@@ -401,7 +401,10 @@ class DuckDBSourceReader(LibraryMembershipPort, SourceChunkReadPort, SourceTable
         try:
             for chunk in DuckDBSourceReader._chunks(value=value, deadline=deadline):
                 structure = DuckDBSourceReader._json_value(value=chunk[_STRUCTURE_COLUMN])
-                tables.extend(DuckDBSourceReader._json_value(value=structure["tables"]) or ())
+                chunk_tables = DuckDBSourceReader._json_value(value=structure["tables"])
+                if not isinstance(chunk_tables, list):
+                    return None
+                tables.extend(chunk_tables)
         except (OSError, KeyError, TypeError, ValueError):
             return None
         return tuple(tables)

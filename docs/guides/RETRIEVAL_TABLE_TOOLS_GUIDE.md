@@ -43,7 +43,8 @@ copied, so a change of the document set shows up in the next call.
 
 The tools are part of the retrieval agent, with and without graph tools. They need no setting of their own.
 
-- The document sets must be stored in DuckDB. With another store the agent runs without counts and table tools.
+- The document sets must be stored in DuckDB. With another store the agent runs without counts and table tools. Graph
+  tools need DuckDB themselves: with `graph_tools: true` and another store the agent stays off.
 - Documents must be chunked with native structure. A document that was stored without it is reported as
   `source_unavailable`. Run its flow again to add the structure.
 
@@ -92,8 +93,11 @@ The summary holds `layouts_total` and `tables_without_header`. Each other item i
 | `document_id` | string | No | Return only rows of this document. |
 | `offset` | integer | No | Where to start. Default `0`. |
 
-The summary holds `columns`, `rows_total`, `offset` and `next_offset`, which is `null` after the last row. Each other
-item holds the `rows` of one document with its `document_id` and `document_name`. Values are returned as written.
+The summary holds `columns`, `rows_total` and `offset`. The items after it hold the `rows` of one document each, with its
+`document_id` and `document_name`. Values are returned as written, with white space collapsed to single spaces.
+
+The last item holds `next_offset`, which is `null` after the last row. A page without `next_offset` was cut because the
+run had too little room left. Go on at `offset` plus the number of rows received.
 
 A column is sorted by number when more than half of its filled cells are numbers, and by text otherwise. `sorted_as`
 tells which. Rows without a value come last.
@@ -111,12 +115,12 @@ the rows and decides from their text.
 | `document_id` | string | No | Use only rows of this document. |
 
 There is one result per currency or unit with `unit`, `value`, `rows` and `documents`. Values in different units are
-never added together. An average is rounded to four decimals; all other values are exact.
+never added together. An average is rounded to two decimals more than its numbers have; all other values are exact.
 
 A minimum or maximum is followed by the rows that hold it, at most 10, with `tied_rows` as their full number.
 
-Documents often repeat the sum of their lines in a summary table. A `sum` therefore carries a note that sums of different
-tables must not be added together.
+Documents often repeat the sum of their lines in a summary table. Every calculated value therefore carries a note that
+results of different tables must not be added or compared.
 
 The summary accounts for every row: `rows_used`, `rows_without_number`, `unreadable_numbers` with some
 `unreadable_examples`, and `total_rows_left_out`.
@@ -131,6 +135,7 @@ The summary accounts for every row: `rows_used`, `rows_without_number`, `unreada
 - **Decimal mark:** `32 494,00`, `1.234,50` and `1,234.50` are read without a setting. A number such as `1,234` can mean
   two values. It is read only when other numbers in the same table show the format. Otherwise it is listed in
   `unreadable_examples` and not used.
+- **Long numbers:** a number with more than 28 digits is handled as unreadable.
 - **Units:** a currency sign, a percent sign or a short word next to the number is its unit.
 - **Total rows:** a row that starts with "Total", "Subtotal" or "Grand total" is left out of calculations. Labels in
   other languages are not recognized, so such a row is used like any other.
@@ -144,7 +149,7 @@ The summary accounts for every row: `rows_used`, `rows_without_number`, `unreada
 | `source_unavailable` | Some documents or numbers could not be read. | Covers the rest. |
 | `unavailable` | A document set could not be read, or its access state is unknown. | Covers the other sets. |
 | `result_limit` | There are more layouts or units than one result may hold. | Holds the largest ones. |
-| `output_limit` | The run has little room left for tool results. | Rows were cut. |
+| `output_limit` | The run has little room left for tool results. | Items at the end were cut. |
 | `candidate_limit` | The library holds more than 10,000 documents. | No rows and no values. |
 | `deadline` | The time limit was reached. | No rows and no values. |
 
@@ -156,7 +161,8 @@ the same note. Any incomplete result makes the status of the run `partial`.
 ## Check before delivery
 
 The answer may cite the documents that a table tool returned. Before the answer is delivered, every document behind a
-table result must still be readable by the caller at the revision that was read. If one was removed, replaced or
+table result must still be readable by the caller, in the same document set and at the revision that was read. A count
+alone is not checked again. If one was removed, replaced or
 revoked, or if there is no time left to check, the answer is replaced by a fixed text and the status is `partial`. A
 document that was added in the meantime does not matter.
 

@@ -58,7 +58,7 @@ class TableTools:
         """Return the three tools."""
 
         def list_tables(*, arguments: ListTablesArguments, deadline: CallDeadline) -> ToolOutcome:
-            return TableTools._outcome(result=tables.list_layouts(deadline=deadline))
+            return TableTools._outcome(result=tables.list_layouts(deadline=deadline), deadline=deadline)
 
         def read_table_rows(*, arguments: ReadTableRowsArguments, deadline: CallDeadline) -> ToolOutcome:
             result = tables.read_rows(
@@ -70,7 +70,7 @@ class TableTools:
                 offset=arguments.offset,
                 deadline=deadline,
             )
-            return TableTools._outcome(result=result)
+            return TableTools._outcome(result=result, deadline=deadline)
 
         def calculate_table_column(*, arguments: CalculateTableColumnArguments, deadline: CallDeadline) -> ToolOutcome:
             result = tables.calculate(
@@ -80,7 +80,7 @@ class TableTools:
                 document_id=arguments.document_id,
                 deadline=deadline,
             )
-            return TableTools._outcome(result=result)
+            return TableTools._outcome(result=result, deadline=deadline)
 
         return [
             AgentTool.typed(
@@ -106,7 +106,9 @@ class TableTools:
         ]
 
     @staticmethod
-    def _outcome(*, result: TableResult) -> ToolOutcome:
+    def _outcome(*, result: TableResult, deadline: CallDeadline) -> ToolOutcome:
+        if deadline.expired():
+            return ToolOutcome(incomplete=True, reasons=("deadline",))
         return ToolOutcome(
             items=result.items, incomplete=bool(result.reasons), reasons=result.reasons, notes=result.notes
         )

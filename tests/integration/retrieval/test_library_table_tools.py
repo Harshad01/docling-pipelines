@@ -152,9 +152,9 @@ def test_following_the_pages_returns_every_row_once(tools, line_table):
     pages = 0
     offset: int | None = 0
     while offset is not None:
-        summary, *items = run(tools["read_table_rows"], table_id=line_table, offset=offset).items
+        _, *items, last = run(tools["read_table_rows"], table_id=line_table, offset=offset).items
         descriptions += [row[0] for item in items for row in item["rows"]]
-        offset = summary["next_offset"]
+        offset = last["next_offset"]
         pages += 1
 
     assert pages > 1

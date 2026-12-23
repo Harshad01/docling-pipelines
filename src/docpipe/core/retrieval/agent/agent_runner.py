@@ -26,6 +26,9 @@ from docpipe.core.retrieval.domain.agent_run import (
     VectorHit,
     VectorResult,
 )
+from docpipe.utils.infrastructure.logging import get_logger
+
+logger = get_logger()
 
 _VECTOR_SEARCH = "vector_search"
 _DOCUMENT_TOOLS = frozenset({_VECTOR_SEARCH, *TABLE_TOOL_NAMES})
@@ -111,11 +114,19 @@ class RetrievalAgentRunner:
     async def _withhold_stale(
         self, *, delivery: ExtensionDelivery, tables: LibraryTables | None, started_at: float
     ) -> ExtensionDelivery:
-        """Replace the answer when a document behind a table result was removed, replaced or revoked."""
+        """Replace the answer when a document behind a table result was removed, replaced or revoked.
+
+        A check that does not finish in the time left counts as failed.
+        """
         if delivery.answer is None or tables is None:
             return delivery
-        if await asyncio.to_thread(tables.sources_hold, deadline=self._deadline(started_at=started_at)):
-            return delivery
+        deadline = self._deadline(started_at=started_at)
+        check = asyncio.to_thread(tables.sources_hold, deadline=deadline)
+        try:
+            if await asyncio.wait_for(check, timeout=max(deadline.remaining(), 0.001)):
+                return delivery
+        except TimeoutError:
+            logger.warning("The documents behind a table answer could not be checked in time")
         return replace(delivery, answer=_SOURCES_CHANGED, incomplete=True)
 
     async def _start_session(self, *, request: AgentRunRequest, started_at: float) -> ExtensionRun:

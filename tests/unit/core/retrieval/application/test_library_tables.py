@@ -13,7 +13,7 @@ from docpipe.core.operators.graph.domain.read_contract import CallDeadline
 from docpipe.core.retrieval.application import library_population, library_tables
 from docpipe.core.retrieval.application.library_tables import LibraryTables, TableResult
 from tests.unit.core.retrieval.application.fakes import expire_now
-from tests.unit.core.retrieval.application.table_fakes import FakeTableStore, cell, grid, library
+from tests.unit.core.retrieval.application.table_fakes import FakeTableStore, cell, grid, library, stored_table
 from tests.unit.core.retrieval.vector_fakes import CALLER, FakeResolver, derivative
 
 HEADER = ["Item", "Net worth"]
@@ -54,7 +54,11 @@ def calculate(tables: LibraryTables, operation: str, *, column: str = "Net worth
 
 
 def rows_of(result: TableResult) -> list[list[str]]:
-    return [row for item in result.items[1:] for row in item["rows"]]
+    return [row for item in result.items for row in item.get("rows", [])]
+
+
+def next_offset(result: TableResult) -> int | None:
+    return result.items[-1]["next_offset"]
 
 
 def values_of(result: TableResult) -> dict[str, str]:
@@ -73,7 +77,7 @@ class TestLayouts:
         store = store_with(
             a=[invoice(["Chair", "1"], ["Lamp", "2"])],
             b=[invoice(["Desk", "3"], header=["item", "Networth"])],
-            c=[grid(header=["Name"], rows=[["x"]]), {"cells": [cell("no header", row=0, col=0)]}],
+            c=[grid(header=["Name"], rows=[["x"]]), stored_table(cell("no header", row=0, col=0))],
         )
 
         result = library(store=store).list_layouts(deadline=CallDeadline.start())
@@ -114,7 +118,7 @@ class TestRows:
             assert len(json.dumps(page.items)) < 1_000
             assert page.items[0]["rows_total"] == 180
             seen += rows_of(page)
-            offset = page.items[0]["next_offset"]
+            offset = next_offset(page)
 
         assert len(seen) == 180
         assert len({row[0] for row in seen}) == 180
@@ -124,7 +128,7 @@ class TestRows:
 
         result = read(library(store=store))
 
-        assert result.items[1:] == (
+        assert result.items[1:-1] == (
             {"document_id": "a", "document_name": "a.pdf", "rows": [["Chair", "1"], ["Lamp", "2"]]},
             {"document_id": "b", "document_name": "b.pdf", "rows": [["Desk", "3"]]},
         )
@@ -132,7 +136,7 @@ class TestRows:
     def test_a_row_larger_than_the_page_is_still_returned(self):
         tables = library(store=store_with(a=[invoice(["x" * 2_000, "1"], ["Lamp", "2"])]), max_result_chars=1_000)
 
-        assert read(tables).items[0]["next_offset"] == 1
+        assert next_offset(read(tables)) == 1
 
     def test_numbers_sort_by_value_and_rows_without_one_come_last(self):
         table = invoice(["a", "998,00"], ["b", ""], ["c", "32 494,00"], ["d", "1 200,50"])
@@ -141,6 +145,13 @@ class TestRows:
 
         assert [row[1] for row in rows_of(result)] == ["32 494,00", "1 200,50", "998,00", ""]
         assert result.items[0]["sorted_as"] == "number"
+
+    def test_a_column_with_no_more_numbers_than_words_sorts_as_text(self):
+        table = invoice(["a", "998,00"], ["b", "unknown"], ["c", "7,50"], ["d", "pending"])
+
+        result = read(library(store=store_with(a=[table])), sort_by="Net worth")
+
+        assert result.items[0]["sorted_as"] == "text"
 
     def test_a_column_of_words_sorts_as_text(self):
         table = invoice(["lamp", "1"], ["Chair", "2"], ["", "3"], ["3 desks", "4"])
@@ -161,7 +172,7 @@ class TestRows:
     def test_an_offset_after_the_last_row_returns_no_rows(self):
         result = read(library(store=store_with(a=[invoice(["Chair", "1"])])), offset=5)
 
-        assert (rows_of(result), result.items[0]["next_offset"]) == ([], None)
+        assert (rows_of(result), next_offset(result)) == ([], None)
 
 
 class TestUnknownNames:
@@ -196,23 +207,46 @@ class TestCalculations:
 
         assert values_of(calculate(library(store=store), operation)) == {"": value}
 
-    def test_only_a_sum_warns_that_other_tables_can_repeat_the_amounts(self):
+    @pytest.mark.parametrize("operation", ["sum", "average", "minimum", "maximum"])
+    def test_every_result_warns_that_other_tables_can_repeat_the_amounts(self, operation):
         tables = library(store=store_with(a=[invoice(["Chair", "1"])]))
 
-        assert calculate(tables, "sum").notes == (library_tables.SUM_NOTE,)
-        assert calculate(tables, "maximum").notes == ()
+        assert calculate(tables, operation).notes == (library_tables.REPEAT_NOTE,)
 
     def test_each_unit_has_its_own_result(self):
         table = invoice(["a", "$ 10.00"], ["b", "$ 5.50"], ["c", "€ 7.00"])
 
         assert values_of(calculate(library(store=store_with(a=[table])), "sum")) == {"$": "15.50", "€": "7.00"}
 
-    def test_a_long_sum_is_not_rounded(self):
-        table = invoice(["a", "99999999999999999999999999999.01"], ["b", "0.01"])
+    @pytest.mark.parametrize(
+        ("values", "total"),
+        [
+            (["99999999999999999999999999.99", "0.01"], "100000000000000000000000000.00"),
+            (["-12345678901234567890123456.78"], "-12345678901234567890123456.78"),
+            (
+                ["9999999999999999999999999999", "0.0000000000000000000000001"],
+                "9999999999999999999999999999.0000000000000000000000001",
+            ),
+        ],
+    )
+    def test_a_sum_of_long_numbers_is_not_rounded(self, values, total):
+        table = invoice(*(["a", value] for value in values))
 
         result = calculate(library(store=store_with(a=[table])), "sum")
 
-        assert values_of(result) == {"": "99999999999999999999999999999.02"}
+        assert (values_of(result), result.reasons) == ({"": total}, ())
+
+    def test_a_number_too_long_to_be_exact_is_reported_and_not_used(self):
+        table = invoice(["a", "1" + "0" * 40], ["b", "1"])
+
+        result = calculate(library(store=store_with(a=[table])), "sum")
+
+        assert (values_of(result), result.reasons) == ({"": "1"}, ("source_unavailable",))
+
+    def test_an_average_of_small_numbers_does_not_become_zero(self):
+        table = invoice(["a", "0.00001"], ["b", "0.00003"])
+
+        assert values_of(calculate(library(store=store_with(a=[table])), "average")) == {"": "0.0000200"}
 
     def test_the_summary_accounts_for_every_row(self):
         table = invoice(["a", "10.00"], ["b", ""], ["c", "free"], ["d", "2 for 3"], ["Total", "10.00"])
@@ -370,6 +404,18 @@ class TestSourcesHold:
         assert not self._after_read(lambda store: store.put("a", invoice(["Chair", "1"]), revision="h2"))
         assert not self._after_read(lambda store: store.broken_sets.add("set-1"))
 
+    def test_the_same_revision_in_another_set_does_not_stand_in_for_a_revoked_document(self):
+        store = FakeTableStore()
+        store.put("a", invoice(["Chair", "1"]), set_id="set-1", users=(CALLER,))
+        store.put("a", invoice(["Chair", "2"]), set_id="set-2", users=(CALLER,))
+        sets = [derivative(set_id=set_id, protected=True) for set_id in ("set-1", "set-2")]
+        tables = library(store=store, resolver=FakeResolver(*sets))
+        read(tables)
+
+        store.sets["set-1"]["a"].users = ("bob",)
+
+        assert not tables.sources_hold(deadline=CallDeadline.start())
+
     def test_a_run_without_table_reads_has_nothing_to_check(self):
         store = store_with(a=[invoice(["Chair", "1"])])
 
@@ -382,7 +428,7 @@ def test_pages_do_not_overlap():
     table_id = layout_id(tables)
 
     offsets = [0]
-    while (following := read(tables, table_id=table_id, offset=offsets[-1]).items[0]["next_offset"]) is not None:
+    while (following := next_offset(read(tables, table_id=table_id, offset=offsets[-1]))) is not None:
         offsets.append(following)
 
     assert offsets == [0, 100, 200]

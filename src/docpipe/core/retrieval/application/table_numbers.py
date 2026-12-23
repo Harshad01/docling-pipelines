@@ -10,6 +10,9 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from decimal import Decimal
 
+# Longer text or more digits is no amount. The digits also fit Decimal's default precision without rounding.
+_MAX_TEXT_LENGTH = 60
+_MAX_DIGITS = 28
 _CURRENCY = "$€£¥₹₩₽₺₪₫₴₦฿¢"
 _UNIT = rf"[^\W\d_]{{0,3}}[{_CURRENCY}]|[^\W\d_]{{1,8}}|[%‰°]"
 _SIGN = r"[-+\u2212]"  # \u2212 is the typographic minus sign
@@ -41,7 +44,7 @@ def decimal_mark(*, texts: Iterable[str]) -> str | None:
     """The decimal mark that the unambiguous numbers of a table agree on, or None."""
     marks: set[str] = set()
     for text in texts:
-        match = _QUANTITY.fullmatch(text)
+        match = _match(text=text)
         if match and any(mark in match["digits"] for mark in _FORMATS):
             readings = _readings(digits=match["digits"])
             if len(readings) == 1:
@@ -54,8 +57,8 @@ def read_quantity(*, text: str, mark: str | None) -> Quantity | None:
 
     ``mark`` settles text such as "1,234", which is 1234 or 1.234 depending on the table's format.
     """
-    match = _QUANTITY.fullmatch(text)
-    if match is None or bool(match["open"]) != bool(match["close"]):
+    match = _match(text=text)
+    if match is None:
         return None
     readings = _readings(digits=match["digits"])
     if len(set(readings.values())) == 1:
@@ -67,7 +70,15 @@ def read_quantity(*, text: str, mark: str | None) -> Quantity | None:
     # Accounting tables write negative amounts in parentheses.
     negative = bool(match["open"]) or bool({match["sign"], match["inner_sign"]} & {"-", "\u2212"})
     unit = " ".join(part for part in (match["before"], match["after"]) if part)
-    return Quantity(value=-value if negative else value, unit=unit)
+    return Quantity(value=value.copy_negate() if negative else value, unit=unit)
+
+
+def _match(*, text: str) -> re.Match[str] | None:
+    """The parts of a number, or None when the text is too long for one or has only one parenthesis."""
+    if len(text) > _MAX_TEXT_LENGTH or sum(character.isdigit() for character in text) > _MAX_DIGITS:
+        return None
+    match = _QUANTITY.fullmatch(text)
+    return match if match and bool(match["open"]) == bool(match["close"]) else None
 
 
 def _readings(*, digits: str) -> dict[str, Decimal]:

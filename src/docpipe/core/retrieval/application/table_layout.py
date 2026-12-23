@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from itertools import product
 from typing import Any
 
 _TOTAL_LABELS = frozenset({"total", "totals", "subtotal", "sub-total", "grandtotal"})
@@ -46,12 +47,19 @@ def headed_table(*, table: Mapping[str, Any]) -> HeadedTable | None:
     Raises:
         ValueError: When a cell is malformed.
     """
+    taken: set[tuple[int, int]] = set()
     headers: dict[int, list[tuple[int, str]]] = {}
     body: dict[int, dict[int, str]] = {}
     section_rows: set[int] = set()
     width = 0
     for cell in table["cells"]:
         rows, columns, text = _placed(cell=cell)
+        if rows.stop > table["num_rows"] or columns.stop > table["num_cols"]:
+            raise ValueError("table cell lies outside its table")
+        covered = set(product(rows, columns))
+        if covered & taken:
+            raise ValueError("table cells overlap")
+        taken |= covered
         width = max(width, columns.stop)
         if cell.get("column_header"):
             for column in columns:
@@ -82,6 +90,8 @@ def _placed(*, cell: Any) -> tuple[range, range, str]:
     if len(valid) != len(offsets):
         raise ValueError("table cell has no valid position")
     start_row, end_row, start_col, end_col = valid
+    if end_row <= start_row or end_col <= start_col:
+        raise ValueError("table cell covers nothing")
     return range(start_row, end_row), range(start_col, end_col), " ".join(cell["text"].split())
 
 

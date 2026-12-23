@@ -43,7 +43,22 @@ def test_an_unambiguous_number_is_read_exactly_with_its_unit(text, value, unit):
 
 
 @pytest.mark.parametrize(
-    "text", ["", "n/a", "abc", "12.05.2024", "2024-05-12", "1 23", "12,34,56", "(5.25", "5.25)", "3 x 4", "1,234"]
+    "text",
+    [
+        "",
+        "n/a",
+        "abc",
+        "12.05.2024",
+        "2024-05-12",
+        "1 23",
+        "12,34,56",
+        "(5.25",
+        "5.25)",
+        "3 x 4",
+        "1,234",
+        "1" * 29,
+        "1" + " " * 70 + "1",
+    ],
 )
 def test_text_that_is_no_number_or_has_two_meanings_is_not_read(text):
     assert read_quantity(text=text, mark=None) is None
@@ -64,6 +79,7 @@ def test_the_format_of_the_table_settles_an_ambiguous_number(mark, value):
         (["1.234", "10,50"], ","),
         (["1,234", "Chair", "7"], None),
         (["10.50", "10,50"], None),
+        (["1,234", "(1.25"], None),
         ([], None),
     ],
 )

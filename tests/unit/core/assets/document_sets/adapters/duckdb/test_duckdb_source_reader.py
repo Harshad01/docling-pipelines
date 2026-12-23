@@ -805,6 +805,8 @@ class TestIterTables:
         [
             pytest.param([{"chunk": "text", "structure": None}], id="no structure"),
             pytest.param([{"chunk": "text"}], id="no structure field"),
+            pytest.param([{"chunk": "text", "structure": {"tables": False}}], id="tables is not a list"),
+            pytest.param([{"chunk": "text", "structure": {"tables": {}}}], id="tables is an object"),
             pytest.param(["text"], id="chunk is not an object"),
             pytest.param("not json", id="malformed json"),
             pytest.param(None, id="no chunks"),
