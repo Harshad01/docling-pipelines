@@ -113,7 +113,7 @@ The table tools SHALL resolve membership, revision and access for the calling us
 - **THEN** both rows are returned
 
 ### Requirement: Calculations over chosen rows
-`calculate_table_column` MAY take the `row_id` values of up to 500 rows and SHALL then use those rows only, each once, with the same rules for units, unreadable numbers and total rows. When any of them is not a row the call can read now, the result SHALL hold no value, name some of the missing identifiers and carry a fixed note. The agent's instructions SHALL state that numbers are added by this tool and not by the model.
+`calculate_table_column` MAY take the `row_id` values of up to 500 rows and SHALL then use those rows only, each once, with the same rules for units, unreadable numbers and total rows. When any of them does not name exactly one row the call can read now, the result SHALL hold no value, name some of the missing identifiers and carry a fixed note. The agent's instructions SHALL state that numbers are added by this tool and not by the model.
 
 #### Scenario: Sum of the items of a kind
 - **WHEN** a column holds 10.00, 20.00 and 30.00 and the call names the rows with 10.00 and 30.00
@@ -208,7 +208,7 @@ Before delivery, every document behind a table result that was ready in time SHA
 - **THEN** the answer is delivered
 
 ### Requirement: Tool availability
-The agent SHALL offer the table tools in runs with and without graph tools, under the existing call, time and size limits. Arguments SHALL be validated strictly before any read. The agent's instructions SHALL state that passage search is not a complete list.
+The agent SHALL offer the table tools in runs with and without graph tools, under the call, time and size limits of the run. By default a run SHALL allow at most 16 model calls and 24 tool calls. Arguments SHALL be validated strictly before any read. The agent's instructions SHALL state that passage search is not a complete list.
 
 #### Scenario: Unknown argument
 - **WHEN** the model sends an argument the tool does not define

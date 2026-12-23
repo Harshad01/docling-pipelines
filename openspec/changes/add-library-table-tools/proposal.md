@@ -35,6 +35,6 @@ The retrieval agent cannot answer questions about a whole library, such as how m
 
 ## Impact
 
-**Layer: backend-only.** Affected code: the agent tools, prompt and run in `core/retrieval/`, one new read port, and the existing DuckDB document set reader, which gains one read method. No REST route, operator, Arrow schema, flow behavior, configuration key or dependency changes.
+**Layer: backend-only.** Affected code: the agent tools, prompt and run in `core/retrieval/`, one new read port, and the existing DuckDB document set reader, which gains one read method. The default limits of a run rise from 8 to 16 model calls and from 12 to 24 tool calls. No REST route, operator, Arrow schema, flow behavior, configuration key or dependency changes.
 
 Depends on `add-graph-retrieval-tools` (agent host, access checks, membership read) and on the `structure.tables` cells that `add-docling-structure-preservation` stores with each chunk. A document set written without that structure stays searchable, and its documents are reported as unavailable to the table tools. A document set store other than DuckDB offers no table tools. Maintainers update `CHANGELOG.md` at release time.

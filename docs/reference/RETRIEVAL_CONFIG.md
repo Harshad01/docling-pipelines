@@ -96,8 +96,8 @@ retrieval:
     enabled: true
     graph_tools: false
     max_concurrent_runs: 4
-    max_llm_calls: 8
-    max_tool_calls: 12
+    max_llm_calls: 16
+    max_tool_calls: 24
     max_elapsed_ms: 120000
     max_tool_result_chars: 8000
     max_synthesis_chars: 30000
@@ -266,12 +266,16 @@ These parameters set the maximum resource consumption allowed for a single agent
 
 | Key | Type | Default | Description |
 | --- | --- | ---: | --- |
-| `max_llm_calls` | integer | `8` | Maximum LLM invocations per query run. |
-| `max_tool_calls` | integer | `12` | Maximum tool invocations per query run across all tools. |
+| `max_llm_calls` | integer | `16` | Maximum LLM invocations per query run. |
+| `max_tool_calls` | integer | `24` | Maximum tool invocations per query run across all tools. |
 | `max_elapsed_ms` | integer | `120000` | Hard wall-clock timeout for the run in milliseconds (120 seconds). |
 | `max_tool_result_chars` | integer | `8000` | Maximum character length for a single tool result payload. |
 | `max_synthesis_chars` | integer | `30000` | Maximum cumulative characters allowed in the synthesis context. |
 | `synthesis_reserve_ms` | integer | `15000` | Milliseconds reserved at the end of the run for the final answer. Must be less than `max_elapsed_ms`. |
+
+When `max_synthesis_chars` is used up, later tool results arrive empty, also a calculated total. Raise it when the model
+accepts long inputs, for example to `120000` for a model with a context of 128,000 tokens. Keep the default for a model
+with 32,000 tokens.
 
 ### Async queue settings
 

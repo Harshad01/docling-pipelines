@@ -28,7 +28,8 @@
 ## 5. Calculations over chosen rows
 
 - [x] 5.1 [backend] Give every row a `row_id`, let `calculate_table_column` take a list of them, and tell the agent to add numbers only with the tool; verify with unit tests for a chosen sum, a repeated, unknown and outdated identifier, a total row and another sort order (2h).
-- [ ] 5.2 [backend] Ask a live model for the count and total of two kinds of items over a real library, three times, and record the answers beside the known values (1h).
+- [x] 5.2 [backend] Raise the default limits to 16 model calls and 24 tool calls and document how to choose the character limit; verify with the settings tests (1h).
+- [ ] 5.3 [backend] Ask a live model for the count and total of two kinds of items over a real library, three times, and record the answers beside the known values (1h).
 
 ## Workflow follow-up
 

@@ -17,8 +17,8 @@ DEFAULT_MAX_CONCURRENT_RUNS = 4
 class AgentLimits:
     """What one run may spend. The last LLM call and ``synthesis_reserve_ms`` are kept for the final answer."""
 
-    max_llm_calls: int = 8
-    max_tool_calls: int = 12
+    max_llm_calls: int = 16
+    max_tool_calls: int = 24
     max_elapsed_ms: int = 120_000
     max_tool_result_chars: int = 8_000
     max_synthesis_chars: int = 30_000

@@ -500,6 +500,25 @@ class TestChosenRows:
 
         assert result.items == ({"row_ids_not_found": [ids["Shoes"]]},)
 
+    def test_a_row_outside_the_table_or_the_document_of_the_call_gives_no_value(self, store):
+        store.put("c", grid(header=["Item", "Price"], rows=[["Hat", "5"]]))
+        tables = library(store=store)
+        ids = ids_by_name(read(tables))
+        other_table = next(layout["table_id"] for layout in layouts(tables) if "Price" in layout["columns"])
+
+        from_other_table = calculate(tables, "sum", column="Price", table_id=other_table, row_ids=[ids["Shoes"]])
+        from_other_document = calculate(tables, "sum", document_id="b", row_ids=[ids["Shoes"]])
+
+        assert from_other_table.notes == from_other_document.notes == ("row_not_found",)
+
+    def test_an_id_that_two_rows_share_gives_no_value(self, store, monkeypatch):
+        monkeypatch.setattr(library_tables._Row, "row_id", property(lambda row: row.cells[0][0]))
+        store.put("c", invoice(["Socks", "9000,00"]))
+
+        result = calculate(library(store=store), "sum", row_ids=["S", "missing"])
+
+        assert result.items == ({"row_ids_not_found": ["S", "missing"]},)
+
     def test_a_document_added_since_does_not_change_which_rows_are_meant(self, store):
         tables = library(store=store)
         ids = ids_by_name(read(tables))

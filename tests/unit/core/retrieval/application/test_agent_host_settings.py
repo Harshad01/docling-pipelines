@@ -95,8 +95,8 @@ class TestRunLimits:
         limits = load_with(config={"retrieval": {"enabled": True, "agent": {"enabled": True}}}).limits
 
         assert limits == AgentLimits(
-            max_llm_calls=8,
-            max_tool_calls=12,
+            max_llm_calls=16,
+            max_tool_calls=24,
             max_elapsed_ms=120_000,
             max_tool_result_chars=8_000,
             max_synthesis_chars=30_000,

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from decimal import Decimal, localcontext
@@ -94,7 +95,7 @@ class _Row:
     def row_id(self) -> str:
         """An ID that names this row until its document changes, in any order and selection of rows."""
         parts = (self.table.document_id, self.table.revision, self.table.number, self.number)
-        return hashlib.sha256(json.dumps(parts).encode()).hexdigest()[:8]
+        return hashlib.sha256(json.dumps(parts).encode()).hexdigest()[:12]
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -233,9 +234,10 @@ class LibraryTables:
         if row_ids is not None:
             wanted = set(row_ids)
             rows = [row for row in rows if row.row_id in wanted]
-            if len(rows) != len(wanted):
-                # A number over the remaining rows would look like the answer, so nothing is calculated.
-                return self._unknown_rows(missing=wanted - {row.row_id for row in rows}, scan=scan)
+            matches = Counter(row.row_id for row in rows)
+            # A number over other rows than the chosen ones would look like the answer, so nothing is calculated.
+            if unknown := sorted(row_id for row_id in wanted if matches[row_id] != 1):
+                return self._unknown_rows(row_ids=unknown, scan=scan)
         counted = [row for row in rows if not is_total_row(row=row.cells)]
         by_unit: dict[str, list[_Row]] = {}
         unreadable: list[str] = []
@@ -367,9 +369,9 @@ class LibraryTables:
         )
 
     @staticmethod
-    def _unknown_rows(*, missing: set[str], scan: _Scan) -> TableResult:
+    def _unknown_rows(*, row_ids: Sequence[str], scan: _Scan) -> TableResult:
         return TableResult(
-            items=({"row_ids_not_found": sorted(missing)[:_MAX_EXAMPLES]},),
+            items=({"row_ids_not_found": list(row_ids[:_MAX_EXAMPLES])},),
             reasons=merge_reasons(scan.reasons),
             notes=("row_not_found",),
             documents=frozenset(scan.documents),

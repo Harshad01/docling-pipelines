@@ -2,7 +2,7 @@
 
 ## Context
 
-See proposal.md for the motivation. The agent host runs a bounded loop: at most 8 model calls, 12 tool calls, 5 seconds per tool call, 8,000 characters per tool result and 30,000 characters in all. The attachment table of a document set is the access authority. Each table of a document is stored once, on the first chunk that mentions it, as a list of origin cells with offsets, spans and header flags.
+See proposal.md for the motivation. The agent host runs a bounded loop: at most 16 model calls, 24 tool calls, 5 seconds per tool call, 8,000 characters per tool result and 30,000 characters in all. The attachment table of a document set is the access authority. Each table of a document is stored once, on the first chunk that mentions it, as a list of origin cells with offsets, spans and header flags.
 
 ## Goals / Non-Goals
 
@@ -48,6 +48,8 @@ Rows whose first cell is a total label (`total`, `subtotal`, `grand total`) are 
 A calculation needs every row. If the deadline is reached, it returns no value. If single documents cannot be read, it returns the value with the reason `source_unavailable`, so the answer is marked partial. Pages carry `rows_total` and `next_offset`, and the service sizes them below the result cap. `next_offset` is the last item, because the loop cuts results from the end: a page that lost rows also lost its `next_offset`, so no row can be skipped unnoticed.
 
 The agent decides which rows belong to a kind, and code adds them up. For that, `read_table_rows` gives every row a `row_id` and `calculate_table_column` accepts a list of them. In a trial the agent chose 33 rows correctly and then added 19 of them wrongly itself. The identifier is a digest of the document, its revision and the row's position. Plain row numbers were rejected, because they shift when a document is added and would then name another row without any sign. A missing row gives no value, since a sum over the rest would look like the answer.
+
+Choosing rows takes more steps than a sum over a column: list the tables, read each page, then calculate each total. With the earlier limits of 8 model calls and 12 tool calls most trial runs ended before the last total, so the defaults are now 16 and 24. The time limit is unchanged. The character limit stays at 30,000, because it must fit the context of a small model; it is a setting for larger ones.
 
 No keyword filter is offered. In trials the model filtered by the category word and lost most of the matching rows, because item names often omit it.
 

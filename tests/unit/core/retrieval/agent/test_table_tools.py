@@ -89,6 +89,10 @@ class TestTools:
             ("read_table_rows", {}),
             ("calculate_table_column", {"table_id": "t-1", "column": "Price", "operation": "median"}),
             ("calculate_table_column", {"table_id": "t-1", "column": "Price", "operation": "sum", "row_ids": []}),
+            (
+                "calculate_table_column",
+                {"table_id": "t-1", "column": "Price", "operation": "sum", "row_ids": ["r"] * 501},
+            ),
         ],
     )
     def test_arguments_the_tool_does_not_define_are_refused_before_any_read(self, store, name, arguments):
