@@ -1,6 +1,7 @@
 @use '@carbon/react/scss/spacing' as *;
 @use '@carbon/react/scss/type' as *;
 @use '@carbon/react/scss/theme' as *;
+@use '@carbon/react/scss/utilities/focus-outline' as *;
 
 .chat {
   display: flex;
@@ -15,20 +16,19 @@
   width: 100%;
   max-width: 60rem;
   margin: 0 auto;
+  padding-inline: $spacing-01;
   min-width: 0;
   flex: 1;
   display: flex;
   flex-direction: column;
 }
 
-.headerBar {
+// Reserve the same scrollbar gutter across header, transcript, and composer so all three stay aligned.
+.headerBand {
   flex-shrink: 0;
   width: 100%;
-  max-width: 60rem;
-  margin: 0 auto;
-  display: flex;
-  flex-direction: column;
-  gap: $spacing-03;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
   padding-bottom: $spacing-03;
 }
 
@@ -48,6 +48,7 @@
 
 .noticeRow {
   width: 100%;
+  margin-top: $spacing-03;
 }
 
 .transcriptArea {
@@ -55,10 +56,11 @@
   flex: 1;
   min-height: 0;
   min-width: 0;
+  width: 100%;
   overflow-y: auto;
+  scrollbar-gutter: stable;
   display: flex;
   flex-direction: column;
-  padding-right: $spacing-02;
 }
 
 .emptyStateBox {
@@ -160,20 +162,20 @@
   flex-wrap: wrap;
 }
 
-.composerDock {
+.composerBand {
   flex-shrink: 0;
   width: 100%;
-  max-width: 60rem;
-  margin: 0 auto;
-  padding: $spacing-03 0 $spacing-05;
-  border-top: 1px solid $border-subtle-01;
-  background-color: $background;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
 }
 
 .composerForm {
   display: flex;
   flex-direction: column;
   gap: $spacing-02;
+  padding: $spacing-03 0 $spacing-05;
+  border-top: 1px solid $border-subtle-01;
+  background-color: $background;
 }
 
 .composerRow {
@@ -183,6 +185,10 @@
   background-color: $layer-01;
   border: 1px solid $border-subtle-01;
   padding: $spacing-02 $spacing-03;
+
+  &:focus-within {
+    @include focus-outline('outline');
+  }
 }
 
 .composerInputWrap {
@@ -194,12 +200,23 @@
   }
 
   :global(.cds--text-area) {
-    min-height: 2.625rem;
+    min-height: 2.5rem;
     max-height: 9.5rem;
     overflow-y: auto;
     resize: none;
     line-height: 1.45;
-    padding: $spacing-02 $spacing-03;
+    padding: $spacing-02 $spacing-01;
+    background-color: transparent;
+    border: 0;
+    border-bottom: 0;
+    outline: none;
+    box-shadow: none;
+
+    &:focus,
+    &:focus-visible {
+      outline: none;
+      box-shadow: none;
+    }
   }
 }
 

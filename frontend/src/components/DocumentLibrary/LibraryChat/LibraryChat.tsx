@@ -83,7 +83,6 @@ export function LibraryChat({ libraryId, isEmptyLibrary }: LibraryChatProps): Re
       isAtBottomRef.current = true;
     } else if (count > prevTurnsLengthRef.current) {
       isAtBottomRef.current = true;
-      lastTurnRef.current?.scrollIntoView?.({ block: 'nearest' });
       if (scrollArea) {
         scrollArea.scrollTop = scrollArea.scrollHeight;
       }
@@ -182,32 +181,34 @@ export function LibraryChat({ libraryId, isEmptyLibrary }: LibraryChatProps): Re
 
   return (
     <section className={styles.chat} aria-labelledby="library-chat-heading">
-      <div className={styles.headerBar}>
-        <div className={styles.headerRow}>
-          <h2 id="library-chat-heading" className={styles.heading}>
-            {intl.formatMessage(messages.heading)}
-          </h2>
-          <Button
-            kind="ghost"
-            size="sm"
-            renderIcon={Reset}
-            onClick={handleNewSession}
-            disabled={chat.turns.length === 0 && !hasPendingTurn && draft.length === 0}
-          >
-            {intl.formatMessage(messages.newSessionButton)}
-          </Button>
-        </div>
-
-        {isEmptyLibrary && (
-          <div className={styles.noticeRow}>
-            <InlineNotification
-              kind="warning"
-              lowContrast
-              hideCloseButton
-              title={intl.formatMessage(messages.emptyLibrary)}
-            />
+      <div className={styles.headerBand}>
+        <div className={styles.readingColumn}>
+          <div className={styles.headerRow}>
+            <h2 id="library-chat-heading" className={styles.heading}>
+              {intl.formatMessage(messages.heading)}
+            </h2>
+            <Button
+              kind="ghost"
+              size="sm"
+              renderIcon={Reset}
+              onClick={handleNewSession}
+              disabled={chat.turns.length === 0 && !hasPendingTurn && draft.length === 0}
+            >
+              {intl.formatMessage(messages.newSessionButton)}
+            </Button>
           </div>
-        )}
+
+          {isEmptyLibrary && (
+            <div className={styles.noticeRow}>
+              <InlineNotification
+                kind="warning"
+                lowContrast
+                hideCloseButton
+                title={intl.formatMessage(messages.emptyLibrary)}
+              />
+            </div>
+          )}
+        </div>
       </div>
 
       <div role="status" aria-live="polite" aria-atomic="true" className={styles.liveRegion}>
@@ -252,35 +253,37 @@ export function LibraryChat({ libraryId, isEmptyLibrary }: LibraryChatProps): Re
         </div>
       </div>
 
-      <div className={styles.composerDock}>
-        <form className={styles.composerForm} onSubmit={handleSubmit}>
-          <div className={styles.composerRow}>
-            <div className={styles.composerInputWrap}>
-              <TextArea
-                ref={composerRef}
-                id={`library-chat-input-${libraryId}`}
-                hideLabel
-                labelText={intl.formatMessage(messages.composerLabel)}
-                placeholder={intl.formatMessage(messages.composerPlaceholder)}
-                value={draft}
-                rows={1}
-                onChange={(event) => { setDraft(event.target.value); }}
-                onKeyDown={handleComposerKeyDown}
+      <div className={styles.composerBand}>
+        <div className={styles.readingColumn}>
+          <form className={styles.composerForm} onSubmit={handleSubmit}>
+            <div className={styles.composerRow}>
+              <div className={styles.composerInputWrap}>
+                <TextArea
+                  ref={composerRef}
+                  id={`library-chat-input-${libraryId}`}
+                  hideLabel
+                  labelText={intl.formatMessage(messages.composerLabel)}
+                  placeholder={intl.formatMessage(messages.composerPlaceholder)}
+                  value={draft}
+                  rows={1}
+                  onChange={(event) => { setDraft(event.target.value); }}
+                  onKeyDown={handleComposerKeyDown}
+                />
+              </div>
+              <Button
+                type="submit"
+                kind="primary"
+                size="md"
+                hasIconOnly
+                renderIcon={Send}
+                iconDescription={intl.formatMessage(messages.sendButton)}
+                tooltipPosition="top"
+                disabled={!canSubmit}
               />
             </div>
-            <Button
-              type="submit"
-              kind="primary"
-              size="md"
-              hasIconOnly
-              renderIcon={Send}
-              iconDescription={intl.formatMessage(messages.sendButton)}
-              tooltipPosition="top"
-              disabled={!canSubmit}
-            />
-          </div>
-          <p className={styles.helperText}>{intl.formatMessage(messages.sessionNotice)}</p>
-        </form>
+            <p className={styles.helperText}>{intl.formatMessage(messages.sessionNotice)}</p>
+          </form>
+        </div>
       </div>
     </section>
   );

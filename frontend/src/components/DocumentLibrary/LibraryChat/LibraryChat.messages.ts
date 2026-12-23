@@ -8,7 +8,7 @@ export const messages = defineMessages({
   sessionNotice: {
     id: 'src.components.DocumentLibrary.LibraryChat.sessionNotice',
     defaultMessage:
-      'Each question is independent and kept in memory only. Leaving Chat, starting a new session, changing identity, or reloading stops local polling and clears turns, and does not cancel server work.',
+      'Each question is answered on its own. Leaving the chat clears it, but a running search may still finish.',
   },
   emptyLibrary: {
     id: 'src.components.DocumentLibrary.LibraryChat.emptyLibrary',
@@ -85,10 +85,6 @@ export const messages = defineMessages({
   incompleteSubtitle: {
     id: 'src.components.DocumentLibrary.LibraryChat.incompleteSubtitle',
     defaultMessage: 'Some sources could not be fully searched.',
-  },
-  incompleteReasonsLabel: {
-    id: 'src.components.DocumentLibrary.LibraryChat.incompleteReasonsLabel',
-    defaultMessage: 'Reasons',
   },
   reasonResultLimit: {
     id: 'src.components.DocumentLibrary.LibraryChat.reasonResultLimit',
