@@ -63,7 +63,16 @@ def test_a_table_without_a_header_cell_has_no_layout():
 
 @pytest.mark.parametrize(
     "broken",
-    [{"text": None}, {"start_row": None}, {"end_col": "1"}, {"start_col": -1}, {"start_row": True}, {"end_col": 0}],
+    [
+        {"text": None},
+        {"start_row": None},
+        {"end_col": "1"},
+        {"start_col": -1},
+        {"start_row": True},
+        {"end_col": 0},
+        {"row_section": "false"},
+        {"column_header": "true"},
+    ],
 )
 def test_a_malformed_cell_is_an_error(broken):
     with pytest.raises(ValueError, match="table cell"):
@@ -78,6 +87,12 @@ def test_a_cell_over_another_one_or_outside_the_table_is_an_error(extra):
 
     with pytest.raises(ValueError, match="table cell"):
         headed_table(table=table | {"cells": [*table["cells"], extra]})
+
+
+@pytest.mark.parametrize("size", [{"num_rows": 10**9}, {"num_cols": None}, {"num_rows": -1}])
+def test_a_table_without_a_plausible_size_is_an_error(size):
+    with pytest.raises(ValueError, match="valid size"):
+        headed_table(table=stored_table(cell("a", row=0, col=0)) | size)
 
 
 def test_the_table_id_ignores_case_and_white_space_but_not_words_or_order():

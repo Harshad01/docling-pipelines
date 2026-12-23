@@ -126,6 +126,24 @@ class TestTools:
 
         assert (outcome.items, outcome.reasons) == ((), ("deadline",))
 
+    def test_a_result_that_came_too_late_leaves_no_evidence(self, store, table_id, monkeypatch):
+        tables = library(store=store)
+        deadline = CallDeadline.start()
+        calculate = LibraryTables.calculate
+
+        def finish_late(self, **arguments):
+            result = calculate(self, **arguments)
+            expire_now(deadline=deadline)
+            return result
+
+        monkeypatch.setattr(LibraryTables, "calculate", finish_late)
+        tools = {tool.name: tool for tool in TableTools.build(tables=tables)}
+        arguments = {"table_id": table_id, "column": "Price", "operation": "sum"}
+
+        tools["calculate_table_column"].run(raw_arguments=arguments, deadline=deadline)
+
+        assert not tables.has_evidence
+
     def test_describe_library_adds_counts_of_readable_documents_only(self, store):
         resolver = FakeResolver(derivative(protected=True))
         tables = library(store=store, resolver=resolver)
@@ -188,6 +206,23 @@ class TestAgentRun:
         result = run(store=store, llm=llm)
 
         assert (result.generated_text.startswith(WITHHELD), result.status) == (True, AgentRunStatus.PARTIAL)
+
+    def test_a_check_that_crashes_withholds_the_answer(self, store, table_id, monkeypatch):
+        def crash(self, **_):
+            raise RuntimeError
+
+        monkeypatch.setattr(LibraryTables, "sources_hold", crash)
+
+        result = run(store=store, llm=maximum_then("The desk costs 99 [doc:d1].", table_id=table_id))
+
+        assert (result.generated_text.startswith(WITHHELD), result.status) == (True, AgentRunStatus.PARTIAL)
+
+    def test_an_answer_without_table_evidence_is_not_checked(self, store, monkeypatch):
+        monkeypatch.setattr(LibraryTables, "sources_hold", lambda self, **_: pytest.fail("nothing to check"))
+
+        result = run(store=store, llm=ScriptedLLM(says("I could not find it.")))
+
+        assert result.generated_text == "I could not find it."
 
     def test_a_check_that_hangs_does_not_outlast_the_run_and_withholds_the_answer(self, store, table_id, monkeypatch):
         release = threading.Event()

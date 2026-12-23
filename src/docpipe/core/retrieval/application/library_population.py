@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping, Set
 from dataclasses import dataclass, field
 
 from docpipe.core.assets.derivatives.domain.models.derivative import AclState, DocumentSetDerivative
@@ -36,10 +36,12 @@ class LibraryPopulation:
     """The readable documents of a library, each ID once.
 
     ``conflicting_ids`` are documents that two sets hold under different revisions. They count, but neither
-    revision can be preferred, so they are not in ``documents``. A count is None when a set could not be listed.
+    revision can be preferred, so they are not in ``documents``. ``memberships`` holds every readable document of
+    every set. A count is None when a set could not be listed.
     """
 
     documents: tuple[LibraryDocument, ...] = ()
+    memberships: frozenset[LibraryDocument] = frozenset()
     conflicting_ids: frozenset[str] = frozenset()
     protected_set_ids: frozenset[str] = frozenset()
     set_counts: Mapping[str, int | None] = field(default_factory=dict)
@@ -49,6 +51,10 @@ class LibraryPopulation:
     def document_count(self) -> int | None:
         """How many different documents the caller may read; None when that is not known."""
         return None if self.reasons else len(self.documents) + len(self.conflicting_ids)
+
+    def still_offers(self, *, documents: Set[LibraryDocument]) -> bool:
+        """Whether each document is still readable in its set at the same revision, and in no other revision."""
+        return documents <= self.memberships and not any(item.document_id in self.conflicting_ids for item in documents)
 
 
 class LibraryPopulationReader:
@@ -90,9 +96,15 @@ class LibraryPopulationReader:
                 continue
             revisions_by_set[set_id] = visible
             remaining -= size
-        documents, conflicting_ids = self._each_once(revisions_by_set=revisions_by_set)
+        memberships = [
+            LibraryDocument(set_id=set_id, document_id=document_id, revision=revision)
+            for set_id, revisions in revisions_by_set.items()
+            for document_id, revision in (revisions or {}).items()
+        ]
+        documents, conflicting_ids = self._each_once(memberships=memberships)
         return LibraryPopulation(
             documents=documents,
+            memberships=frozenset(memberships),
             conflicting_ids=conflicting_ids,
             protected_set_ids=frozenset(
                 str(item.document_set_id) for item in derivatives if item.acl_state == AclState.PROTECTED
@@ -120,16 +132,12 @@ class LibraryPopulationReader:
         return visible, len(members)
 
     @staticmethod
-    def _each_once(
-        *, revisions_by_set: Mapping[str, Mapping[str, str | None] | None]
-    ) -> tuple[tuple[LibraryDocument, ...], frozenset[str]]:
+    def _each_once(*, memberships: Iterable[LibraryDocument]) -> tuple[tuple[LibraryDocument, ...], frozenset[str]]:
         """Take each ID from the first set that holds it, and set aside IDs with two revisions."""
         first: dict[str, LibraryDocument] = {}
         conflicting: set[str] = set()
-        for set_id, revisions in revisions_by_set.items():
-            for document_id, revision in (revisions or {}).items():
-                document = LibraryDocument(set_id=set_id, document_id=document_id, revision=revision)
-                if first.setdefault(document_id, document).revision != revision:
-                    conflicting.add(document_id)
+        for document in memberships:
+            if first.setdefault(document.document_id, document).revision != document.revision:
+                conflicting.add(document.document_id)
         documents = tuple(document for key, document in first.items() if key not in conflicting)
         return documents, frozenset(conflicting)

@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from itertools import product
 from typing import Any
 
+_MAX_GRID = 1_000_000
 _TOTAL_LABELS = frozenset({"total", "totals", "subtotal", "sub-total", "grandtotal"})
 
 
@@ -47,6 +48,7 @@ def headed_table(*, table: Mapping[str, Any]) -> HeadedTable | None:
     Raises:
         ValueError: When a cell is malformed.
     """
+    _check_size(table=table)
     taken: set[tuple[int, int]] = set()
     headers: dict[int, list[tuple[int, str]]] = {}
     body: dict[int, dict[int, str]] = {}
@@ -81,6 +83,13 @@ def headed_table(*, table: Mapping[str, Any]) -> HeadedTable | None:
     )
 
 
+def _check_size(*, table: Mapping[str, Any]) -> None:
+    """Refuse a grid too large to be a real table before its cells are laid out."""
+    size = [table["num_rows"], table["num_cols"]]
+    if any(type(count) is not int or count < 0 for count in size) or size[0] * size[1] > _MAX_GRID:
+        raise ValueError("table has no valid size")
+
+
 def _placed(*, cell: Any) -> tuple[range, range, str]:
     """The rows and columns a cell covers, and its text on one line."""
     if not isinstance(cell, Mapping) or not isinstance(cell.get("text"), str):
@@ -90,6 +99,8 @@ def _placed(*, cell: Any) -> tuple[range, range, str]:
     if len(valid) != len(offsets):
         raise ValueError("table cell has no valid position")
     start_row, end_row, start_col, end_col = valid
+    if any(cell.get(flag) not in (None, True, False) for flag in ("column_header", "row_section")):
+        raise ValueError("table cell has no valid role")
     if end_row <= start_row or end_col <= start_col:
         raise ValueError("table cell covers nothing")
     return range(start_row, end_row), range(start_col, end_col), " ".join(cell["text"].split())

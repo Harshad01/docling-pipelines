@@ -47,11 +47,15 @@ _PRECISION = 80
 
 @dataclass(frozen=True, kw_only=True)
 class TableResult:
-    """JSON-ready items, the first one a summary, with the reasons the result is not complete."""
+    """JSON-ready items, the first one a summary, with the reasons the result is not complete.
+
+    ``documents`` are the ones the items came from.
+    """
 
     items: tuple[dict[str, Any], ...] = ()
     reasons: tuple[ReasonCode, ...] = ()
     notes: tuple[str, ...] = ()
+    documents: frozenset[LibraryDocument] = frozenset()
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -68,6 +72,7 @@ class _Scan:
     """What one pass over the library found. ``finished`` is False when no result may be given at all."""
 
     tables: list[_SourceTable] = field(default_factory=list)
+    documents: set[LibraryDocument] = field(default_factory=set)
     without_header: int = 0
     reasons: list[ReasonCode] = field(default_factory=list)
     finished: bool = True
@@ -97,13 +102,22 @@ class LibraryTableSource:
 
 
 class LibraryTables:
-    """The table reads of one run. It remembers which documents its results came from."""
+    """The table reads of one run. It remembers which documents the delivered results came from."""
 
     def __init__(self, *, source: LibraryTableSource, library_id: str, caller: str) -> None:
         self._source = source
         self._library_id = library_id
         self._caller = caller
-        self._documents_read: set[LibraryDocument] = set()
+        self._documents_used: set[LibraryDocument] = set()
+
+    @property
+    def has_evidence(self) -> bool:
+        """Whether a delivered result came from any document."""
+        return bool(self._documents_used)
+
+    def record_delivery(self, *, result: TableResult) -> None:
+        """Remember the documents of a result the agent was given. A result that came too late is not recorded."""
+        self._documents_used |= result.documents
 
     def population(self, *, deadline: CallDeadline) -> LibraryPopulation:
         """The documents the caller may read now."""
@@ -114,8 +128,7 @@ class LibraryTables:
 
         A document added since then is no loss: the answer describes the library when it was read.
         """
-        documents_read = self._documents_read.copy()
-        return not documents_read or documents_read <= set(self.population(deadline=deadline).documents)
+        return self.population(deadline=deadline).still_offers(documents=self._documents_used.copy())
 
     def list_layouts(self, *, deadline: CallDeadline) -> TableResult:
         """One item per layout, the ones with the most rows first."""
@@ -138,7 +151,11 @@ class LibraryTables:
         layouts.sort(key=lambda layout: (-layout["rows"], layout["table_id"]))
         summary = {"layouts_total": len(layouts), "tables_without_header": scan.without_header}
         too_many: tuple[ReasonCode, ...] = ("result_limit",) if len(layouts) > MAX_LAYOUTS else ()
-        return TableResult(items=(summary, *layouts[:MAX_LAYOUTS]), reasons=merge_reasons(scan.reasons, too_many))
+        return TableResult(
+            items=(summary, *layouts[:MAX_LAYOUTS]),
+            reasons=merge_reasons(scan.reasons, too_many),
+            documents=frozenset(scan.documents),
+        )
 
     def read_rows(
         self,
@@ -163,7 +180,7 @@ class LibraryTables:
         shown = self._positions(names=names, wanted=names if columns is None else columns)
         sort_position = None if sort_by is None else self._position(names=names, wanted=sort_by)
         if shown is None or (sort_by is not None and sort_position is None):
-            return self._unknown_column(names=names, reasons=scan.reasons)
+            return self._unknown_column(names=names, scan=scan)
         summary: dict[str, Any] = {"columns": [names[position] for position in shown]}
         if sort_position is None:
             rows = [_Row(table=table, cells=cells) for table in scan.tables for cells in table.content.rows]
@@ -174,7 +191,11 @@ class LibraryTables:
         end = offset + sum(len(item["rows"]) for item in page)
         summary |= {"rows_total": len(rows), "offset": offset}
         following = {"next_offset": end if end < len(rows) else None}
-        return TableResult(items=(summary, *page, following), reasons=merge_reasons(scan.reasons))
+        return TableResult(
+            items=(summary, *page, following),
+            reasons=merge_reasons(scan.reasons),
+            documents=frozenset(scan.documents),
+        )
 
     def calculate(
         self, *, layout_id: str, column: str, operation: Operation, document_id: str | None, deadline: CallDeadline
@@ -186,7 +207,7 @@ class LibraryTables:
         names = scan.tables[0].content.columns
         position = self._position(names=names, wanted=column)
         if position is None:
-            return self._unknown_column(names=names, reasons=scan.reasons)
+            return self._unknown_column(names=names, scan=scan)
         rows = list(self._numbered_rows(tables=scan.tables, position=position))
         counted = [row for row in rows if not is_total_row(row=row.cells)]
         by_unit: dict[str, list[_Row]] = {}
@@ -219,6 +240,7 @@ class LibraryTables:
             items=(summary, *items),
             reasons=merge_reasons(scan.reasons, gaps, too_many),
             notes=(REPEAT_NOTE,),
+            documents=frozenset(scan.documents),
         )
 
     def _scan(self, *, deadline: CallDeadline, layout_id: str | None = None, document_id: str | None = None) -> _Scan:
@@ -265,7 +287,7 @@ class LibraryTables:
             if content is None:
                 scan.without_header += 1
             elif layout_id in (None, table_id(columns=content.columns)):
-                self._documents_read.add(document)
+                scan.documents.add(document)
                 scan.tables.append(
                     _SourceTable(document_id=entry.document_id, document_name=entry.document_name, content=content)
                 )
@@ -301,9 +323,12 @@ class LibraryTables:
         return None if scan.tables else TableResult(reasons=merge_reasons(scan.reasons), notes=("table_not_found",))
 
     @staticmethod
-    def _unknown_column(*, names: Sequence[str], reasons: Sequence[ReasonCode]) -> TableResult:
+    def _unknown_column(*, names: Sequence[str], scan: _Scan) -> TableResult:
         return TableResult(
-            items=({"columns": list(names)},), reasons=merge_reasons(reasons), notes=("column_not_found",)
+            items=({"columns": list(names)},),
+            reasons=merge_reasons(scan.reasons),
+            notes=("column_not_found",),
+            documents=frozenset(scan.documents),
         )
 
     @staticmethod

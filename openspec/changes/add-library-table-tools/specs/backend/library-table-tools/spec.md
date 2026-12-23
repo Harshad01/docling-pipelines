@@ -106,7 +106,7 @@ The table tools SHALL resolve membership, revision and access for the calling us
 - **THEN** both rows are returned
 
 ### Requirement: Exact values
-Sums, minimums and maximums SHALL be exact. An average SHALL be rounded to two decimals more than its numbers have. A number with more than 28 digits SHALL be handled as unreadable.
+Sums, minimums and maximums SHALL be exact. An average SHALL be rounded to two decimals more than its numbers have. A number with more than 28 digits or with two signs SHALL be handled as unreadable.
 
 #### Scenario: Average of small numbers
 - **WHEN** a column holds 0.00001 and 0.00003
@@ -117,7 +117,7 @@ Sums, minimums and maximums SHALL be exact. An average SHALL be rounded to two d
 - **THEN** it is not used, the result counts it as unreadable, and the result is incomplete
 
 ### Requirement: Damaged tables
-A document SHALL be handled as unreadable when a stored table has cells that overlap, lie outside the table or cover nothing, or when its table list is not a list.
+A document SHALL be handled as unreadable when its table list is not a list, when a stored table has no valid size or more than 1,000,000 positions, or when its cells overlap, lie outside the table, cover nothing or have a role that is not true or false.
 
 #### Scenario: Two cells at one position
 - **WHEN** two cells of a stored table cover the same row and column
@@ -131,8 +131,19 @@ Every calculated value SHALL carry a fixed note that other tables can repeat the
 - **THEN** the result covers that table only and carries the note about repeated amounts
 
 #### Scenario: Summary holds a larger amount than any line
-- **WHEN** the maximum of a column is read from the line table and a summary table holds the document total under the same column name
+- **WHEN** the maximum of a column is read from the line table and a summary table with other headers holds the document total under the same column name
 - **THEN** the result names the row of the line table and carries the note about repeated amounts
+
+#### Scenario: Line and summary tables with identical headers
+- **WHEN** a document has a line table and a summary table with the same headers and its total row has no known total label
+- **THEN** both belong to one layout, and the row that holds the maximum is returned so the total can be recognized
+
+### Requirement: Size bound
+The bound of 10,000 documents SHALL count every stored document, so that the work stays bounded before access is known. Reaching it SHALL show only that the library is above the bound.
+
+#### Scenario: Readable documents below the bound
+- **WHEN** a library holds more than 10,000 documents and the caller may read 5 of them
+- **THEN** the reason is `candidate_limit`, and no number of documents is given
 
 ### Requirement: Stated coverage
 A table result SHALL be complete only when every document the caller may read was read. When the time limit is reached or the library exceeds 10,000 documents, the tools SHALL return no rows and no calculated values, with the reason. When single documents cannot be read, the tools SHALL use the others and report `source_unavailable`. An incomplete table result SHALL make the run status `partial`.
@@ -157,14 +168,14 @@ Documents returned by a table tool SHALL be citable, and a citation of any other
 - **THEN** the citation is kept
 
 ### Requirement: Table evidence is checked again before delivery
-Before delivery, every document behind a table result SHALL still be readable by the caller, in the set it was read from and at the revision that was read. A count alone is not checked again. If a document is not, or this cannot be checked in the remaining time, the generated answer SHALL be replaced by a fixed text without document content and the status SHALL be `partial`.
+Before delivery, every document behind a table result the agent was given SHALL still be readable by the caller, in the set it was read from and at the revision that was read. A result that came too late, a count alone and an answer without table results are not checked. If a document is not readable, or the check fails or does not finish in the remaining time, the generated answer SHALL be replaced by a fixed text without document content and the status SHALL be `partial`.
 
 #### Scenario: Document revoked before delivery
 - **WHEN** a document behind a table result stops listing the caller after the answer was generated
 - **THEN** the answer is replaced by the fixed text and the status is `partial`
 
 #### Scenario: Document added before delivery
-- **WHEN** a new document joins the library after the table read and no read document changed
+- **WHEN** a new document, or a copy of a read document at the same revision, joins the library after the table read
 - **THEN** the answer is delivered
 
 ### Requirement: Tool availability

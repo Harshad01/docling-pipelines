@@ -51,7 +51,9 @@ No keyword filter is offered. In trials the model filtered by the category word 
 
 ### 7. Check before delivery
 
-The run remembers the documents behind its table results. Before the answer is delivered, they must still be readable by the caller, in the same set and at the same revision. The check has the time that is left in the run; a check that does not finish counts as failed. A lost document withholds the answer. A document added meanwhile does not, because the answer describes the library when it was read. A count alone is not checked again: it contains no document content.
+The run remembers the documents behind the table results the agent was given. Before the answer is delivered, they must still be readable by the caller, in the same set and at the same revision. The check has the time that is left in the run; a check that does not finish counts as failed. A lost document withholds the answer. A document added meanwhile does not, because the answer describes the library when it was read. A count alone is not checked again: it contains no document content.
+
+The revision is the one graph and passage evidence use: it is built from the hash of the source file. A set that is written again from the same file therefore keeps its revision, although a new conversion can store other cells. Such an answer still describes the same source for the same reader. A revision of the stored projection would have to change for all evidence kinds together and is not part of this change.
 
 ## Risks / Trade-offs
 

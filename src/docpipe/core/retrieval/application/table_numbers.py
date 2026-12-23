@@ -74,11 +74,13 @@ def read_quantity(*, text: str, mark: str | None) -> Quantity | None:
 
 
 def _match(*, text: str) -> re.Match[str] | None:
-    """The parts of a number, or None when the text is too long for one or has only one parenthesis."""
+    """The parts of a number, or None when the text is too long, has one parenthesis only or two signs."""
     if len(text) > _MAX_TEXT_LENGTH or sum(character.isdigit() for character in text) > _MAX_DIGITS:
         return None
     match = _QUANTITY.fullmatch(text)
-    return match if match and bool(match["open"]) == bool(match["close"]) else None
+    if match is None or bool(match["open"]) != bool(match["close"]) or (match["sign"] and match["inner_sign"]):
+        return None
+    return match
 
 
 def _readings(*, digits: str) -> dict[str, Decimal]:

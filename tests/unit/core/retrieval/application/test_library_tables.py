@@ -11,6 +11,7 @@ import pytest
 
 from docpipe.core.operators.graph.domain.read_contract import CallDeadline
 from docpipe.core.retrieval.application import library_population, library_tables
+from docpipe.core.retrieval.application.library_population import LibraryDocument
 from docpipe.core.retrieval.application.library_tables import LibraryTables, TableResult
 from tests.unit.core.retrieval.application.fakes import expire_now
 from tests.unit.core.retrieval.application.table_fakes import FakeTableStore, cell, grid, library, stored_table
@@ -188,7 +189,10 @@ class TestUnknownNames:
 
     def test_an_unknown_layout_and_an_unknown_column_return_no_rows(self):
         tables = library(store=store_with(a=[invoice(["Chair", "1"])]))
-        unknown_column = TableResult(items=({"columns": HEADER},), notes=("column_not_found",))
+        document = LibraryDocument(set_id="set-1", document_id="a", revision="content:h1")
+        unknown_column = TableResult(
+            items=({"columns": HEADER},), notes=("column_not_found",), documents=frozenset({document})
+        )
 
         assert read(tables, table_id="t-none") == TableResult(notes=("table_not_found",))
         assert calculate(tables, "sum", table_id="t-none") == TableResult(notes=("table_not_found",))
@@ -391,7 +395,7 @@ class TestSourcesHold:
     def _after_read(change) -> bool:
         store = store_with(a=[invoice(["Chair", "1"])], prose=[])
         tables = library(store=store)
-        read(tables)
+        tables.record_delivery(result=read(tables))
         change(store)
         return tables.sources_hold(deadline=CallDeadline.start())
 
@@ -410,17 +414,33 @@ class TestSourcesHold:
         store.put("a", invoice(["Chair", "2"]), set_id="set-2", users=(CALLER,))
         sets = [derivative(set_id=set_id, protected=True) for set_id in ("set-1", "set-2")]
         tables = library(store=store, resolver=FakeResolver(*sets))
-        read(tables)
+        tables.record_delivery(result=read(tables))
 
         store.sets["set-1"]["a"].users = ("bob",)
 
         assert not tables.sources_hold(deadline=CallDeadline.start())
 
-    def test_a_run_without_table_reads_has_nothing_to_check(self):
-        store = store_with(a=[invoice(["Chair", "1"])])
+    def test_a_copy_added_to_another_set_does_not_matter_but_another_revision_does(self):
+        store = FakeTableStore()
+        store.sets["set-1"] = {}
+        store.put("a", invoice(["Chair", "1"]), set_id="set-2")
+        sets = [derivative(set_id=set_id) for set_id in ("set-1", "set-2")]
+        tables = library(store=store, resolver=FakeResolver(*sets))
+        tables.record_delivery(result=read(tables))
 
-        assert library(store=store).sources_hold(deadline=CallDeadline.start(remaining_seconds=0))
-        assert store.inventory_calls == []
+        store.put("a", invoice(["Chair", "1"]), set_id="set-1")
+        assert tables.sources_hold(deadline=CallDeadline.start())
+
+        store.put("a", invoice(["Chair", "1"]), set_id="set-1", revision="h2")
+        assert not tables.sources_hold(deadline=CallDeadline.start())
+
+    def test_only_a_delivered_result_leaves_evidence(self):
+        tables = library(store=store_with(a=[invoice(["Chair", "1"])], prose=[]))
+        result = read(tables)
+
+        assert not tables.has_evidence
+        tables.record_delivery(result=result)
+        assert tables.has_evidence
 
 
 def test_pages_do_not_overlap():

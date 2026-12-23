@@ -80,6 +80,7 @@ def test_the_format_of_the_table_settles_an_ambiguous_number(mark, value):
         (["1,234", "Chair", "7"], None),
         (["10.50", "10,50"], None),
         (["1,234", "(1.25"], None),
+        (["1,234", "+-1.25"], None),
         ([], None),
     ],
 )

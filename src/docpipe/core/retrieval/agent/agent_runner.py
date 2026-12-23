@@ -116,9 +116,9 @@ class RetrievalAgentRunner:
     ) -> ExtensionDelivery:
         """Replace the answer when a document behind a table result was removed, replaced or revoked.
 
-        A check that does not finish in the time left counts as failed.
+        A check that fails or does not finish in the time left counts as failed.
         """
-        if delivery.answer is None or tables is None:
+        if delivery.answer is None or tables is None or not tables.has_evidence:
             return delivery
         deadline = self._deadline(started_at=started_at)
         check = asyncio.to_thread(tables.sources_hold, deadline=deadline)
@@ -127,6 +127,9 @@ class RetrievalAgentRunner:
                 return delivery
         except TimeoutError:
             logger.warning("The documents behind a table answer could not be checked in time")
+        except Exception as error:
+            # The answer must not leave unchecked, whatever went wrong in the store.
+            logger.warning("The documents behind a table answer could not be checked: %s", type(error).__name__)
         return replace(delivery, answer=_SOURCES_CHANGED, incomplete=True)
 
     async def _start_session(self, *, request: AgentRunRequest, started_at: float) -> ExtensionRun:
