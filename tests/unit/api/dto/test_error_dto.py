@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: The Docling-pipeline Contributors
+# SPDX-License-Identifier: MIT
+
 """Unit tests for Error DTO validation."""
 
 import pytest
@@ -332,6 +335,8 @@ class TestErrorDTOEdgeCases:
             "internal_error",
             "service_unavailable",
             "unknown_error",
+            "retrieval_disabled",
+            "queue_full",
         ]
 
         # Act & Assert

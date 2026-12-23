@@ -12,6 +12,7 @@ import os
 from typing import Any
 
 from docpipe.core.constants.constants import ServiceConstants
+from docpipe.core.ports.llm_tool_calling_port import ToolCall, ToolChatReply
 from docpipe.exceptions.docpipe_exceptions import (
     ConfigurationError,
     ExternalServiceError,
@@ -359,6 +360,58 @@ class LiteLLMLLMClient(BaseLLMClient):
         except Exception as e:
             logger.error("Failed to generate chat completion with LiteLLM: %s", e)
             msg = f"Failed to generate chat completion with LiteLLM model '{self.model_name}': {e}"
+            raise ExternalServiceError(msg) from e
+
+    def chat_with_tools(
+        self, *, messages: list[dict[str, Any]], tools: list[dict[str, Any]], **kwargs: Any
+    ) -> ToolChatReply:
+        """
+        Run one chat turn that may call tools.
+
+        Unlike ``chat`` this makes a single request without retry: the caller counts every model call.
+
+        Args:
+            messages: Chat messages, including earlier tool calls and their ``tool`` answers
+            tools: Function tool schemas; an empty list sends none
+            **kwargs: ``timeout`` in seconds and other LiteLLM parameters
+
+        Raises:
+            ConfigurationError: If messages are invalid
+            ExternalServiceError: If the request fails
+        """
+        if not messages or not isinstance(messages, list):
+            msg = "messages must be a non-empty list"
+            raise ConfigurationError(msg)
+
+        combined_kwargs = {**self.config, **kwargs}
+        combined_kwargs.pop("stream", None)
+        timeout = float(combined_kwargs.pop("timeout", 600.0))
+        # The caller counts every model call, so neither LiteLLM nor the provider SDK may retry on its own.
+        combined_kwargs.update(num_retries=0, max_retries=0)
+        if tools:
+            combined_kwargs["tools"] = tools
+        try:
+            response = self.litellm.completion(
+                model=self.model_name,
+                messages=messages,
+                api_key=self.api_key,
+                api_base=self.api_base,
+                timeout=timeout,
+                **combined_kwargs,
+            )
+            message = response.choices[0].message
+            usage = getattr(response, "usage", None)
+            return ToolChatReply(
+                content=message.content or None,
+                tool_calls=tuple(
+                    ToolCall(id=call.id, name=call.function.name, arguments=call.function.arguments or "{}")
+                    for call in message.tool_calls or ()
+                ),
+                input_tokens=getattr(usage, "prompt_tokens", 0) or 0,
+                output_tokens=getattr(usage, "completion_tokens", 0) or 0,
+            )
+        except Exception as e:
+            msg = f"Failed to generate a chat completion with tools using LiteLLM model '{self.model_name}'"
             raise ExternalServiceError(msg) from e
 
     @retry_with_backoff(max_retries=3, initial_delay=1.0)

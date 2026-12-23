@@ -65,6 +65,8 @@ from docpipe.api.middleware.rate_limit import (
 from docpipe.api.middleware.security_headers import SecurityHeadersMiddleware
 from docpipe.api.middleware.transaction_middleware import TransactionMiddleware
 from docpipe.api.openapi import build_custom_openapi
+from docpipe.api.retrieval_agent_wiring import build_retrieval_agent_run
+from docpipe.api.routes.retrieval_agent import retrieval_agent_lifespan, retrieval_agent_router
 from docpipe.core.constants.constants import EnvironmentVariables
 from docpipe.core.event_streaming.factory import EventStreamingFactory
 from docpipe.core.job_management.adapters.config.job_management_factory import get_default_factory
@@ -256,6 +258,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         if app.state.bff_client is not None:
             cleanup.push_async_callback(app.state.bff_client.aclose)
         _register_custom_operators_path()
+        app.state.retrieval_agent_run = getattr(app.state, "retrieval_agent_run", None) or build_retrieval_agent_run()
+        await cleanup.enter_async_context(retrieval_agent_lifespan(app))
         if event_listener is not None:
             event_listener.start()
             cleanup.push_async_callback(event_listener.stop)
@@ -584,6 +588,7 @@ async def get_current_user_info(current_user: Annotated[User, Depends(get_curren
 app.include_router(oauth2_router)
 app.add_middleware(PayloadValidationMiddleware)
 app.include_router(api_router)
+app.include_router(retrieval_agent_router)
 
 
 def _raise_for_unmatched_api_v1_request(*, request: Request) -> NoReturn:
