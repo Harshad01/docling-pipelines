@@ -77,11 +77,15 @@ Chat SHALL display `generated_text`, SQL/vector `results`, and typed `additional
 - **THEN** the UI shows the returned evidence and states that answer text is unavailable rather than claiming no evidence
 
 ### Requirement: Formatted answer text
-Chat SHALL render `generated_text` as Markdown with paragraphs, headings, lists, emphasis, code and tables. Raw HTML in an answer SHALL be shown as text. Images SHALL NOT be loaded. Only `http` and `https` links SHALL be active. A wide table SHALL scroll inside the answer, never the page. The question SHALL be shown as plain text.
+Chat SHALL render `generated_text` as Markdown with paragraphs, headings, lists, emphasis, code and tables. Raw HTML in an answer SHALL be shown as text, except that `<br>` is a line break. Images SHALL NOT be loaded. Only `http` and `https` links SHALL be active. A wide table SHALL scroll inside the answer, never the page. The question SHALL be shown as plain text.
 
 #### Scenario: Answer with a table
 - **WHEN** an answer contains a Markdown table with 20 rows and a long text column
 - **THEN** a table with header cells is shown, its text wraps, and the page has no horizontal scrollbar at 375 pixels width
+
+#### Scenario: Line break in a table cell
+- **WHEN** a table cell contains `Total<br>Tax`
+- **THEN** the cell shows two lines and no `<br>` text
 
 #### Scenario: Unsafe content in an answer
 - **WHEN** an answer contains a script tag, an image with a remote address and a link with a `javascript:` address
@@ -97,6 +101,10 @@ Chat SHALL show each `[doc:<id>]` and `[chunk:<id>:<n>]` citation as a small num
 #### Scenario: Open a cited source
 - **WHEN** a keyboard user activates number 2
 - **THEN** the sources open and focus moves to the evidence of document B
+
+#### Scenario: Sources opened again
+- **WHEN** the user activates a number, closes the sources and opens them with their own button
+- **THEN** focus stays on that button
 
 #### Scenario: Citation inside code
 - **WHEN** the text `[doc:x]` is inside a code block
