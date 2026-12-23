@@ -163,9 +163,9 @@ class TestBaselineArm:
         ]
         assert info["agent_budget"] == {
             "llm_calls": 2,
-            "max_llm_calls": 8,
+            "max_llm_calls": 16,
             "tool_calls": 1,
-            "max_tool_calls": 12,
+            "max_tool_calls": 24,
             "input_tokens": 20,
             "output_tokens": 7,
             "elapsed_ms": info["agent_budget"]["elapsed_ms"],

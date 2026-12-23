@@ -620,7 +620,7 @@ The interim evaluation host SHALL expose `POST /v2/retrieval/agent/search` and `
 
 #### Scenario: Trace and budget fields
 - **WHEN** a run finishes
-- **THEN** `additional_info.agent_trace` is a list in call order whose entries have exactly `step` (integer from 1), `tool` (one of `describe_library`, `vector_search`, the five graph tool names and the names of other tools that a dependent change adds to the agent), `item_count` (integer), `incomplete` (boolean) and `duration_ms` (integer), with no names, arguments or text, and `additional_info.agent_budget` has exactly `llm_calls`, `max_llm_calls`, `tool_calls`, `max_tool_calls`, `input_tokens`, `output_tokens`, `elapsed_ms` and `max_elapsed_ms`, all integers, where the maxima come from `retrieval.agent` settings with initial values of 8 LLM calls, 12 tool calls and 120,000 ms
+- **THEN** `additional_info.agent_trace` is a list in call order whose entries have exactly `step` (integer from 1), `tool` (one of `describe_library`, `vector_search`, the five graph tool names and the names of other tools that a dependent change adds to the agent), `item_count` (integer), `incomplete` (boolean) and `duration_ms` (integer), with no names, arguments or text, and `additional_info.agent_budget` has exactly `llm_calls`, `max_llm_calls`, `tool_calls`, `max_tool_calls`, `input_tokens`, `output_tokens`, `elapsed_ms` and `max_elapsed_ms`, all integers, where the maxima come from `retrieval.agent` settings with initial values of 16 LLM calls, 24 tool calls and 120,000 ms
 
 #### Scenario: Error envelope
 - **WHEN** a route returns an error
