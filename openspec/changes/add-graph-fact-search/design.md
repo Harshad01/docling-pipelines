@@ -37,7 +37,7 @@ Next to the passages, a search by meaning added nothing that lasted across both 
 
 ### 3. Match in the store, on the stored text
 
-Both stores can match a regular expression, so the query needs no new column. Each word becomes one escaped pattern: the word with a non-word character or the end of the text on both sides. The word splitting, the weights and the order are plain functions in the graph domain that both readers share. Only the pattern matching runs in the store.
+Both stores can match a regular expression, so the query needs no new column. Each word becomes one escaped pattern: the word with a non-word character or the end of the text on both sides. A pair of characters from a script without spaces has no such border. DuckDB and Neo4j read patterns with different engines, so the pattern names its character classes, and the Neo4j reader adds flags for letter case and line breaks. In Neo4j a pattern is slow, so a plain text comparison decides first and the pattern only when that is not enough. The word splitting, the weights and the order are plain functions in the graph domain that both readers share. Only the pattern matching runs in the store.
 
 A search makes two statements inside one read transaction. The first counts the visible facts and how many of them hold each word. The second ranks with those weights and returns the best rows. Counts are taken over visible facts only, so a hidden document cannot show through the order.
 
@@ -49,7 +49,7 @@ Alternatives considered:
 
 ### 4. The quote is searched instead of the literal values
 
-A literal value of an accepted fact must occur in its quote, so the quote covers the values. `attributes_json` also holds diagnostics with rejected values, and Neo4j cannot read inside that JSON text.
+Numbers and dates of an accepted fact are checked against its quote, so the quote covers them. Another literal value, such as a normalized currency code, may differ from the quote and is then found only through the words of the statement. `attributes_json` is not searched because it also holds diagnostics with rejected values, and Neo4j cannot read inside that JSON text.
 
 ### 5. Layers
 
@@ -73,6 +73,6 @@ OpenSearch stores the ID as analyzed text with a `keyword` field in indexes made
 ## Risks / Trade-offs
 
 - **The words of the question differ from the words of the fact.** The passages cover this. The agent can also search again with other words.
-- **A pattern search reads every visible fact.** The spec sets 100,000 facts within one call as the limit, and a task measures it. Past that size a full-text index is the next step.
+- **A pattern search reads every visible fact.** Measured with 100,000 facts and a query of 16 words, of which most occur in nearly every fact: 0.6 seconds in DuckDB and 2.0 to 2.5 seconds in a small Neo4j. A search may get only half of the five seconds of a call, so this is the practical limit for Neo4j. Past that size a full-text index is the next step. When the time runs out, the passages are still returned.
 - **Facts take a quarter of the result.** In the measurement, 6,000 characters of passages found as much as 8,000.
 - **A wrong fact is now shown more often.** It always comes with its quote, and `improve-kg-extraction-quality` lowers the number of wrong facts.

@@ -29,6 +29,7 @@ traversal limits, citation recovery, and backend behavior.
   - [Citation payload example](#citation-payload-example)
 - [Tool contracts](#tool-contracts)
   - [Availability](#availability)
+  - [Facts in `vector_search`](#facts-in-vector_search)
   - [find_entities](#find_entities)
   - [expand_entity](#expand_entity)
   - [find_path](#find_path)
@@ -341,7 +342,7 @@ is a substring of `source_text`, and `quote_start` and `quote_end` slice exactly
 
 ## Tool contracts
 
-The graph arm of the agent adds five read-only tools to the baseline `describe_library` and `vector_search`. Each tool takes the arguments below, rejects any other key, and returns a list of items plus an `incomplete` flag with reason codes. Arguments and limits come from the generated tool schemas.
+The graph arm of the agent adds five read-only tools to the baseline `describe_library` and `vector_search`, and it adds facts to the results of `vector_search`. Each of the five tools takes the arguments below, rejects any other key, and returns a list of items plus an `incomplete` flag with reason codes. Arguments and limits come from the generated tool schemas.
 
 ### Availability
 
@@ -350,6 +351,18 @@ The graph arm of the agent adds five read-only tools to the baseline `describe_l
 - A target with an unmapped connection, failed credentials, an unreachable store, an empty namespace or a vector embedding model outside the allowlist gets no handle. The response reports `unavailable` coverage. The agent never falls back to the `default` connection.
 - A `graph_id` is opaque and valid for one run. A made-up or foreign value gets the same generic refusal as an unknown one.
 - Every call re-reads library membership, source revisions and ACLs, so a revoked caller or a removed document set drops out of the next call.
+
+### Facts in `vector_search`
+
+When a run has a `graph_id`, `vector_search` returns the best passages and after them at most six facts of the graphs. The agent does not have to choose between the two sources, and it finds facts that name no entity, such as `The due date is 7 May.`
+
+- **Words:** a fact matches when its statement, predicate or quote holds a whole word of the query. Identifiers such as `INV-12` are matched whole. At most 16 words are used, identifiers first. A word that few visible facts hold counts more, and a word found only in a quote counts half.
+- **Shape:** a fact is an item `{"fact": {...}}` with `graph_id`, `fact_id`, `statement`, `predicate`, `roles`, `literals`, `time` and `evidence`. The evidence has the quotes but not the text of the source chunk. `graph_evidence` of the response has the full fact.
+- **One document:** the optional argument `document_id` limits passages and facts to one document. An unknown ID and an ID that the caller may not read give the same empty result.
+- **Limits:** facts take at most a quarter of a tool result and half of the time that is left after the passages. When the graph fails, the passages are still returned and the result is incomplete with the reason.
+- **Checks:** the facts pass the same access and source checks as facts of the graph tools. `graph_coverage` lists the search as `search_facts`.
+
+Neo4j needs about two seconds for a search over 100,000 facts. In a larger graph the fact part can end with `deadline`.
 
 ### `find_entities`
 

@@ -129,6 +129,9 @@ class FakeGraphReader(GraphReadPort):
     ) -> ReadEnvelope[GraphFact]:
         return self._answer(method="get_facts", graph_id=graph_id, scope=scope, selector=selector, **kwargs)
 
+    def search_facts(self, *, graph_id: GraphId, scope: ReadScope, **kwargs: Any) -> ReadEnvelope[GraphFact]:
+        return self._answer(method="search_facts", graph_id=graph_id, scope=scope, **kwargs)
+
     def get_chunk_context(
         self, *, graph_id: GraphId, scope: ReadScope, chunks: tuple[ChunkRef, ...], **kwargs: Any
     ) -> ReadEnvelope[ChunkItem]:
@@ -293,7 +296,9 @@ class GraphWorld:
             caller=CALLER,
         )
 
-    def extension(self, *, opener: Any = None, max_evidence_chars: int = 30_000) -> AgentExtension:
+    def extension(
+        self, *, opener: Any = None, max_evidence_chars: int = 30_000, max_result_chars: int = 8_000
+    ) -> AgentExtension:
         """The graph arm over this world's store and reader, as the server wires it."""
         return GraphExtension.create(
             resolver=self.target_resolver,
@@ -301,6 +306,7 @@ class GraphWorld:
             source_reader=self.store,
             reserved_principals=frozenset({LOCAL_PRINCIPAL}),
             max_evidence_chars=max_evidence_chars,
+            max_result_chars=max_result_chars,
         )
 
     def fact(self, *, fact_id: str, document_id: str = "doc-open", handle: str | None = None) -> GraphFact:

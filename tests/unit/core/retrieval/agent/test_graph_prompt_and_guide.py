@@ -47,7 +47,7 @@ class TestPromptFragment:
     def test_every_snake_case_word_of_the_fragment_is_a_known_name(self):
         known = {name for schema in SCHEMAS.values() for name in schema["properties"]}
         known |= set(GRAPH_TOOL_NAMES) | {"describe_library", "vector_search"}
-        known |= {"entity_id", "document_id", "chunk_sequence_number", "fact_ids", "graph_id"}
+        known |= {"entity_id", "fact_id", "document_id", "chunk_sequence_number", "fact_ids", "graph_id"}
 
         words = set(re.findall(r"\b[a-z]+(?:_[a-z]+)+\b", PromptHost.graph_fragment()))
 

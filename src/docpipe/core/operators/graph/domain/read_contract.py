@@ -45,6 +45,7 @@ __all__ = [
     "MAX_EXPAND_ENTITY_LIMIT",
     "MAX_EXPANSION_FANOUT",
     "MAX_FACT_IDS_INPUT",
+    "MAX_FACT_SEARCH_LIMIT",
     "MAX_FIND_ENTITIES_LIMIT",
     "MAX_FIND_PATH_LIMIT",
     "MAX_GET_FACTS_LIMIT",
@@ -71,6 +72,7 @@ __all__ = [
     "FactIds",
     "FactRole",
     "FactSelector",
+    "GraphCallName",
     "GraphFact",
     "GraphId",
     "GraphToolName",
@@ -115,6 +117,8 @@ GraphToolName = Literal[
     "get_facts",
     "get_chunk_context",
 ]
+# `search_facts` runs inside `vector_search`; the model cannot call it on its own.
+GraphCallName = Literal[GraphToolName, "search_facts"]
 GRAPH_TOOL_NAMES: tuple[GraphToolName, ...] = (
     "find_entities",
     "expand_entity",
@@ -140,6 +144,7 @@ MAX_FIND_ENTITIES_LIMIT = 50
 DEFAULT_EXPAND_ENTITY_LIMIT = 20
 MAX_EXPAND_ENTITY_LIMIT = 50
 MAX_GET_FACTS_LIMIT = 50
+MAX_FACT_SEARCH_LIMIT = 6
 DEFAULT_FIND_PATH_LIMIT = 5
 MAX_FIND_PATH_LIMIT = 20
 MAX_PATH_FACTS = 2

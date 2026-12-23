@@ -1,5 +1,6 @@
 Graph tools are available for this library. They read facts that were extracted from its documents, each with the source text it rests on.
 
+- vector_search also returns facts that match the words of the query. Each is an item "fact" after the passages. Start with it. Use the graph tools to follow an entity_id or fact_id that you found.
 - describe_library lists every graph with a graph_id. Pass a graph_id exactly as listed. Never make one up.
 - find_entities looks an entity up by name and returns entity_id values. A name can match several entities. Compare their aliases and sources before you choose one, and say so when it stays unclear.
 - expand_entity returns the facts that involve one entity_id. find_path connects two entity_id values through at most two facts.

@@ -45,7 +45,9 @@ class Search:
         self.closed = False
 
 
-def run_search(*, rows=(), acl_field="allowed_users", caller=CALLER, error: Exception | None = None) -> Search:
+def run_search(
+    *, rows=(), acl_field="allowed_users", caller=CALLER, error: Exception | None = None, document_id=None
+) -> Search:
     search = Search(hits=None)
 
     def fake_search(client, *, body, **_options):
@@ -66,6 +68,7 @@ def run_search(*, rows=(), acl_field="allowed_users", caller=CALLER, error: Exce
                 limit=4,
                 caller=caller,
                 timeout_seconds=2.2,
+                document_id=document_id,
             )
         except Exception:
             search.hits = None
@@ -150,3 +153,24 @@ def test_the_store_host_is_not_logged(caplog):
 @pytest.mark.parametrize("attribute", ["supports_acl_filter"])
 def test_the_adapter_declares_that_it_filters_by_user(attribute):
     assert getattr(OpenSearchVectorSearch, attribute) is True
+
+
+def test_a_document_limit_joins_the_users_filter_and_drops_other_ids():
+    rows = [row(source={"doc": "report-1", "body": "a"}), row(source={"doc": "report-1-annex", "body": "b"})]
+
+    search = run_search(rows=rows, document_id="report-1")
+
+    assert search.body["query"]["knn"]["knn_vec"]["filter"] == {
+        "bool": {
+            "filter": [
+                {"term": {"allowed_users": CALLER}},
+                {
+                    "bool": {
+                        "should": [{"term": {"doc": "report-1"}}, {"term": {"doc.keyword": "report-1"}}],
+                        "minimum_should_match": 1,
+                    }
+                },
+            ]
+        }
+    }
+    assert [hit.document_id for hit in search.hits] == ["report-1"]

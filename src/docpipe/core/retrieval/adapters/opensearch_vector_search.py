@@ -38,12 +38,18 @@ class OpenSearchVectorSearch(VectorSearchPort):
         caller: str,
         timeout_seconds: float,
         query_text: str = "",
+        document_id: str | None = None,
     ) -> list[VectorHit]:
         """Return the best ``limit`` rows the caller may read, as hits."""
         knn: dict[str, Any] = {"vector": list(query_vector), "k": limit}
+        # The filters sit inside the k-NN clause, so ``k`` counts only rows the caller may read and asked for.
+        filters = []
         if target.acl_field is not None:
-            # The filter sits inside the k-NN clause, so ``k`` counts only rows the caller may read.
-            knn["filter"] = self._acl_filter(acl_field=target.acl_field, caller=caller)
+            filters.append(self._acl_filter(acl_field=target.acl_field, caller=caller))
+        if document_id is not None:
+            filters.append(self._document_filter(field=target.document_id_field, document_id=document_id))
+        if filters:
+            knn["filter"] = filters[0] if len(filters) == 1 else {"bool": {"filter": filters}}
         body = {
             "size": limit,
             "_source": [target.document_id_field, target.text_field],
@@ -54,13 +60,20 @@ class OpenSearchVectorSearch(VectorSearchPort):
             response = client.search(index=target.index_name, body=body, request_timeout=timeout_seconds)
         finally:
             client.close()
-        return self._to_hits(response=response, target=target)
+        hits = self._to_hits(response=response, target=target)
+        return [hit for hit in hits if document_id is None or hit.document_id == document_id]
 
     def _acl_filter(self, *, acl_field: str, caller: str) -> dict[str, Any]:
         """A reserved principal matches nothing, even a row that lists it."""
         if caller in self._reserved_principals:
             return _MATCH_NOTHING
         return {"term": {acl_field: caller}}
+
+    @staticmethod
+    def _document_filter(*, field: str, document_id: str) -> dict[str, Any]:
+        """Match the whole ID. An index made by the vectordb operator has it in the ``keyword`` part of a text field."""
+        exact = [{"term": {name: document_id}} for name in (field, f"{field}.keyword")]
+        return {"bool": {"should": exact, "minimum_should_match": 1}}
 
     @staticmethod
     def _open_client(*, target: VectorSearchTarget, timeout_seconds: float) -> OpenSearch:

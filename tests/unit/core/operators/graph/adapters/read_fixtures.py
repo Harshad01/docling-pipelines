@@ -66,6 +66,7 @@ class FactSpec:
     anchor_local_id: str | None = None
     disposition: str = DISPOSITION_ACCEPTED
     attributes_json: str = ENVELOPE
+    statement: str | None = None
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -136,7 +137,7 @@ def _source_entity(*, spec: EntitySpec, evidence: Callable[..., Evidence]) -> So
 def _source_fact(*, spec: FactSpec, document_id: str, evidence: Callable[..., Evidence]) -> SourceFact:
     return SourceFact(
         fact_id=spec.fact_id,
-        statement=f"{spec.fact_id} statement",
+        statement=spec.statement or f"{spec.fact_id} statement",
         predicate=spec.predicate,
         roles=spec.roles,
         attributes_json=spec.attributes_json,

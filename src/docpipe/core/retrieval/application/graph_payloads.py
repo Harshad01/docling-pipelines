@@ -9,7 +9,13 @@ import json
 from collections.abc import Sequence
 from typing import Any
 
-from docpipe.core.operators.graph.domain.read_contract import ChunkItem, EntityAlias, EntityItem, EntitySourceRef
+from docpipe.core.operators.graph.domain.read_contract import (
+    ChunkItem,
+    EntityAlias,
+    EntityItem,
+    EntitySourceRef,
+    GraphFact,
+)
 from docpipe.core.retrieval.application.evidence_assembly import graph_fact_to_public_dict
 
 
@@ -32,6 +38,29 @@ def chunk_item_to_dict(*, item: ChunkItem) -> dict[str, Any]:
         "seed": item.seed,
         "facts": [graph_fact_to_public_dict(fact=fact) for fact in item.facts],
         "entity_ids": list(item.entity_ids),
+    }
+
+
+def found_fact_to_dict(*, fact: GraphFact) -> dict[str, Any]:
+    """A fact of a library search: what it says and its quotes, without diagnostics and source chunks."""
+    attributes = json.loads(fact.attributes_json)
+    return {
+        "graph_id": fact.graph_id,
+        "fact_id": fact.fact_id,
+        "statement": fact.statement,
+        "predicate": fact.predicate,
+        "roles": [{"role": role.role, "entity_id": role.entity_id} for role in fact.roles],
+        "literals": attributes["literals"],
+        "time": attributes["time"],
+        "evidence": [
+            {
+                "document_id": entry.document_id,
+                "document_name": entry.document_name,
+                "chunk_sequence_number": entry.chunk_sequence_number,
+                "quote": entry.quote,
+            }
+            for entry in fact.evidence
+        ],
     }
 
 

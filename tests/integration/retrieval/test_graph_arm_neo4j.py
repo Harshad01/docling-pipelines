@@ -115,6 +115,7 @@ def test_a_cited_graph_answer_over_a_live_neo4j_carries_proved_evidence(seeded_n
         source_reader=source,
         reserved_principals=frozenset({LOCAL_PRINCIPAL}),
         max_evidence_chars=30_000,
+        max_result_chars=8_000,
     )
     retriever = VectorRetriever(
         resolver=FakeResolver(vector_derivative(vector_store(), set_id="set-live")),

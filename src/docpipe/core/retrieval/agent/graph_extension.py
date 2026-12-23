@@ -5,13 +5,16 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import json
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
+from itertools import chain, zip_longest
 from typing import Any
 
 from docpipe.core.operators.graph.domain.ports.source_chunk_read import SourceChunkReadPort
 from docpipe.core.operators.graph.domain.read_contract import (
     GRAPH_TOOL_NAMES,
+    MAX_FACT_SEARCH_LIMIT,
     REASON_CODES,
     CallDeadline,
     GraphFact,
@@ -23,7 +26,12 @@ from docpipe.core.retrieval.agent.agent_loop import ToolRecord
 from docpipe.core.retrieval.agent.agent_tool import AgentTool, ToolOutcome, ToolRunner
 from docpipe.core.retrieval.agent.extension import AgentExtension, ExtensionDelivery, ExtensionRun
 from docpipe.core.retrieval.agent.graph_call_executor import GraphCallExecutor
-from docpipe.core.retrieval.agent.graph_citations import GraphCitations, delivered_chunk_pairs, delivered_fact_keys
+from docpipe.core.retrieval.agent.graph_citations import (
+    FACT_KEY,
+    GraphCitations,
+    delivered_chunk_pairs,
+    delivered_fact_keys,
+)
 from docpipe.core.retrieval.agent.prompt_host import PromptHost
 from docpipe.core.retrieval.application.chunk_binding import AttachmentChunkBinding
 from docpipe.core.retrieval.application.evidence_assembly import EvidenceAssemblyService
@@ -44,7 +52,10 @@ from docpipe.utils.infrastructure.logging import get_logger
 logger = get_logger()
 
 _DESCRIBE_LIBRARY = "describe_library"
+_VECTOR_SEARCH = "vector_search"
+_FACT_SHARE = 4  # Facts take at most one part in four of a search result.
 _DEADLINE: ReasonCode = "deadline"
+_OUTPUT_LIMIT: ReasonCode = "output_limit"
 _SOURCE_UNAVAILABLE: ReasonCode = "source_unavailable"
 _UNAVAILABLE: ReasonCode = "unavailable"
 _SUMMARY_FACTS = 10
@@ -68,8 +79,12 @@ class GraphExtension:
         source_reader: SourceChunkReadPort,
         reserved_principals: frozenset[str],
         max_evidence_chars: int,
+        max_result_chars: int,
     ) -> AgentExtension:
-        """Return the extension. ``max_evidence_chars`` caps the ``graph_evidence`` list of a response."""
+        """Return the extension.
+
+        ``max_evidence_chars`` caps the ``graph_evidence`` list of a response, ``max_result_chars`` one tool result.
+        """
         initializer = GraphTargetInitializer(resolver=resolver, open_reader=open_reader)
 
         def start_run(request: AgentRunRequest, deadline: CallDeadline) -> ExtensionRun:
@@ -105,6 +120,7 @@ class GraphExtension:
                     caller=request.owner,
                 ),
                 max_evidence_chars=max_evidence_chars,
+                max_result_chars=max_result_chars,
             )
 
         return AgentExtension(start_run=start_run)
@@ -136,6 +152,7 @@ class GraphRun(ExtensionRun):
         executor: GraphCallExecutor,
         revalidator: GraphRevalidator,
         max_evidence_chars: int,
+        max_result_chars: int,
     ) -> None:
         has_handles = bool(initialization.handles.graph_ids())
         super().__init__(prompt_fragment=PromptHost.graph_fragment() if has_handles else None)
@@ -144,11 +161,13 @@ class GraphRun(ExtensionRun):
         self._executor = executor
         self._revalidator = revalidator
         self._max_evidence_chars = max_evidence_chars
+        self._max_result_chars = max_result_chars
 
     def tools(self, *, baseline: Sequence[AgentTool]) -> Sequence[AgentTool]:
-        """Add the five graph tools when a handle exists, and let ``describe_library`` list the handles."""
+        """Let ``describe_library`` list the handles. With a handle, add the graph tools and facts to the search."""
         tools = [self._describing(tool=tool) if tool.name == _DESCRIBE_LIBRARY else tool for tool in baseline]
         if self._initialization.handles.graph_ids():
+            tools = [self._with_facts(tool=tool) if tool.name == _VECTOR_SEARCH else tool for tool in tools]
             schemas = GraphCallExecutor.tool_schemas()
             tools.extend(
                 AgentTool(
@@ -218,6 +237,65 @@ class GraphRun(ExtensionRun):
             )
 
         return AgentTool(name=tool.name, description=tool.description, parameters=tool.parameters, run=run)
+
+    def _with_facts(self, *, tool: AgentTool) -> AgentTool:
+        """``vector_search`` followed by the graph facts that match its query."""
+
+        def run(*, raw_arguments: Mapping[str, Any], deadline: CallDeadline) -> ToolOutcome:
+            """Search the passages, then the facts. The tool has validated the arguments when it returns no error."""
+            passages = tool.run(raw_arguments=raw_arguments, deadline=deadline)
+            if passages.error is not None:
+                return passages
+            facts, reasons = self._matching_facts(
+                query=raw_arguments["query"],
+                document_id=raw_arguments.get("document_id"),
+                # A slow graph must not cost the passages, which are lost when the call passes its deadline.
+                deadline=CallDeadline.start(remaining_seconds=deadline.remaining() / 2),
+            )
+            found = replace(
+                passages,
+                incomplete=passages.incomplete or bool(reasons),
+                reasons=merge_reasons(passages.reasons, reasons),
+            )
+            return self._fit_search(passages=found, facts=facts)
+
+        return AgentTool(
+            name=tool.name,
+            description=f"{tool.description} After the passages come a few facts of the graphs that match the words "
+            "of the query, each with its quote.",
+            parameters=tool.parameters,
+            run=run,
+        )
+
+    def _matching_facts(
+        self, *, query: str, document_id: str | None, deadline: CallDeadline
+    ) -> tuple[list[dict[str, Any]], tuple[ReasonCode, ...]]:
+        """The best facts of every graph, taken in turn, because the ranks of two graphs cannot be compared."""
+        results = [
+            self._executor.search_facts(graph_id=graph_id, query=query, document_id=document_id, deadline=deadline)
+            for graph_id in self._initialization.handles.graph_ids()
+        ]
+        in_turn = chain.from_iterable(zip_longest(*(result.items for result in results)))
+        facts = [{FACT_KEY: fact} for fact in in_turn if fact is not None]
+        return facts[:MAX_FACT_SEARCH_LIMIT], merge_reasons(*(result.reasons for result in results))
+
+    def _fit_search(self, *, passages: ToolOutcome, facts: list[dict[str, Any]]) -> ToolOutcome:
+        """Give the facts their share of the result and the passages all the rest."""
+        kept: list[dict[str, Any]] = []
+        for fact in facts:
+            if len(json.dumps([*kept, fact])) <= self._max_result_chars // _FACT_SHARE:
+                kept.append(fact)
+        result = replace(passages, items=[*passages.items, *kept])
+        remaining = list(passages.items)
+        while remaining and len(result.to_json()) > self._max_result_chars:
+            remaining.pop()
+            result = replace(
+                passages,
+                items=[*remaining, *kept],
+                incomplete=True,
+                reasons=merge_reasons(passages.reasons, (_OUTPUT_LIMIT,)),
+            )
+        return result
 
     def _runner(self, *, tool: GraphToolName) -> ToolRunner:
         """A tool runner that sends the call through the executor."""

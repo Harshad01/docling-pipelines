@@ -44,6 +44,10 @@ A fact SHALL match when its statement, its predicate or a located quote holds a 
 - **WHEN** the query and a statement share the Japanese word `契約` inside longer text
 - **THEN** the fact matches
 
+#### Scenario: Longer word without spaces
+- **WHEN** the query is `契約書` and one statement holds `契約書` while another holds only `契約`
+- **THEN** both match, and the statement with `契約書` comes first
+
 #### Scenario: Characters with a special meaning
 - **WHEN** the query holds characters such as `(`, `*`, `\` or `%`
 - **THEN** they are treated as plain text and the search does not fail
@@ -52,8 +56,8 @@ A fact SHALL match when its statement, its predicate or a located quote holds a 
 Matching facts SHALL be ordered by the words they hold, where a word counts more the fewer visible facts hold it, and counts half when it appears only in a quote. Equal facts SHALL be ordered by shorter statement, then document ID, then fact ID. The DuckDB and Neo4j readers SHALL return the same facts in the same order for the same data.
 
 #### Scenario: Rare and common word
-- **WHEN** a query holds a word that most visible facts hold and an invoice number that one fact holds
-- **THEN** the fact with the invoice number comes first
+- **WHEN** a query holds two words that most visible facts hold and an invoice number that one fact holds without those two words
+- **THEN** the fact with the invoice number comes before the facts that hold both common words
 
 #### Scenario: Same data in both stores
 - **WHEN** the same documents are stored in a graph file and in Neo4j
@@ -68,7 +72,7 @@ Facts SHALL be limited to accepted, source-backed facts of completed documents t
 
 #### Scenario: Replaced document
 - **WHEN** a document was replaced and the older revision held the match
-- **THEN** the older fact is not returned
+- **THEN** the older fact is not returned, and a matching fact of the new revision is
 
 ### Requirement: Search can be limited to one document
 `vector_search` SHALL accept an optional `document_id`. The limit SHALL be applied inside the passage store and the graph before ranking. It SHALL only narrow what the caller may read. An unknown or hidden document SHALL give an empty result that does not tell which of the two it is.
@@ -83,7 +87,7 @@ Facts SHALL be limited to accepted, source-backed facts of completed documents t
 
 #### Scenario: Similar IDs
 - **WHEN** the store holds the IDs `report-1` and `report-1-annex` and the search is limited to `report-1`
-- **THEN** no passage of `report-1-annex` is returned
+- **THEN** passages and facts of `report-1` are returned and none of `report-1-annex`
 
 #### Scenario: Blank ID
 - **WHEN** `document_id` is blank or longer than 256 characters
@@ -100,8 +104,12 @@ The fact part of a search SHALL use at most half of the time that is left after 
 - **WHEN** the passage store fails and the graph answers
 - **THEN** the matching facts are returned and the result is incomplete
 
+#### Scenario: Protected set in a store without an access filter
+- **WHEN** the passages of a protected set are skipped because their store cannot filter by user
+- **THEN** the facts that the caller may read are still returned, with or without `document_id`, and the skipped store is not searched
+
 ### Requirement: Facts do not crowd out passages
-Facts SHALL take at most a quarter of the size of one tool result. Whole facts SHALL be left out until the rest fits, and the passages SHALL get all space that the facts do not use. A fact in a search result SHALL carry its quotes but not the full text of its source chunk. More matches than the search returns SHALL NOT make a result incomplete, because a search never claims a complete list.
+Facts SHALL take at most a quarter of the size of one tool result. Whole facts SHALL be left out until the rest fits, and the passages SHALL get all space that the facts do not use. A fact in a search result SHALL carry its quotes but not the full text of its source chunk. More matches than the search returns SHALL NOT make a result incomplete. Passages that are cut for space SHALL be marked with `output_limit`, as before.
 
 #### Scenario: Long passages
 - **WHEN** the passages alone would fill the whole result
@@ -116,7 +124,7 @@ Facts SHALL take at most a quarter of the size of one tool result. Whole facts S
 - **THEN** it is left out, and the next facts that fit are returned
 
 ### Requirement: Search facts follow the evidence rules
-A fact from the search SHALL be recorded and checked like a fact from a graph tool: source proof when it is read, a check before the final answer is written, and a check before delivery. It SHALL appear in `graph_evidence`, and every fact search SHALL appear in `graph_coverage` as `search_facts`. A document SHALL become citable through a fact only after the last check.
+A fact from the search SHALL be recorded and checked like a fact from a graph tool: source proof when it is read, a check before the final answer is written, and a check before delivery. It SHALL appear in `graph_evidence`, and every fact search SHALL appear in `graph_coverage` with the tool value `search_facts`, next to the names of the five graph tools. A document SHALL become citable through a fact only after the last check.
 
 #### Scenario: Access lost after the search
 - **WHEN** a fact was delivered by a search and its document is revoked before the answer is delivered
@@ -139,4 +147,4 @@ A search SHALL use at most 16 different words of the query and SHALL work within
 
 #### Scenario: Large graph
 - **WHEN** a graph holds 100,000 visible facts
-- **THEN** a search ends within the deadline of a graph call and reads no more than 1,000 records
+- **THEN** a search for a word that only one of them holds returns that fact within the deadline of a graph call and reads no more than 1,000 records

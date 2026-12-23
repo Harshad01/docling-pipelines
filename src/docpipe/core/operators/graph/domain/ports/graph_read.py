@@ -14,6 +14,7 @@ from docpipe.core.operators.graph.domain.read_contract import (
     DEFAULT_EXPAND_ENTITY_LIMIT,
     DEFAULT_FIND_ENTITIES_LIMIT,
     DEFAULT_FIND_PATH_LIMIT,
+    MAX_FACT_SEARCH_LIMIT,
     CallDeadline,
     ChunkItem,
     ChunkRef,
@@ -120,6 +121,24 @@ class GraphReadPort(ABC):
         budget: RecordBudget,
     ) -> ReadEnvelope[GraphFact]:
         """Return accepted grounded facts selected by ``FactIds`` or owning ``DocumentId``."""
+
+    @abstractmethod
+    def search_facts(
+        self,
+        *,
+        graph_id: GraphId,
+        scope: ReadScope,
+        query: str,
+        document_id: str | None = None,
+        limit: int = MAX_FACT_SEARCH_LIMIT,
+        verifier: ChunkBindingVerifier,
+        deadline: CallDeadline,
+        budget: RecordBudget,
+    ) -> ReadEnvelope[GraphFact]:
+        """Return the accepted grounded facts that best match the words of ``query``, best first.
+
+        More matches than ``limit`` do not make the result incomplete.
+        """
 
     @abstractmethod
     def get_chunk_context(

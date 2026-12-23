@@ -3,6 +3,7 @@
 
 """Search the dense and BM25 fields written by the Milvus vector store."""
 
+import json
 from collections.abc import Sequence
 from typing import ClassVar
 
@@ -30,6 +31,7 @@ class MilvusVectorSearch(VectorSearchPort):
         caller: str,
         timeout_seconds: float,
         query_text: str = "",
+        document_id: str | None = None,
     ) -> list[VectorHit]:
         if target.acl_field is not None:
             msg = "Milvus retrieval does not support row ACLs"
@@ -63,6 +65,12 @@ class MilvusVectorSearch(VectorSearchPort):
             output_fields = [target.document_id_field, target.text_field]
             vector = [list(query_vector)]
             search_params = {"metric_type": metric}
+            # A JSON string is a valid Milvus string, so quotes in an ID cannot end the value.
+            only_document = (
+                ""
+                if document_id is None
+                else f"{target.document_id_field} == {json.dumps(document_id, ensure_ascii=False)}"
+            )
             if target.sparse_field and query_text:
                 try:
                     rows = client.hybrid_search(
@@ -71,13 +79,18 @@ class MilvusVectorSearch(VectorSearchPort):
                         output_fields=output_fields,
                         reqs=[
                             AnnSearchRequest(
-                                data=vector, anns_field=target.vector_field, param=search_params, limit=limit
+                                data=vector,
+                                anns_field=target.vector_field,
+                                param=search_params,
+                                limit=limit,
+                                expr=only_document,
                             ),
                             AnnSearchRequest(
                                 data=[query_text],
                                 anns_field=target.sparse_field,
                                 param={"metric_type": "BM25"},
                                 limit=limit,
+                                expr=only_document,
                             ),
                         ],
                         ranker=RRFRanker(),
@@ -90,6 +103,7 @@ class MilvusVectorSearch(VectorSearchPort):
                     return self._hits(target=target, rows=rows, l2=False)
             rows = client.search(
                 collection_name=collection,
+                filter=only_document,
                 limit=limit,
                 output_fields=output_fields,
                 data=vector,

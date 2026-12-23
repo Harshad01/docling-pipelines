@@ -204,6 +204,9 @@ class _FakeGraphPort(GraphReadPort):
             },
         )
 
+    def search_facts(self, **kwargs):
+        raise NotImplementedError
+
     def get_chunk_context(
         self,
         *,

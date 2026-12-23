@@ -91,8 +91,10 @@ class FakeSearcher(VectorSearchPort):
         self.hits = hits or {}
         self.failing = failing
         self.searches: list[tuple[VectorSearchTarget, str, int, float]] = []
+        self.document_ids: list[str | None] = []
 
-    def search(self, *, target, query_vector, limit, caller, timeout_seconds, query_text=""):
+    def search(self, *, target, query_vector, limit, caller, timeout_seconds, query_text="", document_id=None):
+        self.document_ids.append(document_id)
         self.searches.append((target, caller, limit, timeout_seconds))
         if target.index_name in self.failing:
             raise RuntimeError("host search.internal refused the connection")

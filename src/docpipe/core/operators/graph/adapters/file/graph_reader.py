@@ -20,7 +20,10 @@ from docpipe.core.operators.graph.adapters.file.read_sql import (
     facts_by_ids,
     facts_of_document,
     facts_of_members,
+    facts_with_words,
+    word_counts,
 )
+from docpipe.core.operators.graph.domain.fact_words import search_words, word_weights
 from docpipe.core.operators.graph.domain.identity import normalize_name
 from docpipe.core.operators.graph.domain.ports.graph_read import ChunkBindingVerifier, GraphReadPort
 from docpipe.core.operators.graph.domain.read_contract import (
@@ -30,6 +33,7 @@ from docpipe.core.operators.graph.domain.read_contract import (
     DEFAULT_FIND_PATH_LIMIT,
     MAX_EXPAND_ENTITY_LIMIT,
     MAX_EXPANSION_FANOUT,
+    MAX_FACT_SEARCH_LIMIT,
     MAX_FIND_ENTITIES_LIMIT,
     MAX_FIND_PATH_LIMIT,
     MAX_GET_FACTS_LIMIT,
@@ -192,6 +196,41 @@ class FileGraphReader(GraphReadPort):
             else:
                 rows = self._document_fact_rows(readers=readers, selector=selector)
             readers.facts.collect(rows=rows, limit=MAX_GET_FACTS_LIMIT, out=items)
+
+        return self._collect(session=readers.session, work=work)
+
+    def search_facts(
+        self,
+        *,
+        graph_id: GraphId,
+        scope: ReadScope,
+        query: str,
+        document_id: str | None = None,
+        limit: int = MAX_FACT_SEARCH_LIMIT,
+        verifier: ChunkBindingVerifier,
+        deadline: CallDeadline,
+        budget: RecordBudget,
+    ) -> ReadEnvelope[GraphFact]:
+        """Return the accepted grounded facts that best match the words of ``query``, best first."""
+        readers = self._readers(graph_id=graph_id, scope=scope, verifier=verifier, deadline=deadline, budget=budget)
+        words = search_words(text=query)
+        cap = min(limit, MAX_FACT_SEARCH_LIMIT)
+
+        def work(items: list[GraphFact]) -> None:
+            """Weigh the words over the visible facts, then read the best matches."""
+            if not words:
+                return
+            (counted,) = readers.session.fetch(body=word_counts(words=words, document_id=document_id))
+            weights = word_weights(total=counted["total"], counts=[counted[f"n{i}"] for i in range(len(words))])
+            # Twice the cap, so a match whose source cannot be proved does not leave a gap.
+            for row in readers.session.fetch(
+                body=facts_with_words(words=words, weights=weights, document_id=document_id), limit=2 * cap
+            ):
+                fact = readers.facts.build(row=row)
+                if fact is not None:
+                    items.append(fact)
+                if len(items) == cap:
+                    return
 
         return self._collect(session=readers.session, work=work)
 

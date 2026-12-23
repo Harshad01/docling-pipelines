@@ -91,9 +91,16 @@ class VectorRetriever:
         return LibraryDescription(sets=sets, notes=plan.notes)
 
     def search(
-        self, *, library_id: str, query: str, limit: int, caller: str, deadline: CallDeadline
+        self,
+        *,
+        library_id: str,
+        query: str,
+        limit: int,
+        caller: str,
+        deadline: CallDeadline,
+        document_id: str | None = None,
     ) -> VectorSearchOutcome:
-        """Search every planned store for ``limit`` hits each.
+        """Search every planned store for ``limit`` hits each, of one document when ``document_id`` is given.
 
         A store that fails, or that the deadline leaves no time for, makes the outcome incomplete and
         contributes no hits. Hits of different stores are never merged, because their scores differ.
@@ -118,6 +125,7 @@ class VectorRetriever:
                     caller=caller,
                     timeout_seconds=deadline.remaining(),
                     query_text=query,
+                    document_id=document_id,
                 )
             except Exception as exc:
                 # Only the type is logged: the message may carry a host, an index name or a credential.

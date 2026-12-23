@@ -7,7 +7,12 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from docpipe.core.operators.graph.domain.read_contract import CallDeadline, ReasonCode, merge_reasons
+from docpipe.core.operators.graph.domain.read_contract import (
+    MAX_ID_LENGTH,
+    CallDeadline,
+    ReasonCode,
+    merge_reasons,
+)
 from docpipe.core.retrieval.agent.agent_tool import AgentTool, ToolOutcome
 from docpipe.core.retrieval.agent.card_tools import CardTools
 from docpipe.core.retrieval.agent.table_tools import TableTools
@@ -31,6 +36,13 @@ class VectorSearchArguments(BaseModel):
     model_config = _STRICT
 
     query: str = Field(min_length=1, max_length=512, pattern=r"\S", description="What to look for, in plain words.")
+    document_id: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=MAX_ID_LENGTH,
+        pattern=r"\S",
+        description="Search only this document. Use a document_id that a tool returned.",
+    )
     limit: int | None = Field(
         default=None, ge=1, description="Most hits per document set; the default is the request limit."
     )
@@ -91,6 +103,7 @@ class BaselineTools:
                 limit=limit,
                 caller=request.owner,
                 deadline=deadline,
+                document_id=arguments.document_id,
             )
             items = [
                 {
@@ -115,7 +128,7 @@ class BaselineTools:
             AgentTool.typed(
                 name="vector_search",
                 description="Search the library by meaning. Returns the best passages with their document_id and "
-                "score, never a complete list.",
+                "score, never a complete list. Pass document_id to search inside one document.",
                 arguments=VectorSearchArguments,
                 handler=vector_search,
             ),

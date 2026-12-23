@@ -410,13 +410,16 @@ class TestBaselineArm:
         assert not any(word in request["messages"][0]["content"].lower() for word in GRAPH_WORDS)
         assert (result.graph_evidence, result.graph_coverage) == (None, None)
 
-    def test_the_graph_arm_adds_only_the_graph_tools_and_fragment_to_the_baseline_request(self):
+    def test_the_graph_arm_adds_only_graph_tools_facts_and_fragment_to_the_baseline_request(self):
         baseline_llm, graph_llm = ScriptedLLM(says("Done.")), ScriptedLLM(says("Done."))
 
         run(runner(baseline_llm))
         run(runner(graph_llm, extension=GraphWorld().extension()))
 
         baseline, graph = baseline_llm.requests[0], graph_llm.requests[0]
-        assert graph["tools"][:2] == baseline["tools"]
+        search, with_facts = baseline["tools"][1]["function"], graph["tools"][1]["function"]
+        assert with_facts["description"].startswith(search["description"])
+        assert {**with_facts, "description": search["description"]} == search
+        assert graph["tools"][0] == baseline["tools"][0]
         assert graph["messages"][0]["content"].startswith(baseline["messages"][0]["content"])
         assert graph["messages"][1] == baseline["messages"][1]

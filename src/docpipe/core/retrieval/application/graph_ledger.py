@@ -8,7 +8,7 @@ from __future__ import annotations
 import threading
 from dataclasses import dataclass, field
 
-from docpipe.core.operators.graph.domain.read_contract import EntityItem, GraphFact, GraphToolName, ReasonCode
+from docpipe.core.operators.graph.domain.read_contract import EntityItem, GraphCallName, GraphFact, ReasonCode
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -16,7 +16,7 @@ class GraphCall:
     """One graph call that reached a handle. reasons is empty when the call was complete."""
 
     graph_id: str
-    tool: GraphToolName
+    tool: GraphCallName
     reasons: tuple[ReasonCode, ...]
 
     @property
