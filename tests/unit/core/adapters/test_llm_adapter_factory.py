@@ -76,6 +76,21 @@ class TestCreateInferenceAdapter:
         assert kwargs["extra_body"] == {"chat_template_kwargs": {"enable_thinking": True}}
         assert "unrelated" not in kwargs
 
+    def test_litellm_extra_body_reaches_the_request(self):
+        """A server setting of the flow, such as a thinking mode, is part of the call to the provider."""
+        extra_body = {"chat_template_kwargs": {"enable_thinking": True}}
+        adapter = LLMAdapterFactory.create_inference_adapter(
+            provider="litellm",
+            model_id="openai/some-model",
+            provider_config={"api_key": "k", "extra_body": extra_body},  # pragma: allowlist secret
+        )
+
+        with patch("litellm.completion") as completion:
+            completion.return_value.choices[0].message.content = "ok"
+            adapter.chat(messages=[{"role": "user", "content": "hi"}])
+
+        assert completion.call_args.kwargs["extra_body"] == extra_body
+
     def test_litellm_without_config(self):
         """A missing provider_config is treated as empty."""
         with patch(_LITELLM_CLIENT) as client_cls:
