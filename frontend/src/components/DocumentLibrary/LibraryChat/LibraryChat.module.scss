@@ -5,8 +5,31 @@
 .chat {
   display: flex;
   flex-direction: column;
-  gap: $spacing-05;
+  flex: 1;
+  height: 100%;
+  min-height: 0;
   min-width: 0;
+}
+
+.readingColumn {
+  width: 100%;
+  max-width: 60rem;
+  margin: 0 auto;
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+.headerBar {
+  flex-shrink: 0;
+  width: 100%;
+  max-width: 60rem;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-03;
+  padding-bottom: $spacing-03;
 }
 
 .headerRow {
@@ -23,17 +46,28 @@
   margin: 0;
 }
 
-.sessionNotice {
-  max-width: 100%;
+.noticeRow {
+  width: 100%;
 }
 
-.transcript {
+.transcriptArea {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: $spacing-05;
-  list-style: none;
-  margin: 0;
-  padding: 0;
+  padding-right: $spacing-02;
+}
+
+.emptyStateBox {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: $spacing-07 $spacing-04;
+  text-align: center;
 }
 
 .emptyState {
@@ -42,61 +76,81 @@
   margin: 0;
 }
 
-.turnCard {
-  background-color: $layer-01;
+.transcript {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-07;
+  list-style: none;
+  margin: 0;
+  padding: $spacing-05 0 $spacing-06;
+  min-width: 0;
+}
+
+.turn {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-03;
+  min-width: 0;
+}
+
+.questionBubble {
+  align-self: flex-end;
+  max-width: min(85%, 42rem);
+  background-color: $layer-02;
   border: 1px solid $border-subtle-01;
-  padding: $spacing-05;
-  display: flex;
-  flex-direction: column;
-  gap: $spacing-04;
+  border-radius: 0.5rem;
+  padding: $spacing-03 $spacing-04;
   min-width: 0;
-}
-
-.turnSection {
-  display: flex;
-  flex-direction: column;
-  gap: $spacing-02;
-  min-width: 0;
-}
-
-.turnLabel {
-  @include type-style('label-01');
-  color: $text-secondary;
 }
 
 .queryText {
   @include type-style('body-01');
+  line-height: 1.5;
   color: $text-primary;
   margin: 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
-.answerText {
-  @include type-style('body-02');
-  color: $text-primary;
-  margin: 0;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+.answerBlock {
+  width: 100%;
+  min-width: 0;
+}
+
+.answerBody {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-03;
+  min-width: 0;
 }
 
 .mutedText {
   @include type-style('body-01');
+  line-height: 1.5;
   color: $text-secondary;
   margin: 0;
 }
 
-.incompleteBlock {
+.incompleteLine {
   display: flex;
-  flex-direction: column;
+  align-items: flex-start;
   gap: $spacing-02;
+  padding: $spacing-02 $spacing-03;
+  border-left: 3px solid $support-warning;
+  background-color: $layer-01;
+  min-width: 0;
 }
 
-.reasonList {
-  @include type-style('body-01');
-  color: $text-primary;
-  margin: 0;
-  padding-left: $spacing-05;
+.incompleteIcon {
+  flex-shrink: 0;
+  color: $support-warning;
+  margin-top: 0.125rem;
+}
+
+.incompleteText {
+  @include type-style('body-compact-01');
+  color: $text-secondary;
+  overflow-wrap: anywhere;
 }
 
 .errorActions {
@@ -106,23 +160,56 @@
   flex-wrap: wrap;
 }
 
+.composerDock {
+  flex-shrink: 0;
+  width: 100%;
+  max-width: 60rem;
+  margin: 0 auto;
+  padding: $spacing-03 0 $spacing-05;
+  border-top: 1px solid $border-subtle-01;
+  background-color: $background;
+}
+
 .composerForm {
-  background-color: $layer-01;
-  border: 1px solid $border-subtle-01;
-  padding: $spacing-05;
   display: flex;
   flex-direction: column;
-  gap: $spacing-04;
+  gap: $spacing-02;
 }
 
-.composerActions {
+.composerRow {
   display: flex;
-  align-items: center;
-  justify-content: flex-end;
+  align-items: flex-end;
   gap: $spacing-03;
-  flex-wrap: wrap;
+  background-color: $layer-01;
+  border: 1px solid $border-subtle-01;
+  padding: $spacing-02 $spacing-03;
 }
 
+.composerInputWrap {
+  flex: 1;
+  min-width: 0;
+
+  :global(.cds--text-area__wrapper) {
+    width: 100%;
+  }
+
+  :global(.cds--text-area) {
+    min-height: 2.625rem;
+    max-height: 9.5rem;
+    overflow-y: auto;
+    resize: none;
+    line-height: 1.45;
+    padding: $spacing-02 $spacing-03;
+  }
+}
+
+.helperText {
+  @include type-style('helper-text-01');
+  color: $text-secondary;
+  margin: 0;
+}
+
+.srOnly,
 .liveRegion {
   position: absolute;
   width: 0.0625rem;

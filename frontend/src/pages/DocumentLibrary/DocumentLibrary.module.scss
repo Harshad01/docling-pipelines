@@ -48,3 +48,29 @@
     padding: $spacing-05;
   }
 }
+
+.chatContentZone {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-bottom: 0;
+
+  @include breakpoint-down('md') {
+    padding-bottom: 0;
+  }
+
+  :global(.cds--tabs) {
+    flex-shrink: 0;
+  }
+}
+
+.chatTabPanel:global(.cds--tab-content) {
+  padding: $spacing-05 0 0;
+
+  &:not([hidden]) {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+  }
+}

@@ -24,7 +24,7 @@ export const messages = defineMessages({
   },
   composerPlaceholder: {
     id: 'src.components.DocumentLibrary.LibraryChat.composerPlaceholder',
-    defaultMessage: 'Enter a question about this document library',
+    defaultMessage: 'Ask a question about this library',
   },
   sendButton: {
     id: 'src.components.DocumentLibrary.LibraryChat.sendButton',
