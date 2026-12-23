@@ -63,7 +63,42 @@ It replaces the line grammar, the strict line parser and the decision to put off
 
 ## Measured result
 
-@@MEASURED@@
+Two open models were measured: model A with 120 billion parameters and model B with 35 billion, which can also think before it answers. The prompt was written with 12 documents and then frozen. The other 31 documents were never looked at while writing it. The JSON numbers come from the finished code, which read the recorded answers. The output limit was 8,192 tokens.
+
+**Accepted facts from the model, and chunks lost in brackets:**
+
+| Model | 12 documents, lines | 12 documents, JSON | 31 unseen documents, lines | 31 unseen documents, JSON |
+|---|---|---|---|---|
+| A | 126 (5) | 187 (0) | 288 (28) | 394 (0) |
+| B | 17 (26) | 187 (0) | 177 (50) | 559 (0) |
+| B, thinking | 66 (31) | 229 (0) | 85 (125) | 680 (0) |
+
+The 12 documents have 59 chunks and the 31 documents have 173.
+
+**Known answers:** The unseen documents come with questions. 157 of the answers are short enough to look for in the text of the accepted facts.
+
+| Model | Found, lines | Found, JSON |
+|---|---|---|
+| A | 46 | 53 |
+| B | 25 | 60 |
+| B, thinking | 8 | 71 |
+
+Most of the 157 answers are still not in a fact. The format does not solve that.
+
+**Without an enforced schema**, on the 12 documents with an earlier version of the reading code: model A had 163 accepted facts and lost 10 chunks, model B had 192 and lost none.
+
+**Are the facts true?** Another model judged 280 accepted facts of the unseen documents, spread over the documents, without knowing where they came from.
+
+| Source | True | False | Unclear |
+|---|---|---|---|
+| A, lines | 65 | 1 | 4 |
+| A, JSON | 63 | 2 | 5 |
+| B, JSON | 66 | 2 | 2 |
+| B, thinking, JSON | 64 | 3 | 3 |
+
+Of the 210 facts from JSON answers, 7 are false (3.3%). With 70 facts for each source, the small differences between the rows prove nothing. The false facts give a total or a tax amount to the wrong label or line, or take the header of a tax form for the employer. The format does not cause or prevent that.
+
+Not measured: the JSON versions of the class-field section and of the card, beyond a trial with one document, and the watsonx service itself.
 
 ## Migration
 
