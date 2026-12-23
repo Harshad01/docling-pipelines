@@ -32,6 +32,8 @@ AgentToolName = Literal[
 ]
 
 GraphToolName = Literal["find_entities", "expand_entity", "find_path", "get_facts", "get_chunk_context"]
+# A library search reads facts as `search_facts`.
+GraphCallName = Literal[GraphToolName, "search_facts"]
 GraphReason = Literal[
     "result_limit",
     "fanout_limit",
@@ -229,7 +231,7 @@ class GraphCallCoverageResponse(BaseModel):
     model_config = _EXACT
 
     graph_id: str
-    tool: GraphToolName
+    tool: GraphCallName
     incomplete: bool
     reasons: list[GraphReason]
 

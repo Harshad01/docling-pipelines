@@ -555,6 +555,7 @@ def agent_runner(*, read: ReadSide, graph_stores: dict[str, Any], llm: Any) -> R
         source_reader=read.source,
         reserved_principals=RESERVED,
         max_evidence_chars=30_000,
+        max_result_chars=8_000,
     )
     retriever = VectorRetriever(
         resolver=FakeResolver(vector_derivative(vector_store(), set_id="set-open")),

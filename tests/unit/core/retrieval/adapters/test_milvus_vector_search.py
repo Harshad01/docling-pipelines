@@ -31,7 +31,7 @@ def connection(monkeypatch):
     return factory, handle, client
 
 
-def search(*, sparse_field=None, acl_field=None):
+def search(*, sparse_field=None, acl_field=None, document_id=None):
     target = VectorSearchTarget(
         set_id="invoice-set",
         provider="milvus",
@@ -51,6 +51,7 @@ def search(*, sparse_field=None, acl_field=None):
         limit=5,
         caller="reader",
         timeout_seconds=5,
+        document_id=document_id,
     )
 
 
@@ -97,3 +98,20 @@ def test_protected_target_never_connects(connection):
     with pytest.raises(ValueError, match="row ACLs"):
         search(acl_field="allowed_users")
     factory.assert_not_called()
+
+
+def test_a_document_limit_is_part_of_the_dense_query(connection):
+    _, _, client = connection
+
+    search(document_id='a" or doc != "')
+
+    assert client.search.call_args.kwargs["filter"] == 'doc == "a\\" or doc != \\""'
+
+
+def test_a_document_limit_is_part_of_both_hybrid_queries(connection):
+    _, _, client = connection
+    client.hybrid_search.return_value = [[]]
+
+    search(sparse_field="sparse", document_id="a")
+
+    assert [request.expr for request in client.hybrid_search.call_args.kwargs["reqs"]] == ['doc == "a"'] * 2

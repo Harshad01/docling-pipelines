@@ -48,11 +48,13 @@ class VectorSearchPort(ABC):
         caller: str,
         timeout_seconds: float,
         query_text: str = "",
+        document_id: str | None = None,
     ) -> list[VectorHit]:
-        """Return at most ``limit`` hits, best first.
+        """Return at most ``limit`` hits, best first, of one document when ``document_id`` is given.
 
         When ``target.acl_field`` is set, the caller's access check is part of the query itself, so a row the
-        caller may not read is never returned. There is no unfiltered fallback.
+        caller may not read is never returned. The document limit is part of the query as well. There is no unfiltered
+        fallback.
 
         Raises:
             Exception: Any store failure, unchanged. The caller reports it as an unavailable store.

@@ -14,6 +14,7 @@ from docpipe.core.retrieval.agent.agent_loop import AgentLoop, LoopResult, ToolR
 from docpipe.core.retrieval.agent.baseline_tools import BaselineTools
 from docpipe.core.retrieval.agent.citation_guard import CitationGuard
 from docpipe.core.retrieval.agent.extension import AgentExtension, ExtensionDelivery, ExtensionRun
+from docpipe.core.retrieval.agent.graph_citations import FACT_KEY
 from docpipe.core.retrieval.agent.prompt_host import PromptHost
 from docpipe.core.retrieval.agent.table_tools import TABLE_TOOL_NAMES
 from docpipe.core.retrieval.application.agent_host_settings import AgentLimits
@@ -190,6 +191,8 @@ class RetrievalAgentRunner:
             if record.tool != _VECTOR_SEARCH:
                 continue
             for item in record.items:
+                if FACT_KEY in item:
+                    continue
                 hit = VectorHit(document_id=item["document_id"], text=item["text"], score=item["score"])
                 passages = best.setdefault(item["document_set_id"], {})
                 key = (hit.document_id, hit.text)

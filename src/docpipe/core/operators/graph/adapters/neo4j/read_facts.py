@@ -12,7 +12,9 @@ from docpipe.core.operators.graph.adapters.neo4j import read_queries as cypher
 from docpipe.core.operators.graph.adapters.neo4j.read_identity import ReadIdentity
 from docpipe.core.operators.graph.adapters.neo4j.read_session import ProvedChunk, ReadSession, Row
 from docpipe.core.operators.graph.domain.chunk_pages import pages_from_structure
+from docpipe.core.operators.graph.domain.fact_words import search_words, word_pattern, word_weights
 from docpipe.core.operators.graph.domain.read_contract import (
+    FACT_SEARCH_CANDIDATES,
     MAX_EXPANSION_FANOUT,
     EntityId,
     EvidenceEntry,
@@ -92,6 +94,35 @@ class ReadFacts:
                 self._session.reasons.append("fanout_limit")
                 break
             yield fact
+
+    def matching(self, *, query: str, document_id: str | None, limit: int) -> list[GraphFact]:
+        """Return the facts that best match the words of ``query``, best first."""
+        words = search_words(text=query)
+        if not words:
+            return []
+        # Neo4j matches a pattern against the whole text, so it needs both ends open, across line breaks.
+        params = {
+            "words": [
+                {"text": word, "between_blanks": f" {word} ", "pattern": f"(?s).*{word_pattern(word=word)}.*"}
+                for word in words
+            ],
+            "document": document_id,
+        }
+        counts, complete = self._session.rows(query=cypher.WORD_COUNTS, **params)
+        if not complete or not counts:
+            return []
+        weights = word_weights(total=counts[0]["total"], counts=[row["found"] for row in counts])
+        rows, _ = self._session.rows(
+            query=cypher.FACTS_WITH_WORDS, weights=weights, matches=FACT_SEARCH_CANDIDATES, **params
+        )
+        facts: list[GraphFact] = []
+        for row in rows:
+            fact = self._project(row)
+            if fact is not None:
+                facts.append(fact)
+            if len(facts) == limit:
+                break
+        return facts
 
     def _iterate(self, *, query: str, params: Row) -> Iterator[GraphFact]:
         """Read fact candidates in order so callers can stop after their item cap."""

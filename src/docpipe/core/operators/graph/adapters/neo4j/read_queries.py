@@ -114,6 +114,39 @@ FACTS = f"""
     RETURN {_FACT_ROW} AS row ORDER BY f.fact_id
 """
 
+
+def _holds_word(text: str) -> str:
+    """Whether a lower-case text padded with blanks holds ``word`` whole. The pattern is slow, so it decides last."""
+    return f"({text} CONTAINS word.text AND ({text} CONTAINS word.between_blanks OR {text} =~ word.pattern))"
+
+
+# Per usable fact and word: 1.0 in the predicate or statement, 0.5 only in a located quote, else 0.0.
+_WORD_MATCHES = f"""
+    {_FACT}-[m:GROUNDED_IN]->(c:KGChunk)<-[:HAS_CHUNK]-(d)
+    WHERE {_FACT_SCOPE} AND {_CHUNK_SCOPE} AND {_LOCATED}
+        AND ($document IS NULL OR d.document_id = $document)
+    WITH d, f, ' ' + toLower(f.predicate + ' ' + f.statement) + ' ' AS said,
+        collect(' ' + toLower(m.quote) + ' ') AS quotes
+    WITH d, f, [word IN $words | CASE
+        WHEN {_holds_word("said")} THEN 1.0
+        WHEN any(quote IN quotes WHERE {_holds_word("quote")}) THEN 0.5
+        ELSE 0.0 END] AS hits
+"""
+
+WORD_COUNTS = f"""
+    {_WORD_MATCHES}
+    UNWIND range(0, size($words) - 1) AS word
+    WITH word, count(f) AS total, sum(CASE WHEN hits[word] > 0 THEN 1 ELSE 0 END) AS found
+    RETURN {{total: total, found: found}} AS row ORDER BY word
+"""
+
+FACTS_WITH_WORDS = f"""
+    {_WORD_MATCHES}
+    WITH d, f, reduce(score = 0.0, word IN range(0, size($words) - 1) | score + $weights[word] * hits[word]) AS score
+    WHERE score > 0
+    RETURN {_FACT_ROW} AS row ORDER BY score DESC, size(f.statement), d.document_id, f.fact_id LIMIT $matches
+"""
+
 EXPANSION = f"""
     {_FACT}<-[:ROLE]-(l:KGLocalEntity)<-[:HAS_LOCAL_ENTITY]-(d)
     WHERE {_FACT_SCOPE} AND {_child(child="l")}

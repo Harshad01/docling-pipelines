@@ -9,9 +9,11 @@ before any row is matched, ordered or limited. Only values are bound; table and 
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from docpipe.core.operators.graph.domain.fact_words import word_pattern
 from docpipe.core.operators.graph.domain.identity import LocalKey
 from docpipe.core.operators.graph.domain.models import DISPOSITION_ACCEPTED
 from docpipe.core.operators.graph.domain.read_contract import ReadScope
@@ -196,6 +198,50 @@ def facts_of_members(*, members: list[LocalKey], relation: str | None) -> Query:
         f"OR (f.anchor_kind = 'entity' AND (f.document_id, f.anchor_id) IN (SELECT document_id, local_id FROM ({pairs})))"
         ") ORDER BY f.fact_id, f.document_id",
         params=(*([] if relation is None else [relation]), *_pair_lists(members), *_pair_lists(members)),
+    )
+
+
+def word_counts(*, words: Sequence[str], document_id: str | None) -> Query:
+    """One row: `total` usable facts of the visible documents, and in `n0`, `n1`, ... how many hold each word."""
+    matches = _word_matches(words=words, document_id=document_id)
+    counts = "".join(f", count(*) FILTER (WHERE h{i} > 0) AS n{i}" for i in range(len(words)))
+    return Query(sql=f"SELECT count(*) AS total{counts} FROM ({matches.sql})", params=matches.params)  # nosec B608
+
+
+def facts_with_words(*, words: Sequence[str], weights: Sequence[float], document_id: str | None) -> Query:
+    """Usable facts of the visible documents that hold any word, best match first."""
+    matches = _word_matches(words=words, document_id=document_id)
+    score = " + ".join(f"?::DOUBLE * h{i}" for i in range(len(words)))
+    return Query(
+        sql=f"SELECT {_FACT_COLUMNS} FROM (SELECT *, {score} AS score FROM ({matches.sql})) m "  # nosec B608
+        "JOIN kg_facts f ON f.namespace = m.namespace AND f.document_id = m.document_id AND f.fact_id = m.fact_id "
+        f"{_visible('f')} WHERE m.score > 0 "
+        "ORDER BY m.score DESC, length(f.statement), f.document_id, f.fact_id",
+        params=(*weights, *matches.params),
+    )
+
+
+def _word_matches(*, words: Sequence[str], document_id: str | None) -> Query:
+    """Per usable fact and word: 1.0 in the predicate or statement, 0.5 only in a located quote, else 0.0."""
+    hits = ", ".join(
+        f"CASE WHEN regexp_matches(said, ?) THEN 1.0::DOUBLE "
+        f"WHEN regexp_matches(quoted, ?) THEN 0.5::DOUBLE ELSE 0.0::DOUBLE END AS h{i}"
+        for i in range(len(words))
+    )
+    one_document = "" if document_id is None else " AND f.document_id = ?"
+    return Query(
+        sql=f"SELECT namespace, document_id, fact_id, {hits} FROM ("  # nosec B608
+        "SELECT f.namespace, f.document_id, f.fact_id, any_value(lower(f.predicate || ' ' || f.statement)) AS said, "
+        # A line break ends a word, so two quotes never form one.
+        "lower(string_agg(g.quote, chr(10))) AS quoted "
+        "FROM kg_facts f JOIN kg_groundings g ON g.namespace = f.namespace AND g.document_id = f.document_id "
+        "AND g.fact_id = f.fact_id AND g.quote_start IS NOT NULL AND g.quote_end IS NOT NULL "
+        f"{_visible('f')} WHERE f.disposition = '{DISPOSITION_ACCEPTED}'{one_document} "
+        "GROUP BY f.namespace, f.document_id, f.fact_id)",
+        params=(
+            *(pattern for word in words for pattern in [word_pattern(word=word)] * 2),
+            *(() if document_id is None else (document_id,)),
+        ),
     )
 
 

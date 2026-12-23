@@ -23,6 +23,7 @@ from docpipe.core.operators.graph.domain.read_contract import (
     MAX_CHUNK_NEIGHBORS,
     MAX_CHUNK_REFS_INPUT,
     MAX_EXPAND_ENTITY_LIMIT,
+    MAX_FACT_SEARCH_LIMIT,
     MAX_FIND_ENTITIES_LIMIT,
     MAX_FIND_PATH_LIMIT,
     MAX_GET_FACTS_LIMIT,
@@ -168,6 +169,27 @@ class Neo4jGraphReader(GraphReadPort):
             return _limit(call=call, items=facts.selected(ids=list(selector.fact_ids)), limit=MAX_GET_FACTS_LIMIT)
 
         return self._read(scope=scope, deadline=deadline, budget=budget, verifier=verifier, operation=selected)
+
+    def search_facts(
+        self,
+        *,
+        graph_id: GraphId,
+        scope: ReadScope,
+        query: str,
+        document_id: str | None = None,
+        limit: int = MAX_FACT_SEARCH_LIMIT,
+        verifier: ChunkBindingVerifier,
+        deadline: CallDeadline,
+        budget: RecordBudget,
+    ) -> ReadEnvelope[GraphFact]:
+        """Return the accepted grounded facts that best match the words of ``query``, best first."""
+
+        def matching(call: ReadSession) -> list[GraphFact]:
+            """Rank inside the scope and prove the sources like every other fact read."""
+            facts = ReadFacts(session=call, identity=ReadIdentity(call), graph_id=graph_id)
+            return facts.matching(query=query, document_id=document_id, limit=min(limit, MAX_FACT_SEARCH_LIMIT))
+
+        return self._read(scope=scope, deadline=deadline, budget=budget, verifier=verifier, operation=matching)
 
     def get_chunk_context(
         self,

@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 import pytest
 from opensearchpy import OpenSearch
+from opensearchpy.client.indices import IndicesClient
 
 from docpipe.core.retrieval.adapters.opensearch_vector_search import OpenSearchVectorSearch
 from docpipe.core.retrieval.domain.agent_run import VectorHit
@@ -45,7 +46,9 @@ class Search:
         self.closed = False
 
 
-def run_search(*, rows=(), acl_field="allowed_users", caller=CALLER, error: Exception | None = None) -> Search:
+def run_search(
+    *, rows=(), acl_field="allowed_users", caller=CALLER, error: Exception | None = None, document_id=None, mapping=None
+) -> Search:
     search = Search(hits=None)
 
     def fake_search(client, *, body, **_options):
@@ -57,7 +60,14 @@ def run_search(*, rows=(), acl_field="allowed_users", caller=CALLER, error: Exce
     def fake_close(_client):
         search.closed = True
 
-    with patch.object(OpenSearch, "search", fake_search), patch.object(OpenSearch, "close", fake_close):
+    def fake_mapping(_client, *, fields, **_options):
+        return {"index-1": {"mappings": {fields: mapping} if mapping else {}}}
+
+    with (
+        patch.object(OpenSearch, "search", fake_search),
+        patch.object(OpenSearch, "close", fake_close),
+        patch.object(IndicesClient, "get_field_mapping", fake_mapping),
+    ):
         subject = OpenSearchVectorSearch(reserved_principals=frozenset({LOCAL_PRINCIPAL}))
         try:
             search.hits = subject.search(
@@ -66,6 +76,7 @@ def run_search(*, rows=(), acl_field="allowed_users", caller=CALLER, error: Exce
                 limit=4,
                 caller=caller,
                 timeout_seconds=2.2,
+                document_id=document_id,
             )
         except Exception:
             search.hits = None
@@ -150,3 +161,15 @@ def test_the_store_host_is_not_logged(caplog):
 @pytest.mark.parametrize("attribute", ["supports_acl_filter"])
 def test_the_adapter_declares_that_it_filters_by_user(attribute):
     assert getattr(OpenSearchVectorSearch, attribute) is True
+
+
+@pytest.mark.parametrize(("mapping", "field"), [({"type": "keyword"}, "doc.keyword"), (None, "doc")])
+def test_a_document_limit_joins_the_users_filter_on_the_exact_field(mapping, field):
+    rows = [row(source={"doc": "report-1", "body": "a"}), row(source={"doc": "report-1-annex", "body": "b"})]
+
+    search = run_search(rows=rows, document_id="report-1", mapping=mapping)
+
+    assert search.body["query"]["knn"]["knn_vec"]["filter"] == {
+        "bool": {"filter": [{"term": {"allowed_users": CALLER}}, {"term": {field: "report-1"}}]}
+    }
+    assert [hit.document_id for hit in search.hits] == ["report-1"]

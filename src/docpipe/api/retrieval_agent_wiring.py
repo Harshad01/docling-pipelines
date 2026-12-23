@@ -88,6 +88,7 @@ def _graph_extension(
         source_reader=source_reader,
         reserved_principals=reserved_principals,
         max_evidence_chars=settings.limits.max_synthesis_chars,
+        max_result_chars=settings.limits.max_tool_result_chars,
     )
 
 

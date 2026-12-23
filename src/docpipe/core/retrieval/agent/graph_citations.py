@@ -13,7 +13,12 @@ from docpipe.core.operators.graph.domain.read_contract import GRAPH_TOOL_NAMES
 from docpipe.core.retrieval.agent.agent_loop import ToolRecord
 from docpipe.core.retrieval.application.graph_revalidation import Revalidated
 
+# The key that wraps a fact in a search result and keeps it apart from the passages.
+FACT_KEY = "fact"
+
 _GET_CHUNK_CONTEXT = "get_chunk_context"
+# A library search delivers facts next to its passages.
+_FACT_TOOLS = frozenset({*GRAPH_TOOL_NAMES, "vector_search"})
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -49,7 +54,7 @@ class GraphCitations:
 
 
 def delivered_fact_keys(*, records: Sequence[ToolRecord]) -> list[tuple[str, str]]:
-    """The ``(graph_id, fact_id)`` of every fact the graph records delivered, once each, in delivery order."""
+    """The ``(graph_id, fact_id)`` of every fact the graph tools and searches delivered, once each, in delivery order."""
     keys: dict[tuple[str, str], None] = {}
 
     def walk(node: Any) -> None:
@@ -65,7 +70,7 @@ def delivered_fact_keys(*, records: Sequence[ToolRecord]) -> list[tuple[str, str
                 walk(child)
 
     for record in records:
-        if record.tool in GRAPH_TOOL_NAMES:
+        if record.tool in _FACT_TOOLS:
             walk(record.items)
     return list(keys)
 

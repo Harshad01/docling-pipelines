@@ -15,7 +15,9 @@ from docpipe.core.operators.graph.domain.read_contract import (
     CallDeadline,
     ChunkItem,
     EntityItem,
+    GraphCallName,
     GraphFact,
+    GraphId,
     GraphToolName,
     PathItem,
     ReadEnvelope,
@@ -33,14 +35,22 @@ from docpipe.core.retrieval.application.evidence_assembly import (
 from docpipe.core.retrieval.application.graph_current_targets import CurrentTargets
 from docpipe.core.retrieval.application.graph_handles import GraphHandleTable
 from docpipe.core.retrieval.application.graph_ledger import ChunkReference, EntityLookup, GraphCall, GraphLedger
-from docpipe.core.retrieval.application.graph_payloads import chunk_item_to_dict, entity_item_to_dict, fit_whole_items
+from docpipe.core.retrieval.application.graph_payloads import (
+    chunk_item_to_dict,
+    entity_item_to_dict,
+    fit_whole_items,
+    found_fact_to_dict,
+)
 from docpipe.core.retrieval.application.graph_target_resolution import GraphTargetResolver
 from docpipe.utils.infrastructure.logging import get_logger
 
 logger = get_logger()
 
 _UNKNOWN_GRAPH = "unknown_graph"
+_SEARCH_FACTS: GraphCallName = "search_facts"
+_DEADLINE: ReasonCode = "deadline"
 _OUTPUT_LIMIT: ReasonCode = "output_limit"
+_UNAVAILABLE: ReasonCode = "unavailable"
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -105,13 +115,7 @@ class GraphCallExecutor:
         self, *, tool: GraphToolName, raw_arguments: Mapping[str, Any], deadline: CallDeadline
     ) -> GraphCallResult:
         """Run one call. The deadline bounds the revalidation, the read and the evidence assembly."""
-        current = CurrentTargets(
-            handles=self._handles,
-            resolver=self._resolver,
-            library_id=self._library_id,
-            caller=self._caller,
-            deadline=deadline,
-        )
+        current = self._current_targets(deadline=deadline)
 
         def target_for(graph_id: str) -> GraphToolTarget | None:
             """The reader, scope and verifier of a handle as the library is now; None when the target is gone."""
@@ -159,7 +163,58 @@ class GraphCallExecutor:
         )
         return GraphCallResult(items=read.items, reasons=reasons)
 
-    def _refused(self, *, error: GraphToolError | None, tool: GraphToolName, graph_id: object) -> GraphCallResult:
+    def search_facts(self, *, query: str, document_id: str | None, deadline: CallDeadline) -> list[GraphCallResult]:
+        """Find facts by words in every graph of the run. The caller has validated the arguments."""
+        # The library is resolved once for all graphs.
+        targets = self._current_targets(deadline=deadline)
+        return [
+            self._search_graph(
+                targets=targets, graph_id=graph_id, query=query, document_id=document_id, deadline=deadline
+            )
+            for graph_id in self._handles.graph_ids()
+        ]
+
+    def _search_graph(
+        self, *, targets: CurrentTargets, graph_id: str, query: str, document_id: str | None, deadline: CallDeadline
+    ) -> GraphCallResult:
+        """Search one graph and record the call; a failure becomes a reason."""
+        try:
+            target = targets.get(graph_id=graph_id)
+            if target is None:
+                return self._refused(error=None, tool=_SEARCH_FACTS, graph_id=graph_id)
+            found = target.reader.search_facts(
+                graph_id=GraphId(graph_id),
+                scope=target.scope,
+                query=query,
+                document_id=document_id,
+                verifier=self._verifier,
+                deadline=deadline,
+                budget=RecordBudget(),
+            )
+            assembled = self._assembly.assemble_facts(
+                facts=found.items, scope=target.scope, deadline=deadline, max_chars=None
+            )
+        except Exception as exc:
+            logger.warning("A fact search failed: %s", type(exc).__name__)
+            reason = _DEADLINE if deadline.expired() else _UNAVAILABLE
+            self._ledger.record(call=GraphCall(graph_id=graph_id, tool=_SEARCH_FACTS, reasons=(reason,)))
+            return GraphCallResult(reasons=(reason,))
+        facts = tuple(item.fact for item in assembled.facts)
+        reasons = merge_reasons(found.reasons, assembled.reasons)
+        self._ledger.record(call=GraphCall(graph_id=graph_id, tool=_SEARCH_FACTS, reasons=reasons), facts=facts)
+        return GraphCallResult(items=tuple(found_fact_to_dict(fact=fact) for fact in facts), reasons=reasons)
+
+    def _current_targets(self, *, deadline: CallDeadline) -> CurrentTargets:
+        """The targets of this run as the library is now."""
+        return CurrentTargets(
+            handles=self._handles,
+            resolver=self._resolver,
+            library_id=self._library_id,
+            caller=self._caller,
+            deadline=deadline,
+        )
+
+    def _refused(self, *, error: GraphToolError | None, tool: GraphCallName, graph_id: object) -> GraphCallResult:
         """A call that read nothing.
 
         Bad arguments and a handle this run never issued get a fixed error code. A handle that was issued
@@ -168,8 +223,8 @@ class GraphCallExecutor:
         """
         issued = isinstance(graph_id, str) and self._handles.binding(graph_id=graph_id) is not None
         if issued and (error is None or error.error == _UNKNOWN_GRAPH):
-            self._ledger.record(call=GraphCall(graph_id=str(graph_id), tool=tool, reasons=("unavailable",)))
-            return GraphCallResult(reasons=("unavailable",))
+            self._ledger.record(call=GraphCall(graph_id=str(graph_id), tool=tool, reasons=(_UNAVAILABLE,)))
+            return GraphCallResult(reasons=(_UNAVAILABLE,))
         return GraphCallResult(error=error.error if error is not None else _UNKNOWN_GRAPH)
 
     def _assemble(
