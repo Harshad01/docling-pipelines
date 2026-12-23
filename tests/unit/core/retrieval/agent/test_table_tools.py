@@ -19,19 +19,16 @@ from docpipe.core.retrieval.agent.prompt_host import PromptHost
 from docpipe.core.retrieval.agent.table_tools import TABLE_TOOL_NAMES, TableTools
 from docpipe.core.retrieval.application import library_population
 from docpipe.core.retrieval.application.library_tables import LibraryTables, TableResult
-from docpipe.core.retrieval.application.vector_retriever import VectorRetriever
 from docpipe.core.retrieval.domain.agent_run import AgentRunRequest, AgentRunStatus, VectorHit
-from tests.unit.core.retrieval.agent.fake_llm import ScriptedLLM, asks, call, limits, says
+from tests.unit.core.retrieval.agent.fake_llm import ScriptedLLM, asks, call, change_before_the_answer, limits, says
 from tests.unit.core.retrieval.application.fakes import expire_now
 from tests.unit.core.retrieval.application.table_fakes import FakeTableStore, grid, library, table_source
 from tests.unit.core.retrieval.vector_fakes import (
     CALLER,
-    FakeEmbedder,
     FakeResolver,
     FakeSearcher,
-    allowlist,
-    connections,
     derivative,
+    fake_retriever,
     vector_store,
 )
 
@@ -55,21 +52,11 @@ def table_id(store) -> str:
     return tables.list_layouts(deadline=CallDeadline.start()).items[1]["table_id"]
 
 
-def retriever(resolver: FakeResolver, searcher: FakeSearcher | None = None) -> VectorRetriever:
-    return VectorRetriever(
-        resolver=resolver,
-        connections=connections(),
-        allowlist=allowlist(),
-        embedder=FakeEmbedder(),
-        searchers={"opensearch": searcher or FakeSearcher()},
-    )
-
-
 def run(*, store: FakeTableStore, llm: ScriptedLLM, searcher: FakeSearcher | None = None, **limit_overrides: int):
     resolver = FakeResolver(derivative(vector_store(), protected=True))
     runner = RetrievalAgentRunner(
         llm=llm,
-        retriever=retriever(resolver, searcher),
+        retriever=fake_retriever(resolver=resolver, searcher=searcher),
         limits=limits(**limit_overrides),
         table_source=table_source(store=store, resolver=resolver),
     )
@@ -79,10 +66,6 @@ def run(*, store: FakeTableStore, llm: ScriptedLLM, searcher: FakeSearcher | Non
 def maximum_then(answer: str, *, table_id: str) -> ScriptedLLM:
     arguments = {"table_id": table_id, "column": "Price", "operation": "maximum"}
     return ScriptedLLM(asks(call("calculate_table_column", arguments=arguments)), says(answer))
-
-
-def change_before_the_answer(llm: ScriptedLLM, change) -> None:
-    llm.on_call = lambda: change() if llm.calls == 2 else None
 
 
 class TestTools:
@@ -147,7 +130,7 @@ class TestTools:
     def test_describe_library_adds_counts_of_readable_documents_only(self, store):
         resolver = FakeResolver(derivative(protected=True))
         tables = library(store=store, resolver=resolver)
-        tools = BaselineTools.build(retriever=retriever(resolver), request=REQUEST, tables=tables)
+        tools = BaselineTools.build(retriever=fake_retriever(resolver=resolver), request=REQUEST, tables=tables)
 
         outcome = tools[0].run(raw_arguments={}, deadline=CallDeadline.start())
 

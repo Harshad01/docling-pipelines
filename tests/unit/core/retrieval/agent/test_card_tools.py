@@ -6,6 +6,7 @@
 import asyncio
 import json
 import re
+from pathlib import Path
 
 import pytest
 
@@ -16,12 +17,21 @@ from docpipe.core.retrieval.agent.baseline_tools import BaselineTools
 from docpipe.core.retrieval.agent.prompt_host import PromptHost
 from docpipe.core.retrieval.application.library_cards import GENERATED_NOTE
 from docpipe.core.retrieval.domain.agent_run import AgentRunRequest, AgentRunResult, AgentRunStatus, VectorHit
-from tests.unit.core.retrieval.agent.fake_llm import ScriptedLLM, asks, call, limits, says
-from tests.unit.core.retrieval.agent.test_table_tools import GUIDE, WITHHELD, change_before_the_answer, retriever
+from tests.unit.core.retrieval.agent.fake_llm import ScriptedLLM, asks, call, change_before_the_answer, limits, says
 from tests.unit.core.retrieval.application.table_fakes import FakeTableStore, library, library_cards, table_source
-from tests.unit.core.retrieval.vector_fakes import CALLER, FakeResolver, FakeSearcher, derivative, vector_store
+from tests.unit.core.retrieval.vector_fakes import (
+    CALLER,
+    FakeResolver,
+    FakeSearcher,
+    derivative,
+    fake_retriever,
+    vector_store,
+)
 
 REQUEST = AgentRunRequest(owner=CALLER, document_library_id="lib-1", query="Which lease?", limit=3)
+
+GUIDE = Path(__file__).resolve().parents[5] / "docs" / "guides" / "RETRIEVAL_TABLE_TOOLS_GUIDE.md"
+WITHHELD = "Documents behind this answer changed"
 
 
 @pytest.fixture
@@ -33,11 +43,15 @@ def store() -> FakeTableStore:
     return store
 
 
-def tools(store: FakeTableStore, *, with_cards: bool = True) -> dict[str, AgentTool]:
-    resolver = FakeResolver(derivative(vector_store(), protected=True))
+def tools(
+    store: FakeTableStore, *, with_cards: bool = True, resolver: FakeResolver | None = None
+) -> dict[str, AgentTool]:
+    resolver = resolver or FakeResolver(derivative(vector_store(), protected=True))
     tables = library(store=store, resolver=resolver)
     cards = library_cards(store=store, tables=tables) if with_cards else None
-    built = BaselineTools.build(retriever=retriever(resolver), request=REQUEST, tables=tables, cards=cards)
+    built = BaselineTools.build(
+        retriever=fake_retriever(resolver=resolver), request=REQUEST, tables=tables, cards=cards
+    )
     return {tool.name: tool for tool in built}
 
 
@@ -47,7 +61,7 @@ def run(
     resolver = FakeResolver(derivative(vector_store(), protected=True))
     runner = RetrievalAgentRunner(
         llm=llm,
-        retriever=retriever(resolver, searcher),
+        retriever=fake_retriever(resolver=resolver, searcher=searcher),
         limits=limits(**limit_overrides),
         table_source=table_source(store=store, resolver=resolver),
         card_reader=store,
@@ -74,6 +88,32 @@ class TestTools:
         assert {"purpose", "summary", "document_count"} <= document_set.keys()
         assert document_set["kinds"] == [{"kind": "Invoice", "documents": 1}, {"kind": "Lease", "documents": 1}]
         assert (outcome.incomplete, outcome.notes) == (False, (GENERATED_NOTE,))
+
+    def test_kinds_leave_room_for_what_is_listed_after_the_sets(self):
+        store, sets = FakeTableStore(), [f"set-{index}" for index in range(10)]
+        for set_id in sets:
+            for index in range(20):
+                store.put(f"{set_id}-{index}", set_id=set_id, card={"kind": f"{index:02} {'x' * 70}"})
+        resolver = FakeResolver(*(derivative(vector_store(), set_id=key) for key in sets))
+        plain, with_kinds = (
+            tools(store, resolver=resolver, with_cards=cards)["describe_library"].run(
+                raw_arguments={}, deadline=CallDeadline.start()
+            )
+            for cards in (False, True)
+        )
+
+        free = 8_000 - len(plain.to_json())
+        assert len(with_kinds.to_json()) < 8_000 - free // 3
+        assert all(item["kinds"] and len(item["kinds"]) + item["kinds_left_out"] == 20 for item in with_kinds.items[1:])
+
+    def test_a_document_revoked_after_the_overview_is_not_listed(self, store):
+        offered = tools(store)
+        offered["describe_library"].run(raw_arguments={}, deadline=CallDeadline.start())
+        store.sets["set-1"]["d1"].users = ("bob",)
+
+        outcome = offered["list_documents"].run(raw_arguments={}, deadline=CallDeadline.start())
+
+        assert [item["document_id"] for item in outcome.items if "document_id" in item] == ["d2"]
 
     def test_failed_card_reads_keep_the_counts(self, store):
         store.failing_sets.add("set-1")
@@ -104,8 +144,9 @@ class TestTools:
 
 
 class TestAgentRun:
-    def test_a_citation_that_rests_on_a_card_only_is_removed(self, store):
-        result = run(store=store, llm=list_then("The rent is 900 [doc:d1]."))
+    @pytest.mark.parametrize("citation", [" [doc:d1]", "【doc:d1】"])
+    def test_a_citation_that_rests_on_a_card_only_is_removed(self, store, citation):
+        result = run(store=store, llm=list_then(f"The rent is 900{citation}."))
 
         assert (result.generated_text, result.status) == ("The rent is 900.", AgentRunStatus.PARTIAL)
 

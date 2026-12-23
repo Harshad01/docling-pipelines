@@ -7,14 +7,14 @@ Tell the retrieval agent what a document library holds, and let it find document
 ## ADDED Requirements
 
 ### Requirement: Kinds of documents in the library overview
-`describe_library` SHALL report for each member document set its document kinds with the number of documents of each kind, and the number of documents without a kind. Kinds that differ only in case or white space SHALL be one kind. At most 20 kinds per set SHALL be listed, the most frequent first and equal counts by name, with the number of kinds left out. Each set SHALL be counted from its own cards.
+`describe_library` SHALL report for each member document set its document kinds with the number of documents of each kind, and the number of documents without a kind. Kinds that differ only in case or white space SHALL be one kind. At most 20 kinds per set SHALL be listed, and fewer when the result has less room, the most frequent first and equal counts by name, with the number of kinds left out. Each set SHALL be counted from its own cards.
 
 #### Scenario: Mixed set
 - **WHEN** a set holds 12 documents with kind "Invoice", 3 with "invoice", 4 with "Lease" and 1 without a card
 - **THEN** the overview states 15 invoices, 4 leases and 1 document without a kind
 
 #### Scenario: Set stored without extraction
-- **WHEN** a document set has no card column
+- **WHEN** a document set has no card column and its documents have a source revision
 - **THEN** all its documents are counted as without a kind and the result is complete
 
 #### Scenario: Cards cannot be read in time
@@ -81,6 +81,14 @@ Membership, revision and access SHALL be resolved for the calling user on every 
 - **WHEN** a document's access list drops the caller after the access check and before the read that fetches the card and its access data
 - **THEN** its card is neither returned nor counted
 
+#### Scenario: Count of a document revoked during the call
+- **WHEN** a document is revoked after `describe_library` listed the readable documents and before its card is read
+- **THEN** `document_count` still states the number at the start of the call, the kinds leave the document out, and the result is incomplete with `source_unavailable`
+
+#### Scenario: Document without a source revision
+- **WHEN** a document was stored without a content hash
+- **THEN** its card is not read and the result is incomplete with `source_unavailable`, as in the table tools
+
 #### Scenario: Access revoked between two calls
 - **WHEN** a document's access list drops the caller after `describe_library`
 - **THEN** `list_documents` does not return it
@@ -116,7 +124,7 @@ Every document that a delivered `list_documents` page shows SHALL be checked whe
 - **THEN** the answer is delivered
 
 ### Requirement: Bounded card reads
-Name, title and summary SHALL be cut to 300 characters each and a kind to 80, with a mark where text was cut. Each call SHALL keep the deadline and output limits of the agent. A malformed card SHALL count as a missing card and SHALL NOT fail the call.
+Name, title and summary SHALL be cut to 300 characters each and a kind to 80, with a mark where text was cut. A document that does not fit into a result alone SHALL be shown with shorter texts. Each call SHALL keep the deadline and output limits of the agent. A malformed card SHALL count as a missing card and SHALL NOT fail the call.
 
 #### Scenario: Malformed card
 - **WHEN** the stored card of one document is not an object

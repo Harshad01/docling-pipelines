@@ -58,7 +58,7 @@ The check ends with the run. A finished result can be fetched for up to 15 minut
 - The card read of `describe_library` gets a part of the call's time, so the counts can still be returned when it runs out. This holds while the tool can still answer. A call that is stopped from outside loses its whole result, counts included.
 - The tool sizes a page by its serialized length first and by 20 documents second, so the agent loop normally has nothing to cut. The next offset is part of the last item. If the loop still cuts the page, the offset is cut too and the result is incomplete, so no document is skipped unnoticed.
 - With 10,000 documents in a database file, the cards were read in 0.2 seconds, and in 0.7 seconds with four runs at the same time. Batches of 100 took 2.5 seconds and did not finish in time with two runs. The limit of a call is 5 seconds.
-- The kinds of all sets share half of the result limit, so a library with many sets lists fewer than 20 kinds per set. What follows the sets in the overview, such as the graphs, is then not cut.
+- The kinds of all sets share half of the room that the other fields leave, so a library with many sets lists fewer than 20 kinds per set. What follows the sets in the overview, such as the graphs, is then not cut.
 
 ## Risks / Trade-offs
 

@@ -24,9 +24,14 @@ MAX_PAGE_DOCUMENTS = 20
 MAX_KINDS = 20
 MAX_KIND_CHARS = 80
 MAX_TEXT_CHARS = 300
+# For a document that does not fit with longer texts. One character can take 12 in the result.
+_SHORT_TEXT_CHARS = 40
 # Room for the summary item, the notes, the next offset and the result envelope.
 _RESERVED_CHARS = 700
+# Room for the names and numbers of the kind fields of one set.
+_KIND_FIELDS_CHARS = 80
 _UNKNOWN_KINDS = {"kinds": None, "kinds_left_out": None, "documents_without_kind": None}
+_CUT_MARK = "…"
 
 type _ListedCard = tuple[LibraryDocument, DocumentCard]
 
@@ -40,12 +45,17 @@ class LibraryCards:
         self._max_result_chars = max_result_chars
 
     def describe_sets(
-        self, *, population: LibraryPopulation, deadline: CallDeadline
+        self, *, population: LibraryPopulation, used_chars: int, deadline: CallDeadline
     ) -> tuple[dict[str, Mapping[str, Any]], tuple[ReasonCode, ...]]:
-        """The kinds of documents in each set, and the reasons some are missing."""
-        # Slow cards must leave time to return the document counts, and long kinds must leave room for what follows.
+        """The kinds of documents in each set, and the reasons some are missing.
+
+        ``used_chars`` is the size of the result without kinds. Kinds take at most half of the time and of the
+        room that are left, so that the counts still arrive and the graphs listed after the sets are not cut.
+        """
         card_deadline = CallDeadline.start(remaining_seconds=deadline.remaining() / 2)
-        chars_per_set = self._max_result_chars // 2 // max(len(population.set_counts), 1)
+        set_count = max(len(population.set_counts), 1)
+        free_chars = self._max_result_chars - used_chars - _KIND_FIELDS_CHARS * set_count
+        chars_per_set = free_chars // 2 // set_count
         documents_by_set = self._by_set(documents=population.memberships)
         overview: dict[str, Mapping[str, Any]] = {}
         reasons: list[ReasonCode] = []
@@ -129,24 +139,31 @@ class LibraryCards:
                 deadline=deadline,
             )
         except SourceReadError:
-            return None, ("deadline",) if deadline.expired() else ("unavailable",)
+            cards = None
+        if deadline.expired():
+            return None, ("deadline",)
+        if cards is None:
+            return None, ("unavailable",)
         found = [(document, card) for document, card in zip(documents, cards, strict=True) if card is not None]
         return found, () if len(found) == len(documents) else ("source_unavailable",)
 
     def _page(self, *, matches: Sequence[_ListedCard]) -> list[dict[str, Any]]:
         """The first matches that fit into one result, and at least one, so that following the offsets ends."""
-        items = [
-            {
-                "document_id": card.document_id,
-                "document_set_id": document.set_id,
-                "document_name": self._cut(text=card.document_name, max_chars=MAX_TEXT_CHARS),
-                "kind": self._cut(text=card.kind, max_chars=MAX_KIND_CHARS),
-                "title": self._cut(text=card.title, max_chars=MAX_TEXT_CHARS),
-                "summary": self._cut(text=card.summary, max_chars=MAX_TEXT_CHARS),
-            }
-            for document, card in matches
-        ]
-        return self._that_fit(items=items, max_chars=self._max_result_chars - _RESERVED_CHARS) or items[:1]
+        items = [self._item(match=match, max_chars=MAX_TEXT_CHARS) for match in matches]
+        fitting = self._that_fit(items=items, max_chars=self._max_result_chars - _RESERVED_CHARS)
+        return fitting or [self._item(match=match, max_chars=_SHORT_TEXT_CHARS) for match in matches[:1]]
+
+    @staticmethod
+    def _item(*, match: _ListedCard, max_chars: int) -> dict[str, Any]:
+        document, card = match
+        return {
+            "document_id": card.document_id,
+            "document_set_id": document.set_id,
+            "document_name": LibraryCards._cut(text=card.document_name, max_chars=max_chars),
+            "kind": LibraryCards._cut(text=card.kind, max_chars=min(max_chars, MAX_KIND_CHARS)),
+            "title": LibraryCards._cut(text=card.title, max_chars=max_chars),
+            "summary": LibraryCards._cut(text=card.summary, max_chars=max_chars),
+        }
 
     @staticmethod
     def _by_set(*, documents: Iterable[LibraryDocument]) -> dict[str, list[LibraryDocument]]:
@@ -161,7 +178,7 @@ class LibraryCards:
         spellings_by_kind: dict[str, Counter[str]] = {}
         for card in cards:
             if card.kind is not None:
-                spellings_by_kind.setdefault(LibraryCards._kind_key(kind=card.kind), Counter())[card.kind] += 1
+                spellings_by_kind.setdefault(normalized_name(name=card.kind), Counter())[card.kind] += 1
         kinds = []
         for _, spellings in sorted(spellings_by_kind.items(), key=lambda item: (-item[1].total(), item[0])):
             shown = min(spellings, key=lambda spelling: (-spellings[spelling], spelling))
@@ -181,17 +198,19 @@ class LibraryCards:
     @staticmethod
     def _matches(*, card: DocumentCard, kind: str | None, words: str) -> bool:
         """Whether the card has this kind, and every word occurs in its texts."""
-        if kind is not None:
-            if card.kind is None or LibraryCards._kind_key(kind=card.kind) != LibraryCards._kind_key(kind=kind):
-                return False
+        if kind is not None and not LibraryCards._is_kind(card_kind=card.kind or "", wanted=kind):
+            return False
         texts = (card.document_name, card.kind, card.title, card.summary)
         card_text = LibraryCards._folded(text="\n".join(text for text in texts if text))
         return all(word in card_text for word in LibraryCards._folded(text=words).split())
 
     @staticmethod
-    def _kind_key(*, kind: str) -> str:
-        """The same for kinds that differ in case or white space, and for a long kind and its cut form."""
-        return normalized_name(name=LibraryCards._cut(text=kind, max_chars=MAX_KIND_CHARS) or "")
+    def _is_kind(*, card_kind: str, wanted: str) -> bool:
+        """Compare without case and white space. A kind that was shown cut finds every kind that starts like it."""
+        name, wanted_name = normalized_name(name=card_kind), normalized_name(name=wanted)
+        if wanted_name.endswith(_CUT_MARK):
+            return name.startswith(wanted_name.removesuffix(_CUT_MARK))
+        return name == wanted_name
 
     @staticmethod
     def _folded(*, text: str) -> str:
@@ -202,7 +221,7 @@ class LibraryCards:
     def _cut(*, text: str | None, max_chars: int) -> str | None:
         if text is None or len(text) <= max_chars:
             return text
-        return f"{text[: max_chars - 1]}…"
+        return text[: max_chars - 1] + _CUT_MARK
 
     @staticmethod
     def _that_fit(*, items: list[dict[str, Any]], max_chars: int) -> list[dict[str, Any]]:

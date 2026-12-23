@@ -5,7 +5,6 @@
 
 from __future__ import annotations
 
-import json
 from typing import Any
 
 import pytest
@@ -26,7 +25,7 @@ def overview(store: FakeTableStore, *, resolver: FakeResolver | None = None, **l
     tables = library(store=store, resolver=resolver)
     deadline = CallDeadline.start()
     return library_cards(store=store, tables=tables, **limits).describe_sets(
-        population=tables.population(deadline=deadline), deadline=deadline
+        population=tables.population(deadline=deadline), used_chars=0, deadline=deadline
     )
 
 
@@ -79,19 +78,6 @@ class TestOverview:
         assert [item["kind"] for item in kinds["set-1"]["kinds"]] == [f"kind {index:02}" for index in range(20)]
         assert kinds["set-1"]["kinds_left_out"] == 3
 
-    def test_many_sets_with_many_kinds_leave_room_for_the_rest_of_the_result(self):
-        store = FakeTableStore()
-        sets = [f"set-{index}" for index in range(10)]
-        for set_id in sets:
-            for index in range(20):
-                store.put(f"{set_id}-{index}", set_id=set_id, card={"kind": f"{index:02} {'x' * 70}"})
-
-        kinds, reasons = overview(store, resolver=FakeResolver(*(derivative(set_id=key) for key in sets)))
-
-        assert reasons == ()
-        assert len(json.dumps(kinds)) < 6_000
-        assert all(len(item["kinds"]) + item["kinds_left_out"] == 20 and item["kinds"] for item in kinds.values())
-
     def test_each_set_is_counted_from_its_own_cards_also_for_a_document_with_two_revisions(self):
         store = FakeTableStore()
         store.put("d1", set_id="set-1", revision="h1", card={"kind": "Draft"})
@@ -126,11 +112,26 @@ class TestOverview:
         tables, deadline = library(store=store), CallDeadline.start(remaining_seconds=4)
 
         kinds, reasons = library_cards(store=store, tables=tables).describe_sets(
-            population=tables.population(deadline=deadline), deadline=deadline
+            population=tables.population(deadline=deadline), used_chars=0, deadline=deadline
         )
 
         assert (kinds["set-1"]["kinds"], reasons) == (None, ("deadline",))
         assert given[0] <= 2 and not deadline.expired()
+
+    def test_cards_that_arrive_after_their_time_are_not_counted(self, monkeypatch):
+        store = store_with(1, kind="Lease")
+        read = store.read_cards
+
+        def finish_late(**arguments):
+            cards = read(**arguments)
+            expire_now(deadline=arguments["deadline"])
+            return cards
+
+        monkeypatch.setattr(store, "read_cards", finish_late)
+
+        kinds, reasons = overview(store)
+
+        assert (kinds["set-1"]["kinds"], reasons) == (None, ("deadline",))
 
     def test_an_unreadable_document_makes_the_kinds_incomplete(self):
         store = store_with(2, kind="Lease")
@@ -182,6 +183,27 @@ class TestPages:
         assert 0 < len(ids(page)) < 20
         assert page.items[-1] == {"next_offset": len(ids(page))}
 
+    def test_small_pages_return_every_document_once(self):
+        store = store_with(30, title="t" * 200)
+        seen: list[str] = []
+        offset: int | None = 0
+        while offset is not None:
+            page = listed(store, offset=offset, max_result_chars=2_000)
+            seen += ids(page)
+            offset = page.items[-1]["next_offset"]
+
+        assert seen == [f"d{index:03}" for index in range(30)]
+
+    def test_a_document_that_is_too_long_for_a_page_is_shown_with_shorter_texts(self):
+        long_text = "\N{GRINNING FACE}" * 400
+        store = store_with(2, kind=long_text, title=long_text, summary=long_text)
+
+        page = listed(store)
+
+        assert len(ToolOutcome(items=page.items, notes=page.notes).to_json()) <= 8_000
+        assert ids(page) == ["d000"]
+        assert (len(page.items[1]["title"]), page.items[-1]) == (40, {"next_offset": 1})
+
     def test_an_offset_after_the_end_gives_an_empty_last_page(self):
         assert listed(store_with(2), offset=5).items == (
             {"documents_total": 2, "offset": 5},
@@ -229,7 +251,16 @@ class TestMatching:
         assert (len(shown), shown[-1]) == (80, "…")
         assert document["kind"] == shown
         assert (len(document["title"]), document["title"][-1]) == (300, "…")
-        assert ids(listed(store, kind="k" * 100)) == ["d000"]
+
+    def test_long_kinds_that_start_alike_stay_two_kinds(self):
+        store = FakeTableStore()
+        store.put("a", card={"kind": "k" * 90 + " one"})
+        store.put("b", card={"kind": "k" * 90 + " two"})
+
+        kinds, _ = overview(store)
+
+        assert [item["documents"] for item in kinds["set-1"]["kinds"]] == [1, 1]
+        assert ids(listed(store, kind="k" * 90 + " one")) == ["a"]
 
 
 class TestAccess:
