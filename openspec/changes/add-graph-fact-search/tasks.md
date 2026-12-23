@@ -22,5 +22,5 @@
 
 - [x] 4.1 [backend] (1 h) Run the unit and integration tests of graph, retrieval and the agent route
 - [x] 4.2 [backend] (1 h) Measure a search over 100,000 facts in both stores
-- [ ] 4.3 [backend] (2 h) Compare the agent before and after on the same graph, questions, model and limits, with separate numbers for multi-document and simple questions. Multi-document answers must improve and simple ones must not get worse
-- [ ] 4.4 [backend] (1 h) Run `openspec validate add-graph-fact-search --strict` and pre-commit on the changed range
+- [x] 4.3 [backend] (2 h) Compare the agent before and after on the same graph, questions, model and limits, with separate numbers for multi-document and simple questions. Multi-document answers must improve and simple ones must not get worse
+- [x] 4.4 [backend] (1 h) Run `openspec validate add-graph-fact-search --strict` and pre-commit on the changed range

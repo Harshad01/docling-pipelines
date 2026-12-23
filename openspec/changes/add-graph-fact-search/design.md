@@ -70,9 +70,27 @@ A fact carries statement, predicate, roles, literals, time and quotes. It leaves
 
 OpenSearch stores the ID as analyzed text with a `keyword` field in indexes made by the pipeline, and as `keyword` in others. The adapter asks the index which of the two it has and filters on that field, because OpenSearch rejects a filter on a missing field inside a vector search. Filtering on the analyzed text would let passages of `report-1-annex` take the places of `report-1`. The adapter drops hits whose ID is not exactly the requested one. Milvus gets the ID as a quoted value in its filter expression. Both filters are applied inside the search, together with the access filter.
 
+## Measured result
+
+The same agent, model, graph, questions and limits, once without and once with this change. A model compared each answer with the expected one.
+
+| Questions | Right | Wrong | No answer |
+|---|---|---|---|
+| 24 about one document, before | 12 | 11 | 1 |
+| 24 about one document, after | 18 | 4 | 2 |
+| 16 across several documents, before | 1 | 6 | 9 |
+| 16 across several documents, after | 3 | 6 | 7 |
+
+The time per question stayed the same. The gain has two parts that were not measured apart: the document filter and the facts. The sample is small, so it shows the direction and not an exact rate.
+
+Most questions across documents still fail. All three right answers come from the seven that follow one reference from an invoice to its contract. Nine of the 16 ask for the highest unpaid total of two vendors, and a search that returns the best matches cannot add up all invoices. Such questions need a query over all rows.
+
+A higher limit for the total text of a request (60,000 instead of 30,000 characters) was tried on 24 of these questions and gave no more right answers, so the default stays.
+
 ## Risks / Trade-offs
 
 - **The words of the question differ from the words of the fact.** The passages cover this. The agent can also search again with other words.
 - **A pattern search reads every visible fact.** Measured with 100,000 facts and a query of 16 words, of which most occur in nearly every fact: 0.6 seconds in DuckDB and 2.0 to 2.5 seconds in a small Neo4j. A search may get only half of the five seconds of a call, so this is the practical limit for Neo4j. Past that size a full-text index is the next step. When the time runs out, the passages are still returned.
+- **An index with the ID only as analyzed text.** The pipeline makes no such index. A search for one document finds nothing there when the ID has several parts.
 - **Facts take a quarter of the result.** In the measurement, 6,000 characters of passages found as much as 8,000.
 - **A wrong fact is now shown more often.** It always comes with its quote, and `improve-kg-extraction-quality` lowers the number of wrong facts.
