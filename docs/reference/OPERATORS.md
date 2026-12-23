@@ -759,7 +759,7 @@ The ExtractOperator uses hexagonal architecture (ports and adapters pattern) wit
 | `entities_column`      | string  |       No | `entities`         | Upstream entities, used as hints only; a missing column means no hints                            |
 | `document_type_column` | string  |       No | `document_type`    | Classified document type; a missing column or null value means open extraction                    |
 | `context_chars`        | integer |       No | `300`              | Characters of the previous chunk shown as context, at least `0`; context is never quotable        |
-| `max_output_tokens`    | integer |       No | `2048`             | Output token limit of every call, above `0`                                                       |
+| `max_output_tokens`    | integer |       No | `2048`             | Output token limit of every call, above `0`; use `8192` or more when the model allows it          |
 | `temperature`          | number  |       No | `0`                | Sampling temperature from `0` to `1`                                                              |
 | `batch_chars`          | integer |       No | `8000`             | Target characters of chunk text per extraction call; a longer chunk is sent alone and never cut   |
 

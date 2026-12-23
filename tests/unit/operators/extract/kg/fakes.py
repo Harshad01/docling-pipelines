@@ -10,6 +10,7 @@ from typing import Any
 
 from docpipe.core.ports.document_class_provider import DocumentClassProvider
 from docpipe.core.ports.llm_inference_port import LLMInferencePort
+from tests.unit.operators.extract.kg.notation import as_json
 
 _KINDS = {
     "You extract facts": "extraction",
@@ -29,7 +30,10 @@ class Call:
 
 
 class ScriptedPort(LLMInferencePort):
-    """Answers each call with the handler of its kind, and records it. A kind without a handler is a test error."""
+    """Answers each call with the handler of its kind, and records it. A kind without a handler is a test error.
+
+    Handlers write their answers in the notation of `notation.py`.
+    """
 
     def __init__(self, **handlers: Callable[[str], str]) -> None:
         self._handlers = handlers
@@ -42,7 +46,7 @@ class ScriptedPort(LLMInferencePort):
         if kind not in self._handlers:
             msg = f"Unexpected {kind} call"
             raise AssertionError(msg)
-        return self._handlers[kind](user)
+        return as_json(kind=kind, notation=self._handlers[kind](user))
 
     def generate(self, *, prompt: str, **kwargs: Any) -> str:
         raise AssertionError("The operator only chats")

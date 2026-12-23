@@ -169,7 +169,7 @@ class TestMetadata:
         assert report["sources"] == {"open_llm": 3}
         assert (report["chunks_extracted"], report["chunks_empty"], report["chunks_failed"]) == (1, 1, 0)
         assert set(report["timings_seconds"]) >= {"extraction", "admission", "assembly", "card"}
-        assert report["prompt_versions"]["open_extraction"] == "v1"
+        assert report["prompt_versions"]["open_extraction"] == "v2"
 
     def test_sampling_settings_reach_every_call(self):
         port = lease_port()
@@ -177,6 +177,47 @@ class TestMetadata:
         run(make_operator(port, temperature=0.2, max_output_tokens=777), lease_row())
 
         assert {(call.settings["temperature"], call.settings["max_tokens"]) for call in port.calls} == {(0.2, 777)}
+
+    def test_every_call_asks_for_the_schema_of_its_step(self):
+        row = recorded_row(name="invoice.pdf")
+        port = lease_port(extraction=none_for_every_chunk, admission=keep_every_name, table_shape=headed_tables)
+
+        run(make_operator(port), row)
+
+        sent = {call.kind: call.settings["response_format"]["json_schema"]["name"] for call in port.calls}
+        assert sent == {"table_shape": "table_shapes", "extraction": "extraction", "card": "document_card"} | (
+            {"admission": "admission"} if port.of_kind("admission") else {}
+        )
+
+    def test_a_fact_with_a_nameless_participant_is_never_accepted(self):
+        answer = 'FACT|f1|4|leases|Unit 12 is leased.|"The Lessor leases Unit 12 to the Lessee"\nROLE|f1|lessor|\nNONE|5\nEND\n'
+
+        rows, metadata = run(make_operator(lease_port(extraction=lambda user: answer)), lease_row())
+
+        assert "role_reference_malformed" in rows[0]["kg_facts"][0]["flag_reasons"]
+        assert metadata["kg_extraction"]["entries_left_out"] == 1
+
+    def test_only_the_chunk_that_the_answer_leaves_out_is_asked_again(self):
+        answers = iter(["NONE|4\nEND\n", "NONE|5\nEND\n"])
+        port = lease_port(extraction=lambda user: next(answers))
+
+        rows, _ = run(make_operator(port), lease_row())
+
+        first, second = (call.user for call in port.of_kind("extraction"))
+        assert "<<CHUNK 4>>" in first and "<<CHUNK 5>>" in first
+        assert "<<CHUNK 4>>" not in second and "<<CHUNK 5>>" in second
+        assert [chunk["status"] for chunk in rows[0]["kg_chunk_status"]] == ["empty", "empty"]
+
+    def test_an_incomplete_entry_is_counted_and_the_others_are_kept(self):
+        answer = (
+            'FACT|f1|4|rent|Unit 12 costs EUR 1,200.|"Unit 12 to the Lessee for EUR 1,200"\n'
+            'FACT|f2|4|rent|The rent is due.|""\nNONE|5\nEND\n'
+        )
+
+        rows, metadata = run(make_operator(lease_port(extraction=lambda user: answer)), lease_row())
+
+        assert len(rows[0]["kg_facts"]) == 1
+        assert metadata["kg_extraction"]["entries_left_out"] == 1
 
 
 class TestRoles:
@@ -359,6 +400,15 @@ class TestAliases:
         assert [alias["flag_reasons"] for alias in aliases] == [["alias_conflict"], ["alias_conflict"]]
         assert [alias["disposition"] for alias in aliases] == ["flagged", "flagged"]
         assert metadata["kg_extraction"]["alias_conflicts"] == 2
+
+    def test_an_alias_of_a_thing_the_answer_does_not_list_is_kept_and_flagged(self):
+        answer = 'ALIAS|e1|4|Lessor|Acme Corp|"Acme Corp ("Lessor")"\nNONE|4\nNONE|5\nEND\n'
+        port = lease_port(extraction=lambda user: answer, admission=decide_names(Lessor="DROP|label"))
+
+        rows, _ = run(make_operator(port), lease_row())
+
+        (alias,) = rows[0]["kg_aliases"]
+        assert (alias["entity_id"], alias["flag_reasons"]) == (None, ["alias_unproved"])
 
     def test_an_alias_whose_quote_lacks_the_full_name_is_flagged(self):
         answer = (
@@ -655,6 +705,23 @@ class TestHomonyms:
         rows, _ = run(make_operator(port, batch_chars=1), row)
 
         assert len(rows[0]["kg_entities"]) == 1
+
+    def test_a_name_that_stands_for_two_people_in_one_answer_is_not_linked_by_guess(self):
+        row = lease_row()
+        row["chunked_content"][0]["chunk"] = "Alex Lee (tenant) pays."
+        row["chunked_content"][1]["chunk"] = "Alex Lee (guarantor) signs."
+        answer = (
+            'ENTITY|e1|4|Alex Lee|person|"Alex Lee (tenant) pays."\n'
+            'ENTITY|e2|5|Alex Lee|person|"Alex Lee (guarantor) signs."\n'
+            'FACT|f1|4|pays|Alex Lee pays.|"Alex Lee (tenant) pays."\nROLE|f1|payer|e1\nNONE|5\nEND\n'
+        )
+        port = lease_port(extraction=lambda user: answer, admission=keep_every_name)
+
+        rows, _ = run(make_operator(port), row)
+
+        (fact,) = rows[0]["kg_facts"]
+        assert len(rows[0]["kg_entities"]) == 2
+        assert (fact["disposition"], fact["roles"], fact["flag_reasons"]) == ("flagged", [], ["unresolved_role"])
 
 
 class TestPartyRoles:

@@ -10,11 +10,12 @@ selected only when its fact passed every date check in code.
 from dataclasses import dataclass, field
 from typing import Any
 
+from docpipe.core.operators.extract.kg.application.answer_json import ResponseError
 from docpipe.core.operators.extract.kg.application.answer_parsers import parse_card
+from docpipe.core.operators.extract.kg.application.answer_schemas import CARD_FORMAT
 from docpipe.core.operators.extract.kg.application.facts import FinalFact
 from docpipe.core.operators.extract.kg.application.model_calls import AskModel
 from docpipe.core.operators.extract.kg.application.prompts import CARD_ITEM_LIMIT, load_prompt, render_card_message
-from docpipe.core.operators.extract.kg.application.response_parser import ResponseError
 
 
 @dataclass
@@ -43,7 +44,9 @@ def build_card(
     try:
         answer = parse_card(
             text=ask(
-                system=load_prompt(name="card"), user=render_card_message(document_type=document_type, lines=lines)
+                system=load_prompt(name="card"),
+                user=render_card_message(document_type=document_type, lines=lines),
+                answer_format=CARD_FORMAT,
             )
         )
     except Exception as error:  # a failed card never discards the extraction

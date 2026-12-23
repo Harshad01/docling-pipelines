@@ -7,12 +7,13 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from itertools import batched
 
-from docpipe.core.operators.extract.kg.application.answer_parsers import (
+from docpipe.core.operators.extract.kg.application.answer_json import ResponseError
+from docpipe.core.operators.extract.kg.application.answer_parsers import ShapeVerdict, parse_table_shapes
+from docpipe.core.operators.extract.kg.application.answer_schemas import (
     SHAPE_CONTINUES,
     SHAPE_HEADED,
     SHAPE_UNCERTAIN,
-    ShapeVerdict,
-    parse_table_shapes,
+    TABLE_SHAPE_FORMAT,
 )
 from docpipe.core.operators.extract.kg.application.document_structure import TableInfo
 from docpipe.core.operators.extract.kg.application.model_calls import AskModel
@@ -24,7 +25,6 @@ from docpipe.core.operators.extract.kg.application.prompts import (
     load_prompt,
     render_shape_message,
 )
-from docpipe.core.operators.extract.kg.application.response_parser import ResponseError
 
 
 @dataclass
@@ -45,7 +45,7 @@ def classify_tables(*, tables: Sequence[TableInfo], ask: AskModel) -> TableShape
 
     Args:
         tables: The distinct tables of the document in document order.
-        ask: Sends a system and user message and returns the answer text.
+        ask: Sends a system and user message with the wanted answer format and returns the answer text.
     """
     shapes = TableShapes()
     system = load_prompt(name="table_shape")
@@ -54,9 +54,8 @@ def classify_tables(*, tables: Sequence[TableInfo], ask: AskModel) -> TableShape
         previews = [_preview(table_id=table_id, table=table) for table_id, table in ids.items()]
         shapes.calls += 1
         try:
-            verdicts, problems = parse_table_shapes(
-                text=ask(system=system, user=render_shape_message(tables=previews)), table_ids=list(ids)
-            )
+            answer = ask(system=system, user=render_shape_message(tables=previews), answer_format=TABLE_SHAPE_FORMAT)
+            verdicts, problems = parse_table_shapes(text=answer, table_ids=list(ids))
         except Exception as error:  # any failed call only makes its own tables uncertain
             shapes.warnings.append(f"table shape check failed for {len(ids)} tables: {_reason(error=error)}")
             shapes.verdicts.update(dict.fromkeys((table.ref for table in ids.values()), SHAPE_UNCERTAIN))

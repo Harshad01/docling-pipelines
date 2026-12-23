@@ -1,52 +1,31 @@
 # SPDX-FileCopyrightText: The Docling-pipeline Contributors
 # SPDX-License-Identifier: MIT
 
-"""Parsers of the four model answers: extraction, admission, table shape and document card."""
+"""Parsers of the four model answers: extraction, admission, table shape and document card.
+
+The parsers do not rely on the schema, because some providers cannot enforce it.
+"""
 
 from collections.abc import Collection
 from dataclasses import dataclass, field
+from typing import Any
 
-from docpipe.core.operators.extract.kg.application.response_parser import (
-    Record,
-    RecordSpec,
+from docpipe.core.operators.extract.kg.application.answer_json import (
     ResponseError,
-    split_records,
-    to_int,
-    unquote,
+    entries_of,
+    read_entries,
+    read_object,
+    text_of,
 )
+from docpipe.core.operators.extract.kg.application.answer_schemas import DROP_REASONS, SHAPE_CONTINUES, SHAPES
 from docpipe.core.operators.graph.domain.identity import normalize_name
 
-DROP_REASONS = ("label", "value", "blank", "reference")
-SHAPE_HEADED = "headed"
-SHAPE_LABEL_VALUE = "label_value"
-SHAPE_CONTINUES = "continues"
-SHAPE_UNCERTAIN = "uncertain"
-_SHAPES = (SHAPE_HEADED, SHAPE_LABEL_VALUE, SHAPE_CONTINUES, SHAPE_UNCERTAIN)
-
-_EXTRACTION_SPECS = {
-    "ENTITY": RecordSpec(count=5, optional=frozenset({3})),
-    "ALIAS": RecordSpec(count=5),
-    "PARTY": RecordSpec(count=4),
-    "FACT": RecordSpec(count=5),
-    "ROLE": RecordSpec(count=3),
-    "DETAIL": RecordSpec(count=3),
-    "TIME": RecordSpec(count=2),
-    "NONE": RecordSpec(count=1),
-}
-_ADMISSION_SPECS = {"KEEP": RecordSpec(count=2, optional=frozenset({1}), min_count=1), "DROP": RecordSpec(count=2)}
-_SHAPE_SPECS = {"SHAPE": RecordSpec(count=3, optional=frozenset({2}), min_count=2)}
-_CARD_SPECS = {
-    "KIND": RecordSpec(count=1),
-    "TITLE": RecordSpec(count=1),
-    "SUMMARY": RecordSpec(count=1),
-    "PARTY": RecordSpec(count=1),
-    "DATE": RecordSpec(count=1),
-}
+_UNNAMED_ROLE = "participant"
 
 
 @dataclass(frozen=True)
 class ParsedEntity:
-    """An ENTITY line."""
+    """A named thing. `ref` is its normalized name, which facts, parties and aliases of the same answer point to."""
 
     ref: str
     chunk: int
@@ -57,7 +36,7 @@ class ParsedEntity:
 
 @dataclass(frozen=True)
 class ParsedAlias:
-    """An ALIAS line."""
+    """A short name the text defines."""
 
     ref: str
     chunk: int
@@ -68,7 +47,7 @@ class ParsedAlias:
 
 @dataclass(frozen=True)
 class ParsedParty:
-    """A PARTY line."""
+    """The role a named thing has in the document."""
 
     ref: str
     chunk: int
@@ -76,23 +55,26 @@ class ParsedParty:
     quote: str
 
 
-@dataclass
+@dataclass(frozen=True)
 class ParsedFact:
-    """A FACT line with the ROLE, DETAIL and TIME lines that belong to it."""
+    """A fact with its participants as (role, ref) and its values as (key, value). An empty ref names nothing."""
 
-    ref: str
     chunk: int
     predicate: str
     statement: str
     quote: str
-    roles: list[tuple[str, str]] = field(default_factory=list)
-    details: list[tuple[str, str]] = field(default_factory=list)
-    time: str | None = None
+    roles: list[tuple[str, str]]
+    details: list[tuple[str, str]]
+    time: str | None
 
 
 @dataclass
 class ParsedExtraction:
-    """The lines of one extraction answer. `unanswered` lists chunks the answer left malformed for that chunk."""
+    """The entries of one extraction answer.
+
+    `none_chunks` were answered without facts, `unanswered` are missing or hold only unusable facts, and `left_out`
+    counts the entries that lacked a required field or belong to no chunk of the call.
+    """
 
     entities: list[ParsedEntity] = field(default_factory=list)
     aliases: list[ParsedAlias] = field(default_factory=list)
@@ -100,80 +82,91 @@ class ParsedExtraction:
     facts: list[ParsedFact] = field(default_factory=list)
     none_chunks: set[int] = field(default_factory=set)
     unanswered: set[int] = field(default_factory=set)
+    left_out: int = 0
 
 
 def parse_extraction(*, text: str, chunks: Collection[int]) -> ParsedExtraction:
-    """Parse an extraction answer for the chunks of one call.
+    """Parse an extraction answer for the chunks of one call. An unusable entry is left out on its own.
 
     Raises:
         ResponseError: When the answer as a whole is malformed.
     """
-    records = split_records(text=text, specs=_EXTRACTION_SPECS)
     parsed = ParsedExtraction()
-    facts: dict[str, ParsedFact] = {}
-    entity_names: dict[str, str] = {}
-    for record in records:
-        _add_record(record=record, parsed=parsed, facts=facts, entity_names=entity_names, chunks=chunks)
-    covered = {fact.chunk for fact in parsed.facts}
-    for chunk in chunks:
-        if (chunk in covered) == (chunk in parsed.none_chunks):
-            parsed.unanswered.add(chunk)
+    proposed_facts: set[int] = set()
+    for entry in read_entries(text=text, key="chunks"):
+        chunk = _chunk_number(entry=entry)
+        if chunk is None or chunk not in chunks or not isinstance(entry.get("facts"), list):
+            parsed.left_out += 1
+            continue
+        _add_names(entry=entry, chunk=chunk, parsed=parsed)
+        _add_facts(entry=entry, chunk=chunk, parsed=parsed)
+        parsed.none_chunks.add(chunk)
+        if entry["facts"]:
+            proposed_facts.add(chunk)
+    parsed.none_chunks -= proposed_facts
+    parsed.unanswered = set(chunks) - parsed.none_chunks - {fact.chunk for fact in parsed.facts}
     return parsed
 
 
-def _add_record(
-    *,
-    record: Record,
-    parsed: ParsedExtraction,
-    facts: dict[str, ParsedFact],
-    entity_names: dict[str, str],
-    chunks: Collection[int],
-) -> None:
-    """Add one extraction record, checking the references it makes to the rest of the answer."""
-    fields = record.fields
-    if record.tag in ("ENTITY", "ALIAS", "PARTY", "FACT", "NONE"):
-        chunk = to_int(fields[1] if record.tag != "NONE" else fields[0])
-        if chunk not in chunks:
-            msg = "Answer names a chunk that was not in the call"
-            raise ResponseError(msg)
-    if record.tag == "ENTITY":
-        known = entity_names.setdefault(fields[0], normalize_name(fields[2]))
-        if known != normalize_name(fields[2]):
-            msg = "Answer gives one entity id two different names"
-            raise ResponseError(msg)
-        parsed.entities.append(ParsedEntity(fields[0], chunk, fields[2], fields[3] or None, unquote(fields[4])))
-    elif record.tag == "ALIAS":
-        parsed.aliases.append(ParsedAlias(fields[0], chunk, fields[2], fields[3], unquote(fields[4])))
-    elif record.tag == "PARTY":
-        parsed.parties.append(ParsedParty(fields[0], chunk, fields[2], unquote(fields[3])))
-    elif record.tag == "FACT":
-        if fields[0] in facts:
-            msg = "Answer repeats a fact id"
-            raise ResponseError(msg)
-        fact = ParsedFact(fields[0], chunk, fields[2], fields[3], unquote(fields[4]))
-        facts[fields[0]] = fact
-        parsed.facts.append(fact)
-    elif record.tag == "NONE":
-        parsed.none_chunks.add(chunk)
-    else:
-        _add_fact_detail(record=record, facts=facts)
+def _chunk_number(*, entry: dict[str, Any]) -> int | None:
+    """Return the chunk number of an entry, also when a model wrote it as text."""
+    number = text_of(entry=entry, key="chunk")
+    return int(number) if number.isdecimal() else None
 
 
-def _add_fact_detail(*, record: Record, facts: dict[str, ParsedFact]) -> None:
-    """Attach a ROLE, DETAIL or TIME line to its fact. The fact line may come after it, so unresolved ids wait."""
-    fact = facts.get(record.fields[0])
-    if fact is None:
-        msg = "Answer has a detail line for a fact that is not declared before it"
-        raise ResponseError(msg)
-    if record.tag == "ROLE":
-        fact.roles.append((record.fields[1], record.fields[2]))
-    elif record.tag == "DETAIL":
-        fact.details.append((record.fields[1], record.fields[2]))
-    elif fact.time is not None:
-        msg = "Answer gives a fact two TIME lines"
-        raise ResponseError(msg)
-    else:
-        fact.time = record.fields[1]
+def _add_names(*, entry: dict[str, Any], chunk: int, parsed: ParsedExtraction) -> None:
+    """Add the named things, aliases and parties of one chunk."""
+    for item in entries_of(entry=entry, key="entities"):
+        name, quote = text_of(entry=item, key="name"), text_of(entry=item, key="quote")
+        if name and quote:
+            entity_type = text_of(entry=item, key="type") or None
+            parsed.entities.append(ParsedEntity(normalize_name(name), chunk, name, entity_type, quote))
+        else:
+            parsed.left_out += 1
+    for item in entries_of(entry=entry, key="aliases"):
+        short_name, full_name, quote = (text_of(entry=item, key=key) for key in ("short_name", "full_name", "quote"))
+        if short_name and full_name and quote:
+            parsed.aliases.append(ParsedAlias(normalize_name(full_name), chunk, short_name, full_name, quote))
+        else:
+            parsed.left_out += 1
+    for item in entries_of(entry=entry, key="parties"):
+        name, role, quote = (text_of(entry=item, key=key) for key in ("name", "role", "quote"))
+        if name and role and quote:
+            parsed.parties.append(ParsedParty(normalize_name(name), chunk, role, quote))
+        else:
+            parsed.left_out += 1
+
+
+def _add_facts(*, entry: dict[str, Any], chunk: int, parsed: ParsedExtraction) -> None:
+    """Add the facts of one chunk."""
+    for item in entries_of(entry=entry, key="facts"):
+        predicate, statement, quote = (text_of(entry=item, key=key) for key in ("predicate", "statement", "quote"))
+        if not (predicate and statement and quote):
+            parsed.left_out += 1
+            continue
+        participants = _pairs(entry=item, key="participants", first="role", second="name")
+        values = _pairs(entry=item, key="values", first="key", second="value")
+        details = [(name, value) for name, value in values if name and value]
+        parsed.left_out += len(values) - len(details) + sum(not name for _, name in participants)
+        parsed.facts.append(
+            ParsedFact(
+                chunk=chunk,
+                predicate=predicate,
+                statement=statement,
+                quote=quote,
+                # A participant without a name keeps its place with an empty reference, so the fact is flagged for it.
+                roles=[(role or _UNNAMED_ROLE, normalize_name(name)) for role, name in participants],
+                details=details,
+                time=text_of(entry=item, key="time") or None,
+            )
+        )
+
+
+def _pairs(*, entry: dict[str, Any], key: str, first: str, second: str) -> list[tuple[str, str]]:
+    """Return the two fields of each entry of a nested list. A missing field is empty."""
+    return [
+        (text_of(entry=item, key=first), text_of(entry=item, key=second)) for item in entries_of(entry=entry, key=key)
+    ]
 
 
 @dataclass(frozen=True)
@@ -189,20 +182,21 @@ def parse_admission(*, text: str, candidate_ids: Collection[str]) -> dict[str, A
     """Parse an admission answer. Every candidate must be answered exactly once.
 
     Raises:
-        ResponseError: On any unknown, duplicate or missing id or an invalid reason.
+        ResponseError: On any unknown, duplicate or missing id or an invalid decision.
     """
     decisions: dict[str, AdmissionDecision] = {}
-    for record in split_records(text=text, specs=_ADMISSION_SPECS):
-        candidate_id = record.fields[0]
+    for entry in read_entries(text=text, key="decisions"):
+        candidate_id, keep = text_of(entry=entry, key="id"), entry.get("keep")
         if candidate_id not in candidate_ids or candidate_id in decisions:
             msg = "Admission answer names an unknown or repeated candidate"
             raise ResponseError(msg)
-        if record.tag == "KEEP":
-            decisions[candidate_id] = AdmissionDecision(keep=True, entity_type=record.fields[1] or None)
-        elif record.fields[1] in DROP_REASONS:
-            decisions[candidate_id] = AdmissionDecision(keep=False, reason=record.fields[1])
+        reason = text_of(entry=entry, key="reason")
+        if keep is True:
+            decisions[candidate_id] = AdmissionDecision(keep=True, entity_type=text_of(entry=entry, key="type") or None)
+        elif keep is False and reason in DROP_REASONS:
+            decisions[candidate_id] = AdmissionDecision(keep=False, reason=reason)
         else:
-            msg = "Admission answer has an invalid drop reason"
+            msg = "Admission answer has an invalid decision or drop reason"
             raise ResponseError(msg)
     if set(decisions) != set(candidate_ids):
         msg = "Admission answer leaves a candidate unanswered"
@@ -230,14 +224,15 @@ def parse_table_shapes(*, text: str, table_ids: Collection[str]) -> tuple[dict[s
     verdicts: dict[str, ShapeVerdict] = {}
     seen: set[str] = set()
     problems: list[str] = []
-    for record in split_records(text=text, specs=_SHAPE_SPECS):
-        table_id, shape, target = record.fields
+    for entry in read_entries(text=text, key="tables"):
+        table_id, shape = text_of(entry=entry, key="id"), text_of(entry=entry, key="shape")
+        target = text_of(entry=entry, key="continues") if shape == SHAPE_CONTINUES else ""
         if table_id not in table_ids or table_id in seen:
             problems.append("answer names an unknown or repeated table")
             verdicts.pop(table_id, None)
             continue
         seen.add(table_id)
-        if shape not in _SHAPES or (shape == SHAPE_CONTINUES) != bool(target):
+        if shape not in SHAPES or (shape == SHAPE_CONTINUES) != bool(target):
             problems.append(f"table {table_id} has an invalid shape answer")
             continue
         verdicts[table_id] = ShapeVerdict(shape=shape, target=target or None)
@@ -245,34 +240,34 @@ def parse_table_shapes(*, text: str, table_ids: Collection[str]) -> tuple[dict[s
     return verdicts, problems
 
 
-@dataclass
+@dataclass(frozen=True)
 class ParsedCard:
-    """The lines of a document card answer."""
+    """A document card answer. A field the model left empty is None."""
 
-    kind: str | None = None
-    title: str | None = None
-    summary: str | None = None
-    party_ids: list[str] = field(default_factory=list)
-    date_ids: list[str] = field(default_factory=list)
+    kind: str | None
+    title: str | None
+    summary: str | None
+    party_ids: list[str]
+    date_ids: list[str]
 
 
 def parse_card(*, text: str) -> ParsedCard:
-    """Parse a card answer. KIND, TITLE and SUMMARY may each appear once.
+    """Parse a card answer.
 
     Raises:
         ResponseError: When the answer is malformed.
     """
-    card = ParsedCard()
-    for record in split_records(text=text, specs=_CARD_SPECS):
-        value = record.fields[0]
-        if record.tag == "PARTY":
-            card.party_ids.append(value)
-        elif record.tag == "DATE":
-            card.date_ids.append(value)
-        else:
-            attribute = record.tag.lower()
-            if getattr(card, attribute) is not None:
-                msg = "Card answer repeats a line"
-                raise ResponseError(msg)
-            setattr(card, attribute, value)
-    return card
+    card = read_object(text=text)
+    return ParsedCard(
+        kind=text_of(entry=card, key="kind") or None,
+        title=text_of(entry=card, key="title") or None,
+        summary=text_of(entry=card, key="summary") or None,
+        party_ids=_ids(card=card, key="party_ids"),
+        date_ids=_ids(card=card, key="date_ids"),
+    )
+
+
+def _ids(*, card: dict[str, Any], key: str) -> list[str]:
+    """Return the ids of a card list."""
+    value = card.get(key)
+    return [item for item in value if isinstance(item, str)] if isinstance(value, list) else []

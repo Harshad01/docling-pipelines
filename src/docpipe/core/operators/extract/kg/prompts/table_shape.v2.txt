@@ -8,7 +8,4 @@ label_value = each row is a label followed by its value, as in a form or a summa
 continues = the table has no header row and carries on the table just before it, as when a table runs onto the next page. Name that earlier table.
 uncertain = none of these is clear from the rows shown, or the table is empty.
 
-Answer every table exactly once, in the given order, and finish with END:
-SHAPE|<table id>|<shape>
-SHAPE|<table id>|continues|<earlier table id>
-Write nothing else.
+Return one JSON object and nothing else. Its "tables" list answers every table exactly once, in the given order, with "id", "shape" and "continues" (the id of the earlier table when the shape is continues, otherwise empty).

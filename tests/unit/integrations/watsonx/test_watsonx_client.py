@@ -225,6 +225,17 @@ class TestWatsonXClientChat:
         payload = mock_rc.call_rest_json.call_args.kwargs["json_data"]
         assert payload["max_tokens"] == 200
         assert payload["temperature"] == 0.5
+        assert "response_format" not in payload
+
+    def test_chat_sends_the_response_format(self, *, client):
+        mock_rc = self._mock_rest_client("{}")
+        wanted = {
+            "type": "json_schema",
+            "json_schema": {"name": "answer", "strict": True, "schema": {"type": "object"}},
+        }
+        with patch.object(client, "_get_rest_client", return_value=mock_rc):
+            client.chat([{"role": "user", "content": "hi"}], response_format=wanted)
+        assert mock_rc.call_rest_json.call_args.kwargs["json_data"]["response_format"] == wanted
 
 
 # ---------------------------------------------------------------------------

@@ -5,6 +5,7 @@
 
 from docpipe.core.operators.extract.kg.application.document_structure import TableInfo
 from docpipe.core.operators.extract.kg.application.table_shape import classify_tables
+from tests.unit.operators.extract.kg.notation import as_json
 
 
 def table(number: int, rows: list[list[str]] | None = None) -> TableInfo:
@@ -24,12 +25,12 @@ class Asker:
         self.queue = list(answers)
         self.seen: list[str] = []
 
-    def __call__(self, *, system: str, user: str) -> str:
+    def __call__(self, *, system: str, user: str, answer_format: dict) -> str:
         self.seen.append(user)
         answer = self.queue.pop(0)
         if isinstance(answer, Exception):
             raise answer
-        return answer
+        return as_json(kind="table_shape", notation=answer)
 
 
 def asking(*answers):

@@ -50,6 +50,8 @@ card and of ordinary graph use.
 - Identical statements within a document share one fact id and keep all of their evidence
 - One outcome per chunk (`extracted`, `empty` or `failed`); a failed chunk fails its document so the sink keeps the
   previous revision
+- One JSON answer format for every model. Its schema is sent with each request, so a provider that enforces schemas
+  cannot return a malformed entry
 - One smaller retry with the same model; retries of the provider itself stay in the provider adapter
 - Inspectable run metadata under `kg_extraction`
 
@@ -105,7 +107,7 @@ text-only flow.
 | `entities_column` | string | No | `entities` | Upstream entities. Their text values are hints that become name candidates when they occur in a chunk. A missing column means no hints |
 | `document_type_column` | string | No | `document_type` | Classified document type. A missing column or a null value means open extraction |
 | `context_chars` | integer | No | `300` | Characters of the previous chunk shown as context. At least `0`. Context is never quotable |
-| `max_output_tokens` | integer | No | `2048` | Output token limit of every call. Above `0` |
+| `max_output_tokens` | integer | No | `2048` | Output token limit of every call, including the tokens a reasoning model spends on thinking. An answer that reaches it is cut off and its chunks are asked again in smaller parts. With the default `batch_chars`, use `8192` or more when the model allows it. Above `0` |
 | `temperature` | number | No | `0` | Sampling temperature of every call, from `0` to `1` |
 | `batch_chars` | integer | No | `8000` | Target characters of chunk text per extraction call. A longer chunk is sent alone and never cut. Above `0` |
 
@@ -172,8 +174,8 @@ The Arrow types are defined once, in `docpipe.core.operators.graph.domain.arrow_
 | `role_not_in_quote` | A participant is not named in the quote, and the quote could not be extended to one clear place that names it |
 | `quote_joins_row_parts` | The quote holds the end of one table row and the start of the next, so its values and names can belong to different rows |
 | `role_order_unsupported` | The first role entity is not the first one the quote names, or the statement names the entities in another order than the quote. Both can mean swapped roles |
-| `unresolved_role` | A participant is a pronoun or an empty field, or its name was not found in the text; its words stay a literal |
-| `role_reference_malformed` | A role names an id the answer never declared |
+| `unresolved_role` | A participant is a pronoun or an empty form field, its name was not found in the text, or one answer uses the name for two things; its words stay a literal |
+| `role_reference_malformed` | A participant has no name, or the answer did not list it as an entity |
 | `admission_failed` | The admission batch of a name failed |
 | `schema_violation` | A key is not a class field, a value is outside the field's closed options, or a fact about a closed-choice field has no value |
 | `conflicting_proposals` | One statement was proposed with incompatible content |
@@ -191,8 +193,8 @@ fact is never silently used or dropped: if an accepted fact is wrong, its quote 
 ### Chunk outcomes
 
 Each chunk has exactly one outcome with the precedence `failed`, then `extracted`, then `empty`. A chunk is `extracted`
-when any source proposed something for it, accepted or flagged. A model `NONE` does not turn a chunk with structure
-facts into `empty`. A chunk whose elements are all table-of-contents entries is `empty` with the reason `table of
+when any source proposed something for it, accepted or flagged. An empty list of facts from the model does not turn a
+chunk with structure facts into `empty`. A chunk whose elements are all table-of-contents entries is `empty` with the reason `table of
 contents` and makes no call. When a chunk has a supplied page grade in `structure.low_grade`, the reason of a `failed` or
 `empty` outcome names it, as `low_grade poor`. The grade is copied and never recomputed.
 
@@ -209,6 +211,7 @@ Standard keys (`documents_in_scope`, `processed_docs`, `failed_docs_count`, `fai
 | `admitted_names`, `rejected_names`, `alias_conflicts` | Admission and alias results |
 | `name_rejection_reasons` | Rejected names per reason given by the admission check |
 | `ambiguous_table_rows` | Table rows, or cells of a row, withheld because their evidence span was not unique |
+| `entries_left_out` | Entries of model answers that lacked a required field, such as the quote. The other entries of the answer are kept |
 | `chunks_extracted`, `chunks_empty`, `chunks_failed` | Chunk outcomes |
 | `sources` | Facts per source |
 | `calls` | Model calls per stage: `table_shape`, `extraction`, `admission`, `card` |
@@ -233,6 +236,27 @@ the default `document_type_column`:
     "document_types": {"invoice": "Business invoice with line items and totals"}
   },
   "depends_on": ["extract_content"]
+}
+```
+
+A reasoning model on a vLLM server, with its thinking mode turned on. With the `litellm` provider, `extra_body` is sent
+with every request as it is. Its fields and allowed values depend on the server:
+
+```json
+{
+  "type": "kg_extract",
+  "name": "extract_knowledge",
+  "config": {
+    "provider": "litellm",
+    "model_name": "openai/<model>",
+    "provider_config": {
+      "api_base": "http://localhost:8000/v1",
+      "api_key": "${VLLM_API_KEY}",
+      "extra_body": {"chat_template_kwargs": {"enable_thinking": true}}
+    },
+    "max_output_tokens": 16384
+  },
+  "depends_on": ["chunk_documents"]
 }
 ```
 
@@ -266,7 +290,9 @@ storage operator; add [graph_store](../storage/graph_store_readme.md) after `kg_
 | `<setting> is not supported` | An option of another design is in the config | Remove it; see the list under Parameters |
 | Document failed with `structure_json_missing`, `structure_json_unloadable` or `structure_ref_unresolved` | A row has chunk structure but its `content_json` is absent, broken or lacks a referenced item | Fix the upstream extract and chunk steps. Other documents continue |
 | Document failed with `schema: ...` | The document type has no readable class schema with a field list | Fix the class definition or the classification; the operator does not fall back to open extraction |
-| Chunk `failed` with `the model answer was malformed` | The model broke the answer format twice, once on the batch and once on the smaller retry | Use a more capable model or a smaller `batch_chars` |
+| Chunk `failed` with `the model answer was malformed` | The answer was no complete JSON object, on the batch and on the smaller retry. Mostly it was longer than `max_output_tokens` | Raise `max_output_tokens`, or use a smaller `batch_chars` |
+| Log warning that the model provider does not accept a JSON schema | The provider rejected a request with a schema and answered it without one | Nothing is lost, but the model can now break the format. Use a provider or model that supports JSON schemas if many chunks fail |
+| `entries_left_out` is high | The provider does not enforce the schema, or the model leaves required fields empty | Use a provider or model that supports JSON schemas |
 | Chunk `failed` with `admission_failed` | The admission batch of a name failed | Check the provider. Names of other batches keep their decisions |
 | Many facts flagged `value_not_in_quote` | The model rewrote numbers or dates | Inspect `attributes_json.diagnostics.value_checks`; there is no model repair of a failed check |
 | Many facts flagged `role_order_unsupported` | The statement is a passive restatement of the quote | This check compares the order of names and cannot tell a passive restatement from a swap. Only the first role and the statement order are compared, so a swap among later roles is not caught. Inspect the quote |
@@ -288,6 +314,8 @@ piece, and a failure then fails the chunk.
   `value_uncheckable`.
 - Abbreviated non-English month names (such as `janv. 2024`, `ene 2024`, `Okt 2024`) are not in the CLDR wide list
   and still pass by their year.
+- Two things with the same name in one document become one entity, unless the text tells them apart with a bracketed
+  qualifier, such as `Alex Lee (tenant)` and `Alex Lee (guarantor)`.
 - Structure input validation checks a fixed list of fields; missing integer fields not covered there can still abort
   the batch.
 - Role labels swapped between entities that stay in quote order pass the order check because labels are free text.

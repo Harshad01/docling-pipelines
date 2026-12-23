@@ -11,11 +11,11 @@ from importlib import resources
 from docpipe.core.operators.extract.kg.domain.models import ClassField
 
 PROMPT_FILES = {
-    "open_extraction": "open_extraction.v1.txt",
-    "schema_section": "schema_section.v1.txt",
-    "admission": "admission.v1.txt",
-    "table_shape": "table_shape.v1.txt",
-    "card": "card.v1.txt",
+    "open_extraction": "open_extraction.v2.txt",
+    "schema_section": "schema_section.v2.txt",
+    "admission": "admission.v2.txt",
+    "table_shape": "table_shape.v2.txt",
+    "card": "card.v2.txt",
 }
 
 # Draft bounds of the design; evaluation fixes them, they are constants of the prompts and not settings.
