@@ -1,2 +1,2 @@
-export { EvidenceDisclosure } from './EvidenceDisclosure';
+export { EvidenceDisclosure, type EvidenceFocusRequest } from './EvidenceDisclosure';
 export { safeHttpUrl } from './evidenceHelpers';

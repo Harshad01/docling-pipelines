@@ -132,7 +132,13 @@ export function DocumentLibrary(): React.JSX.Element {
           )}
         </div>
 
-        <div className={styles.contentZone}>
+        <div
+          className={
+            selectedTabIndex === 1
+              ? `${styles.contentZone} ${styles.chatContentZone}`
+              : styles.contentZone
+          }
+        >
           <Tabs
             selectedIndex={selectedTabIndex}
             onChange={({ selectedIndex }) => { setSelectedTabIndex(selectedIndex); }}
@@ -150,7 +156,7 @@ export function DocumentLibrary(): React.JSX.Element {
                   onRefreshMembers={() => { void loadMembers(); }}
                 />
               </TabPanel>
-              <TabPanel>
+              <TabPanel className={styles.chatTabPanel}>
                 {selectedTabIndex === 1 && (
                   <LibraryChat
                     libraryId={libraryId}

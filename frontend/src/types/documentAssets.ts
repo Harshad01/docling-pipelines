@@ -251,6 +251,10 @@ export interface DocumentSetDerivativesResponse {
 export type AgentToolName =
   | 'describe_library'
   | 'vector_search'
+  | 'list_tables'
+  | 'read_table_rows'
+  | 'calculate_table_column'
+  | 'list_documents'
   | 'find_entities'
   | 'expand_entity'
   | 'find_path'
