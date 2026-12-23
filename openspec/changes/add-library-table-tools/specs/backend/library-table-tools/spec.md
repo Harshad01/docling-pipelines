@@ -167,6 +167,13 @@ Documents returned by a table tool SHALL be citable, and a citation of any other
 - **WHEN** the answer cites the document of the row with the maximum
 - **THEN** the citation is kept
 
+### Requirement: Table tools appear in the result trace
+The result of a run that called a table tool SHALL be readable through the existing result route. Each call of a table tool SHALL be one entry of `additional_info.agent_trace` with the same fields as any other tool call.
+
+#### Scenario: Result of a run with a table tool
+- **WHEN** a run called `list_tables` and its result is requested
+- **THEN** the response is 200 and the trace has one entry with the tool name `list_tables`
+
 ### Requirement: Table evidence is checked again before delivery
 Before delivery, every document behind a table result that was ready in time SHALL still be readable by the caller, in the set it was read from and at the revision that was read. A result that came too late, a count alone and an answer without table results are not checked. If a document is not readable, or the check fails or does not finish in the remaining time, the generated answer SHALL be replaced by a fixed text without document content and the status SHALL be `partial`.
 

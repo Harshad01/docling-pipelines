@@ -181,6 +181,25 @@ class TestBaselineArm:
             *TABLE_TOOL_NAMES,
         ]
 
+    @pytest.mark.parametrize(
+        ("tool", "arguments"),
+        [
+            ("list_tables", {}),
+            ("read_table_rows", {"table_id": "unknown"}),
+            ("calculate_table_column", {"table_id": "unknown", "column": "Price", "operation": "max"}),
+        ],
+    )
+    def test_a_run_that_used_a_table_tool_can_be_polled(self, make_client, tool, arguments):
+        client, _ = make_client(llm=ScriptedLLM(asks(call(tool, arguments=arguments)), says("Done.")))
+
+        _, response = submit_and_poll(client)
+
+        assert response.status_code == 200
+        assert [step["tool"] for step in response.json()["additional_info"]["agent_trace"]] == [tool]
+
+    def test_the_table_tool_cases_cover_every_table_tool(self):
+        assert set(TABLE_TOOL_NAMES) == {"list_tables", "read_table_rows", "calculate_table_column"}
+
     def test_the_caller_name_reaches_a_protected_store_as_the_filter_and_the_local_principal_matches_nothing(
         self, make_client
     ):
