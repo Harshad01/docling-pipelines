@@ -34,7 +34,18 @@ A quote SHALL be extended only when it already holds every number and date of th
 
 #### Scenario: Number in the name
 - **WHEN** the product is called `60 Inch Table` and the quote is `Qty = 2,00`
-- **THEN** the missing 60 does not prevent the extension to the row
+- **THEN** the missing 60 does not prevent the extension to the row, and 60 does not support a quantity of 60 either
+
+### Requirement: The number of a table row is no amount
+In a quote, a number that labels a table row, as in `3., Qty = 1,00`, SHALL support only a number that is written with the same digits. It SHALL NOT support an amount of the same value.
+
+#### Scenario: Row number and quantity
+- **WHEN** a fact states a quantity of `3,00` and its quote is `3., Qty = 1,00`
+- **THEN** the fact is flagged with `value_not_in_quote`
+
+#### Scenario: Reference to the row
+- **WHEN** a fact speaks of `item 3` and its quote starts with `3., `
+- **THEN** the number passes
 
 ### Requirement: A form block follows its column on the page
 A form block SHALL start from a quoted element of a native region and SHALL take in only elements above it in the same column of the same page. Text of another column SHALL NOT count as support. Without page positions, the reading order SHALL decide. A sentence or a form block SHALL NOT be used when the sentence, or any part of the column in that chunk, names an admitted entity that is not part of the fact.

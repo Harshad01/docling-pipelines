@@ -5,6 +5,7 @@
 
 import hashlib
 import json
+import re
 from collections import Counter, defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
@@ -185,9 +186,9 @@ def _with_full_quote(
 
     if not claim.evidence.located or REASON_ROLE_NOT_IN_QUOTE not in problems(claim.evidence.quote):
         return proposal
-    names = [index.surfaces[name][0] if name in index.surfaces else name for name in participants]
-    with_names = "\n".join([*names, claim.evidence.quote])
-    if flag_reasons(checks=check_values(assertions=assertions, quote=with_names, evidence_index=0)):
+    names = [name for participant in participants for name in index.surfaces.get(participant, [participant])]
+    values = [replace(assertion, text=_without(text=assertion.text, names=names)) for assertion in assertions]
+    if flag_reasons(checks=check_values(assertions=values, quote=claim.evidence.quote, evidence_index=0)):
         return proposal
     named = {*index.positions_in(text=claim.statement), *participants}
     evidence = extender.extend(
@@ -196,6 +197,13 @@ def _with_full_quote(
         names_others=lambda text: not index.positions_in(text=text).keys() <= named,
     )
     return replace(proposal, claim=replace(claim, evidence=evidence))
+
+
+def _without(*, text: str, names: list[str]) -> str:
+    """Take the given names out of a text, so that only the numbers outside of them are left."""
+    longest_first = sorted(names, key=len, reverse=True)
+    pattern = "|".join(r"\s+".join(map(re.escape, name.split())) for name in longest_first)
+    return re.sub(pattern, " ", text, flags=re.IGNORECASE)
 
 
 def _role_support_problems(*, claim: FactClaim, participants: list[str], index: EntityIndex) -> list[str]:

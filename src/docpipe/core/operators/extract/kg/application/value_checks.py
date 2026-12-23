@@ -74,6 +74,8 @@ _PREFIX_UNIT = re.compile(r"(?:(?P<symbol>[$€£¥₹])|(?P<code>[A-Z]{3}|Rs)\.
 # In "12 in total", "in" is part of a phrase and carries no unit.
 _SUFFIX_UNIT = re.compile(r"(?:/-)?(?P<percent>%)|(?!(?i: in\s+total)\b) ?(?P<word>[A-Za-z]{1,3})(?![A-Za-z])")
 _SCALE = re.compile(r"(?:[KMBkmb]|bn|mn)(?![A-Za-z])|\s(?:thousand|million|billion|trillion|lakhs?|crores?)\b", re.I)
+# Docling writes a table cell as "<row label>, <column> = <value>", so a numbered row starts with "3., ".
+_ROW_LABEL_END = re.compile(r"\.,\s")
 _CURRENCY_SYMBOLS = "$€£¥₹"
 _CURRENCY_CODES = frozenset(list_currencies())
 # shortcut: a word that is not listed is only compared with a word beside the quoted number, extend when units are missed.
@@ -93,12 +95,16 @@ class Unit:
 
 @dataclass(frozen=True)
 class NumberToken:
-    """A number found in a text. `candidates` is None when the notation is not supported."""
+    """A number found in a text. `candidates` is None when the notation is not supported.
+
+    `row_label` marks the number of a table row, which is no amount: it only matches the same digits.
+    """
 
     raw: str
     candidates: tuple[Decimal | str, ...] | None
     unit: Unit | None
     scaled: bool
+    row_label: bool
     start: int
     end: int
 
@@ -197,6 +203,7 @@ def find_numbers(*, text: str, skip: Sequence[tuple[int, int]] = ()) -> list[Num
                 candidates=_with_sign(candidates=_number_candidates(body=body), negative=match.group("sign") == "-"),
                 unit=None if scaled else _unit_near(text=text, start=start, end=end),
                 scaled=scaled,
+                row_label=_ROW_LABEL_END.match(text, end) is not None,
                 start=start,
                 end=end,
             )
@@ -266,6 +273,7 @@ def _check_number(*, number: NumberToken, quote_numbers: Sequence[NumberToken]) 
         for quoted in quote_numbers
         if quoted.candidates
         and not quoted.scaled
+        and (not quoted.row_label or quoted.raw == number.raw)
         and any(own == other for own in number.candidates for other in quoted.candidates)
     ]
     if not matches:

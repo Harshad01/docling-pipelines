@@ -30,6 +30,8 @@ If the quoted words occur several times in the chunk, every occurrence is tried.
 
 A value found further away can belong to something else: the gross price of the same row, or the fee of the opposite clause. So the quote must already hold every value, and the extension only adds who or what it is about. Numbers inside a name, such as `60 Inch Table`, are exempt because they come with the name.
 
+A numbered table row starts with its number, as in `3., Qty = 1,00`. That number labels the row and must not support a quantity of `3,00`, so it only matches the same digits.
+
 ### 3. Forms follow the page
 
 The text of a two-column form mixes both columns. In one invoice it reads seller, client, tax number, and the number belongs to the seller. Boxes of the native elements show which name stands above the number. The stored quote is still one piece of the chunk text and can include the other column, but only text of the own column counts as support. If the own column names another party, above or below, the owner is not clear and the fact stays flagged.
@@ -56,7 +58,7 @@ Currency codes come from the locale data that the value check already uses. A sh
 
 ## Risks / Trade-offs
 
-- **Wrong value from the same row.** When the model itself quotes the whole row, a fact that gives the gross price as the net price passes. This is so today and does not change.
+- **Wrong value from the same row.** When the model itself quotes the whole row, a fact that gives the gross price as the net price passes. This is so today. It now also reaches rows that were rejected as a whole because of the wrong reading of `VAT 10%`.
 - **A second party that was not admitted.** Code can only see parties that the admission step kept. A missed party in the same column can make the wrong owner look clear.
 - **Negation.** A sentence can say the opposite of the fact. The extension shows the reader the whole sentence, but code does not understand it.
 - **Longer quotes.** A row can be a few hundred characters. Retrieval already limits facts to a share of the result.

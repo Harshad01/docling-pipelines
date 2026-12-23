@@ -143,6 +143,20 @@ class TestTableRow:
 
         assert fact["flag_reasons"] == []
 
+    def test_a_number_inside_the_name_does_not_prove_a_value(self):
+        row = "Description = PC with 1 TB disk. Qty = 4,00"
+
+        fact = check(
+            chunk=table_chunk(row),
+            statement="PC with 1 TB disk has quantity 1,00.",
+            quote="Qty = 4,00",
+            about="PC with 1 TB disk",
+            words={"PC with 1 TB disk": "label"},
+            rows=[row],
+        )
+
+        assert "role_not_in_quote" in fact["flag_reasons"]
+
 
 class TestFormBlock:
     PARTIES = ("Palmer Ltd", "Rios Group")
