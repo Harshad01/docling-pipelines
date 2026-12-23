@@ -407,7 +407,7 @@ Chat behavior and limits:
 - **Independent questions**: each request sends only `document_library_id` and `query`. Earlier turns remain visible in memory during the current session but are not sent as conversation history.
 - **Session scope**: one in-memory session per signed-in user and library, with at most one pending question at a time and no browser persistence.
 - **Local polling stop semantics**: leaving **Chat**, starting a **New session**, signing out, changing identity, changing libraries, or reloading aborts local polling, clears the session, and discards late responses. It does not cancel server-side execution that is already running.
-- **Safe evidence and retries**: **Sources** separates **Vector results** and **Graph evidence**, leaves null pages as unavailable, renders unsafe markup or non-`http(s)` URLs as inert text, and retries only on an explicit user click.
+- **Safe evidence, formatted answers, and retries**: answers render Markdown safely (no raw HTML execution, no image loading, `http(s)` links only, and horizontally scrollable tables), replace inline `[doc:...]`/`[chunk:...]` citations with numbers linked to **Sources**, separate **Vector results** and **Graph evidence**, leave null pages as unavailable, show a compact incomplete-results warning line under the answer, and retry only on an explicit user click.
 
 Excluded from the UI: document browsing, graph browsing, library creation or editing, editing data-card fields or ACL flags, persistent conversation history, bubble charts, lineage visualization, version history, comments, and tag editing. See the [Docpipe UI User Guide](./UI_USER_GUIDE.md#document-libraries) for page-by-page usage.
 
