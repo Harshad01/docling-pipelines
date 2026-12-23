@@ -115,8 +115,12 @@ class TestTools:
 
     def test_a_result_that_is_ready_after_the_deadline_is_not_returned(self, store, monkeypatch):
         deadline = CallDeadline.start()
-        late = TableResult(items=({"value": "1"},))
-        monkeypatch.setattr(LibraryTables, "list_layouts", lambda self, **_: expire_now(deadline=deadline) or late)
+
+        def finish_late(self, **_):
+            expire_now(deadline=deadline)
+            return TableResult(items=({"value": "1"},))
+
+        monkeypatch.setattr(LibraryTables, "list_layouts", finish_late)
 
         outcome = self._tools(store)["list_tables"].run(raw_arguments={}, deadline=deadline)
 
@@ -197,12 +201,12 @@ class TestAgentRun:
 
         assert (result.generated_text.startswith(WITHHELD), result.status) == (True, AgentRunStatus.PARTIAL)
 
-    @pytest.mark.parametrize("cap", ["max_tool_result_chars", "max_synthesis_chars"])
-    def test_a_page_cut_by_the_loop_names_no_next_offset(self, store, table_id, cap):
+    @pytest.mark.parametrize("cap", [{"max_tool_result_chars": 600}, {"max_synthesis_chars": 600}])
+    def test_a_page_cut_by_the_loop_names_no_next_offset(self, store, table_id, cap: dict[str, int]):
         store.put("d1", grid(header=["Item", "Price"], rows=[["x" * 900, "10"]]), users=(CALLER,))
         llm = ScriptedLLM(asks(call("read_table_rows", arguments={"table_id": table_id})), says("Cut."))
 
-        result = run(store=store, llm=llm, **{cap: 600})
+        result = run(store=store, llm=llm, searcher=None, **cap)
 
         envelope = json.loads(llm.requests[1]["messages"][-1]["content"])
         assert envelope["reasons"] == ["output_limit"]
