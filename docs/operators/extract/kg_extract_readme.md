@@ -26,9 +26,14 @@ Checks run in code, with no further model call:
 - **Numbers and dates.** Every number and date a fact asserts must occur, by value, in each of its quotes. This is a
   check that a value is present. It does not judge whether a quote entails a fact. Month names are read in English
   only. Recognized unsupported month forms such as `6 juin 2024` and `août 2024` are flagged `value_uncheckable`.
-  An explicit unit needs a matching unit beside a matching amount in the quote.
-- **Roles.** Each entity in a role must be named in the quote, directly or through a proved alias. The entity of the
-  first role must also be the first role entity the quote names.
+  A currency or a known unit needs the same one beside a matching amount in the quote.
+- **Roles.** Each participant of a fact must be named in the quote, directly or through a proved alias. The first
+  participant must also be the first one the quote names. A participant that is a description and no specific thing,
+  such as a product text, stays in the fact as words without an entity link.
+- **Short quotes.** Models often quote `Qty = 5,00` and leave out the product. When the quote holds every value but not
+  the name, code extends it to its own table row, sentence or form block, if exactly one such place names the
+  participant. In a form it follows the column on the page. It never adds a value, and it leaves the fact flagged when
+  the sentence or column also names another entity.
 
 A fact that fails a check is not dropped. It stays in the output as `flagged`, with its reasons, and is left out of the
 card and of ordinary graph use.
@@ -164,9 +169,9 @@ The Arrow types are defined once, in `docpipe.core.operators.graph.domain.arrow_
 | `quote_not_found` | A quote is not in its chunk |
 | `value_not_in_quote` | A number or date of the fact is not in one of its quotes |
 | `value_uncheckable` | A value cannot be compared, such as a scale word or an ambiguous format |
-| `role_not_in_quote` | A role entity, or a proved alias of it, is not named in the quote |
+| `role_not_in_quote` | A participant is not named in the quote, and the quote could not be extended to one clear place that names it |
 | `role_order_unsupported` | The first role entity is not the first one the quote names, or the statement names the entities in another order than the quote. Both can mean swapped roles |
-| `unresolved_role` | A role names an entity that was rejected by admission; its name stays a literal |
+| `unresolved_role` | A participant is a pronoun or an empty field, or its name was not found in the text; its words stay a literal |
 | `role_reference_malformed` | A role names an id the answer never declared |
 | `admission_failed` | The admission batch of a name failed |
 | `schema_violation` | A key is not a class field, a value is outside the field's closed options, or a fact about a closed-choice field has no value |
@@ -274,8 +279,10 @@ piece, and a failure then fails the chunk.
 
 ### Known limits
 
-- A statement number followed by a function word (such as `per`, `for`, `to`) can be read as a unit and marked
-  `value_uncheckable`.
+- A number followed by different short words in the statement and in the quote (such as `5 per` and `5 for`) is marked
+  `value_not_in_quote`, because the words can be units.
+- A quote that covers a whole table row holds all values of that row. A fact that gives the gross price as the net price
+  passes when its quote covers both.
 - Ordinary words or names that match a month name in another language before a year (such as `Mars 2024`) are marked
   `value_uncheckable`.
 - Abbreviated non-English month names (such as `janv. 2024`, `ene 2024`, `Okt 2024`) are not in the CLDR wide list

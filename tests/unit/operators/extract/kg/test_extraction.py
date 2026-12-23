@@ -243,7 +243,7 @@ class TestRoles:
             {"role": "lessor", "model_id": "e9", "surface": None}
         ]
 
-    def test_a_rejected_name_stays_a_literal_and_the_fact_is_flagged(self):
+    def test_a_name_that_is_no_entity_stays_a_literal(self):
         answer = (
             'ENTITY|e1|4|Unit 12|rental unit|"The Lessor leases Unit 12 to the Lessee for EUR 1,200 per month from 1 May 2025."\n'
             'FACT|f1|4|leases|The unit is leased.|"The Lessor leases Unit 12 to the Lessee for EUR 1,200 per month from 1 May 2025."\n'
@@ -252,7 +252,7 @@ class TestRoles:
 
         fact = self.run_with(answer, admission=decide_names(Unit_12="DROP|label"))["kg_facts"][0]
 
-        assert fact["roles"] == [] and fact["flag_reasons"] == ["unresolved_role"]
+        assert fact["roles"] == [] and fact["disposition"] == "accepted"
         assert envelope(fact)["literals"] == {"leased unit": "Unit 12"}
 
     def test_a_value_only_in_an_entity_name_is_checked_against_the_quote_that_uses_its_alias(self):

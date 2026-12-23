@@ -6,81 +6,77 @@ Defines how code decides that the text of a chunk supports a proposed fact, so t
 
 ## ADDED Requirements
 
-### Requirement: A short quote is extended to its own place
-When a located quote lacks a name, number or date that the fact states, code SHALL look for the smallest place around the quote that holds all of them: its table row, its line, or its form block. When exactly one place fits, its text SHALL become the quote, with exact offsets. Otherwise the fact SHALL stay flagged as before. Code SHALL NOT join separate pieces of text, and a quote that already holds everything SHALL stay unchanged.
+### Requirement: A short quote is extended to the place that names its subject
+When a located quote holds every value of a fact but lacks one of its participants, code SHALL look for the smallest place around the quote that holds them all: first its table row, then its sentence, then its form block. When exactly one place fits, its text SHALL become the quote, with exact offsets. Otherwise the quote SHALL stay as it is and the fact SHALL be flagged with `role_not_in_quote`.
 
 #### Scenario: Product in the same table row
-- **WHEN** the text has the row `1., Description = Wine Rack. 1., Qty = 5,00.` and a fact states that Wine Rack has quantity 5,00 with the quote `Qty = 5,00`
+- **WHEN** a row reads `1., Description = Wine Rack. 1., Qty = 5,00` and a fact states that Wine Rack has quantity 5,00 with the quote `Qty = 5,00`
 - **THEN** the fact is accepted, and its quote is the text of the whole row
 
 #### Scenario: Same words in several rows
 - **WHEN** the quote `Qty = 2,00` occurs in three rows and only the second row names the product of the fact
 - **THEN** the quote is extended to the second row
 
+#### Scenario: Two places fit
+- **WHEN** two rows both hold the quote and name the product
+- **THEN** the quote is not extended, and the fact is flagged with `role_not_in_quote`
+
+### Requirement: An extension never supplies a value
+A quote SHALL be extended only when it already holds every number and date of the fact. Numbers that are part of a participant's name are exempt. A quote inside a table SHALL be extended only to its own row.
+
 #### Scenario: Value of another row
 - **WHEN** a fact gives a product the net price that stands in the row of another product
-- **THEN** no place holds both, and the fact stays flagged
-
-#### Scenario: Two places fit
-- **WHEN** two rows both hold every name and value of the fact and the quote
-- **THEN** the quote is not extended, and the fact stays flagged
-
-#### Scenario: Quote is not in the text
-- **WHEN** the quote does not occur in the chunk
-- **THEN** it is not extended, and the fact stays flagged with `quote_not_found`
-
-### Requirement: Extended lines and blocks name nobody else
-A line or a form block SHALL be used only when the text that is added to the quote names no admitted entity that is not part of the fact. A form block is a native region of the document. A table row is exempt, because its cells belong together.
-
-#### Scenario: Party block of a form
-- **WHEN** a region holds the lines `Palmer Ltd`, an address and `Tax Id: 924-71-1106`, and a fact with the last line as quote gives that number to Palmer Ltd
-- **THEN** the fact is accepted, and its quote runs from the name to the number
-
-#### Scenario: Two parties in one block
-- **WHEN** a region holds the names of two admitted parties before a tax number, and a fact gives the number to the first of them
 - **THEN** the fact stays flagged
 
+#### Scenario: Another value of the same row
+- **WHEN** a fact states a net price of 120 with the quote `Net price = 100`, and 120 is the gross price in the same row
+- **THEN** the quote is not extended, and the fact stays flagged
+
+#### Scenario: Number in the name
+- **WHEN** the product is called `60 Inch Table` and the quote is `Qty = 2,00`
+- **THEN** the missing 60 does not prevent the extension to the row
+
+### Requirement: A form block follows its column on the page
+A form block SHALL start from a quoted element of a native region and SHALL take in only elements above it in the same column of the same page. Text of another column SHALL NOT count as support. Without page positions, the reading order SHALL decide. A sentence or a form block SHALL NOT be used when the sentence, or any part of the column in that chunk, names an admitted entity that is not part of the fact.
+
+#### Scenario: Two columns
+- **WHEN** the seller stands on the left, the client on the right, and a tax number below the seller, and the chunk text lists seller, client and number in this order
+- **THEN** a fact that gives the number to the seller is accepted, and a fact that gives it to the client stays flagged
+
+#### Scenario: Two parties in one column
+- **WHEN** one column holds the names of two admitted parties, above or below the number
+- **THEN** a fact that gives the number to one of them stays flagged
+
 ### Requirement: Participants may stay words
-A participant whose name was judged to be no specific named thing SHALL stay in the fact as a literal under its role, without an entity link, and SHALL be listed under `rejected_roles`. This alone SHALL NOT flag the fact. The fact SHALL be flagged with `role_not_in_quote` when the quote does not hold the words. A participant whose check failed, or whose reference is broken, SHALL still flag the fact.
+A participant whose name was dropped with the reason `label` or `value` SHALL stay in the fact as a literal under its role, without an entity link, and SHALL be listed under `rejected_roles`. This alone SHALL NOT flag the fact. A participant dropped as `reference` or `blank`, or whose name has no located quote, SHALL flag the fact with `unresolved_role`. The rules for presence in the quote and for order SHALL apply to words as they do to entities.
 
 #### Scenario: Product description
-- **WHEN** a fact has the role `product` with the words `White area rug`, the name was judged a description, and the quote holds these words
+- **WHEN** a fact has the role `product` with the words `White area rug`, the name was dropped as `label`, and the quote holds these words
 - **THEN** the fact is accepted with the literal `product` and no entity link
 
-#### Scenario: Words missing in the quote
-- **WHEN** the quote, also after the extension, does not hold the words of the participant
-- **THEN** the fact is flagged with `role_not_in_quote`
+#### Scenario: Pronoun
+- **WHEN** a participant is `it` and was dropped as `reference`
+- **THEN** the fact is flagged with `unresolved_role`
 
-#### Scenario: Check of the name failed
-- **WHEN** the model call that judges the name failed
-- **THEN** the fact is flagged with `admission_failed`
+#### Scenario: Swapped participants
+- **WHEN** the text says that Acme pays the buyer, and a fact states that the buyer pays Acme, with `the buyer` kept as words
+- **THEN** the fact is flagged with `role_order_unsupported`
 
 ### Requirement: Currency and unit are read strictly
-Three capital letters next to a number SHALL count as a currency only when they are a current or former ISO 4217 code. A percent sign after a number SHALL make it a percentage, whatever stands before it. Other letters after a number SHALL count as a unit only when they are a known unit of measure. All other words SHALL be ignored by the unit check.
+Three capital letters next to a number SHALL count as a currency only when they are a current or former ISO 4217 code. A percent sign after a number SHALL make it a percentage, whatever stands before it. Any other word of up to three letters after a number SHALL be compared with the word beside the quoted number. When the quoted number has none, only a known unit symbol SHALL flag the fact.
 
 #### Scenario: Label before a percentage
 - **WHEN** a fact states `VAT 10%` and its quote holds `VAT [%] = 10%`
 - **THEN** the value check passes
 
-#### Scenario: Word after a number
-- **WHEN** a fact states `Tax Id 905-82-5399 and IBAN GB71` and its quote holds both numbers on separate lines
-- **THEN** the word `and` is not read as a unit, and the value check passes
+#### Scenario: Word of the sentence
+- **WHEN** a fact states `Tax Id 5399 and IBAN GB71` and its quote holds both on separate lines
+- **THEN** `and` does not flag the fact
 
 #### Scenario: Different currency or unit
-- **WHEN** a fact states `USD 50` and its quote `EUR 50`, or a fact states `5 kg` and its quote `5 g`
+- **WHEN** a fact states `USD 50` and its quote `EUR 50`, or `5 kg` and `5 g`, or `5 pcs` and `5 box`
 - **THEN** the fact is flagged with `value_not_in_quote`
 
-### Requirement: Headings can be part of the chunk text
-The `chunker` operator SHALL support the boolean option `contextualize`, default `false`, for local `docling_hybrid` chunking. When it is on, the text of each chunk SHALL be the contextualized text of the Docling chunker, which starts with the section headings. When it is off, the output SHALL be the same as before. Validation SHALL reject a value that is not a boolean, and `true` with another chunk type or with Docling Serve.
-
-#### Scenario: Seller in a heading
-- **WHEN** an invoice names its seller only in a section heading and is chunked with `contextualize: true`
-- **THEN** the chunk text holds the name, and a fact can quote it
-
-#### Scenario: Option left out
-- **WHEN** a flow does not set `contextualize`
-- **THEN** the chunks are the same as before the change
-
-#### Scenario: Chunk type without headings
-- **WHEN** a flow sets `contextualize: true` for simple chunking
-- **THEN** validation reports an error that names the option
+#### Scenario: Known unit without support
+- **WHEN** a fact states `5 kg` and its quote holds only `5`
+- **THEN** the fact is flagged with `value_uncheckable`

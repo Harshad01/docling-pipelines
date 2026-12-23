@@ -271,6 +271,17 @@ def _joins_word(char: str) -> bool:
     return char == "_" or unicodedata.category(char) in _CASED_OR_NUMERIC
 
 
+def position_of(*, text: str, words: str) -> int | None:
+    """Return where a text first holds the given words, ignoring case and spacing, or None."""
+    text, words = normalize_name(text), normalize_name(words)
+    start = text.find(words) if words else -1
+    while start != -1:
+        if _has_word_boundaries(text=text, start=start, end=start + len(words)):
+            return start
+        start = text.find(words, start + 1)
+    return None
+
+
 def _has_word_boundaries(*, text: str, start: int, end: int) -> bool:
     """Require a non-word neighbour on each side when the neighbour belongs to a spaced script, digit or underscore."""
     if start > 0 and _joins_word(text[start - 1]):
