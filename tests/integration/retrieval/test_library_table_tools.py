@@ -162,7 +162,7 @@ def test_the_total_net_worth_joins_both_header_spellings(tools, line_table):
 
 def test_chosen_rows_of_two_documents_are_added_exactly(tools, line_table):
     offset: int | None = 0
-    row_ids = {}
+    row_ids: dict[str, str] = {}
     while offset is not None:
         _, *items, last = run(tools["read_table_rows"], table_id=line_table, offset=offset).items
         row_ids |= {row[0]: row_id for item in items for row_id, row in item["rows"].items()}

@@ -61,9 +61,11 @@ class TableTools:
         """Return the three tools."""
 
         def list_tables(*, arguments: ListTablesArguments, deadline: CallDeadline) -> ToolOutcome:
+            """Answer a ``list_tables`` call."""
             return TableTools.deliver(tables=tables, result=tables.list_layouts(deadline=deadline), deadline=deadline)
 
         def read_table_rows(*, arguments: ReadTableRowsArguments, deadline: CallDeadline) -> ToolOutcome:
+            """Answer a ``read_table_rows`` call."""
             result = tables.read_rows(
                 layout_id=arguments.table_id,
                 columns=arguments.columns,
@@ -76,6 +78,7 @@ class TableTools:
             return TableTools.deliver(tables=tables, result=result, deadline=deadline)
 
         def calculate_table_column(*, arguments: CalculateTableColumnArguments, deadline: CallDeadline) -> ToolOutcome:
+            """Answer a ``calculate_table_column`` call."""
             result = tables.calculate(
                 layout_id=arguments.table_id,
                 column=arguments.column,
