@@ -8,9 +8,10 @@ import time
 
 from docpipe.core.retrieval.agent.agent_runner import RetrievalAgentRunner
 from docpipe.core.retrieval.agent.extension import AgentExtension, ExtensionDelivery, ExtensionRun
+from docpipe.core.retrieval.agent.prompt_host import PromptHost
 from docpipe.core.retrieval.application.vector_retriever import VectorRetriever
 from docpipe.core.retrieval.domain.agent_run import AgentRunRequest, AgentRunStatus, VectorHit
-from tests.unit.core.retrieval.agent.fake_llm import FakeTool, ScriptedLLM, asks, call, limits, says
+from tests.unit.core.retrieval.agent.fake_llm import FakeTool, ScriptedLLM, asks, call, limits, looks_then, says
 from tests.unit.core.retrieval.fake_clock import FakeClock
 from tests.unit.core.retrieval.vector_fakes import (
     CALLER,
@@ -67,6 +68,14 @@ def search_then(answer: str):
 
 
 class TestBaselineRun:
+    def test_a_run_that_calls_no_tool_does_not_succeed(self):
+        llm = ScriptedLLM(says("A guess."), says("The same guess."), says("I found nothing."))
+
+        result = run(runner(llm))
+
+        assert (result.generated_text, result.status) == ("I found nothing.", AgentRunStatus.PARTIAL)
+        assert llm.requests[1]["messages"][-1]["content"] == PromptHost.tool_reminder()
+
     def test_a_cited_answer_over_retrieved_documents_succeeds_without_graph_fields(self):
         result = run(runner(search_then("Acme supplies it [doc:d1].")))
 
@@ -144,7 +153,7 @@ class TestExtensionSeam:
 
     def test_an_extension_adds_a_tool_and_a_prompt_fragment_to_the_baseline(self):
         extra = FakeTool("find_entities")
-        llm = ScriptedLLM(says("Done."))
+        llm = looks_then("Done.")
 
         run(runner(llm, extension=self.extension(extra)))
 
@@ -167,7 +176,7 @@ class TestExtensionSeam:
         assert result.results == []
 
     def test_both_arms_share_the_baseline_tools_and_prompt(self):
-        baseline_llm, graph_llm = ScriptedLLM(says("Done.")), ScriptedLLM(says("Done."))
+        baseline_llm, graph_llm = looks_then("Done."), looks_then("Done.")
 
         run(runner(baseline_llm))
         run(runner(graph_llm, extension=self.extension(FakeTool("find_entities"))))
@@ -191,7 +200,7 @@ class TestRunHooks:
             def close(self):
                 closed.append(True)
 
-        run(runner(ScriptedLLM(says("Done.")), extension=self.extension(Run())))
+        run(runner(looks_then("Done."), extension=self.extension(Run())))
 
         assert closed == [True]
 
@@ -237,7 +246,7 @@ class TestRunHooks:
                     graph_coverage={"incomplete": True, "reasons": ["source_unavailable"], "calls": []},
                 )
 
-        result = run(runner(ScriptedLLM(says("Original.")), extension=self.extension(Run())))
+        result = run(runner(looks_then("Original."), extension=self.extension(Run())))
 
         assert result.generated_text == "Summary [doc:g1] [chunk:g1:2]."
         assert result.status == AgentRunStatus.PARTIAL
@@ -251,7 +260,7 @@ class TestRunHooks:
                     answer=None, incomplete=True, graph_evidence=[{"fact_id": "f"}], graph_coverage={"incomplete": True}
                 )
 
-        result = run(runner(ScriptedLLM(says("Original.")), extension=self.extension(Run())))
+        result = run(runner(looks_then("Original."), extension=self.extension(Run())))
 
         assert (result.generated_text, result.results, result.status) == (None, [], AgentRunStatus.PARTIAL)
 
@@ -272,7 +281,7 @@ class TestRunHooks:
 
         result = run(
             runner(
-                ScriptedLLM(says("Done.")),
+                looks_then("Done."),
                 extension=AgentExtension(start_run=start_run),
                 clock=clock,
                 max_elapsed_ms=4_000,

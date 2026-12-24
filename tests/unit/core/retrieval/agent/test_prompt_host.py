@@ -37,4 +37,9 @@ def test_the_synthesis_prompt_forbids_more_tool_use():
 def test_prompts_are_files_in_the_prompts_directory_next_to_the_agent_code():
     directory = Path(prompt_host.__file__).parent / "prompts"
 
-    assert sorted(path.name for path in directory.glob("*.md")) == ["graph.md", "synthesis.md", "system.md"]
+    assert sorted(path.name for path in directory.glob("*.md")) == [
+        "graph.md",
+        "synthesis.md",
+        "system.md",
+        "tool_reminder.md",
+    ]

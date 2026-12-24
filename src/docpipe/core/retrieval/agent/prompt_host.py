@@ -24,6 +24,11 @@ class PromptHost:
         return PromptHost._read(name="graph")
 
     @staticmethod
+    def tool_reminder() -> str:
+        """Return the reminder for a model that replied before any tool ran."""
+        return PromptHost._read(name="tool_reminder")
+
+    @staticmethod
     def synthesis_prompt() -> str:
         """Return the instruction that ends exploration and asks for the final answer."""
         return PromptHost._read(name="synthesis")

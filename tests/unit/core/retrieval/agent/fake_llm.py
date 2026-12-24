@@ -57,6 +57,11 @@ class ScriptedLLM(LLMToolCallingPort):
         return len(self.requests)
 
 
+def looks_then(answer: str) -> ScriptedLLM:
+    """A model that calls ``describe_library`` and then answers."""
+    return ScriptedLLM(asks(call("describe_library")), says(answer))
+
+
 class NoArguments(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
