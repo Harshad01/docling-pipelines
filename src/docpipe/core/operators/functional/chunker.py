@@ -843,8 +843,8 @@ class ChunkerOperator(AbstractOperator):
             documents = []
             for idx, chunk in enumerate(chunks_data):
                 if isinstance(chunk, dict):
-                    # `text` has the headings, and `raw_text` is sent only when it was asked for.
-                    chunk_text = chunk.get("raw_text") or chunk.get("text", "")
+                    # `text` has the headings. It is also used when a server sends no `raw_text`.
+                    chunk_text = chunk.get("text" if self.contextualize else "raw_text") or chunk.get("text", "")
                 else:
                     chunk_text = str(chunk)
 

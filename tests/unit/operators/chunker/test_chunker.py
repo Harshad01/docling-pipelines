@@ -2144,8 +2144,7 @@ class TestDoclingServeSplitText:
         op = self._make_op()
         op.contextualize = contextualize
         mock_client = MagicMock()
-        chunk = {"text": "Acme Ltd\nTotal 5"} | ({} if contextualize else {"raw_text": "Total 5"})
-        mock_client.call_rest_json.return_value = {"chunks": [chunk]}
+        mock_client.call_rest_json.return_value = {"chunks": [{"text": "Acme Ltd\nTotal 5", "raw_text": "Total 5"}]}
         op._remote_chunking_client = mock_client
 
         docs = op._docling_serve_split_text(content="# Acme Ltd\n\nTotal 5")

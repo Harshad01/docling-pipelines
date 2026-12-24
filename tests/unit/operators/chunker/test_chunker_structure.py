@@ -613,7 +613,7 @@ class TestContextualize:
         assert [chunk["chunk"] for chunk in chunks] == ["Heading\nSome text."]
 
     @pytest.mark.parametrize(("value", "is_valid"), [(True, True), (False, True), ("yes", False), (1, False)])
-    def test_only_a_boolean_is_accepted(self, value, is_valid):
+    def test_only_a_boolean_is_accepted(self, *, value, is_valid):
         errors: list = []
 
         _operator(contextualize=value, chunk_size=512).validate(errors, [], [])
