@@ -5,14 +5,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 
+from docpipe.core.operators.graph.domain.ports.graph_read import GraphChunk
 from docpipe.core.operators.graph.domain.ports.source_chunk_read import SourceChunkReadPort
 from docpipe.core.operators.graph.domain.projection import SetGrant
-from docpipe.core.operators.graph.domain.read_contract import CallDeadline, ChunkRef, ReasonCode, SourceGrant
+from docpipe.core.operators.graph.domain.read_contract import CallDeadline, ChunkRef, SourceGrant
 from docpipe.core.retrieval.application.chunk_binding import AttachmentChunkBinding
-
-_UNAVAILABLE: ReasonCode = "source_unavailable"
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -42,18 +42,6 @@ class RecoveredEvidence:
     document_location: str | None
 
 
-@dataclass(frozen=True, kw_only=True)
-class RecoveryResult[T]:
-    """Outcome of a source recovery attempt; every failure carries a bounded reason code."""
-
-    value: T | None = None
-    reason: ReasonCode | None = None
-
-    def __post_init__(self) -> None:
-        if (self.value is None) != (self.reason is not None):
-            raise ValueError("value must be None if and only if reason is set")
-
-
 def normalize_whitespace_only(*, text: str) -> str:
     """Collapse whitespace runs into single ASCII spaces while preserving case."""
     return " ".join(text.split())
@@ -69,73 +57,42 @@ class SourceRecoveryService:
     def __init__(self, *, caller: str, reader: SourceChunkReadPort, reserved_principals: frozenset[str]) -> None:
         self._binding = AttachmentChunkBinding(caller=caller, reader=reader, reserved_principals=reserved_principals)
 
-    def recover_chunk(
-        self,
-        *,
-        grant: SetGrant,
-        chunk: ChunkRef,
-        source_revision: str,
-        graph_text: str | None,
-        deadline: CallDeadline,
-    ) -> RecoveryResult[RecoveredChunk]:
-        """Prove the chunk binding and return exact attachment text with nullable provenance."""
-        proved = self._binding.prove_chunk_evidence(
-            grant=grant,
-            document_id=chunk.document_id,
-            source_revision=source_revision,
-            chunk_sequence_number=chunk.chunk_sequence_number,
-            graph_text=graph_text,
-            deadline=deadline,
-        )
-        if proved is None:
-            return RecoveryResult(reason=_UNAVAILABLE)
-        proved_grant, evidence = proved
-        return RecoveryResult(
-            value=RecoveredChunk(
-                grant=proved_grant,
-                chunk_sequence_number=chunk.chunk_sequence_number,
+    def recover_chunks(
+        self, *, grant: SetGrant, chunks: Sequence[GraphChunk], deadline: CallDeadline
+    ) -> dict[ChunkRef, RecoveredChunk]:
+        """Return the attachment text and provenance of every chunk this set proves, with one read."""
+        proved = self._binding.prove_chunks_evidence(grant=grant, chunks=chunks, deadline=deadline)
+        return {
+            ref: RecoveredChunk(
+                grant=source,
+                chunk_sequence_number=ref.chunk_sequence_number,
                 text=evidence.text,
                 pages=evidence.pages,
                 document_name=evidence.document_name,
                 document_location=evidence.document_location,
             )
-        )
+            for ref, (source, evidence) in proved.items()
+        }
 
+    @classmethod
     def recover_evidence(
-        self,
-        *,
-        grant: SetGrant,
-        chunk: ChunkRef,
-        source_revision: str,
-        graph_text: str | None,
-        quote: str,
-        quote_start: int | None,
-        quote_end: int | None,
-        deadline: CallDeadline,
-    ) -> RecoveryResult[RecoveredEvidence]:
-        """Prove the chunk binding first, then validate quote and offsets against the proved text."""
-        recovered = self.recover_chunk(
-            grant=grant, chunk=chunk, source_revision=source_revision, graph_text=graph_text, deadline=deadline
-        )
-        if recovered.value is None:
-            return RecoveryResult(reason=_UNAVAILABLE)
-        proved_chunk = recovered.value
-        if not self._quote_matches_chunk(
-            source_text=proved_chunk.text, quote=quote, quote_start=quote_start, quote_end=quote_end
+        cls, *, chunk: RecoveredChunk, quote: str, quote_start: int | None, quote_end: int | None
+    ) -> RecoveredEvidence | None:
+        """Return the evidence of a quote, or None when the proved chunk does not hold it at its offsets."""
+        if not cls._quote_matches_chunk(
+            source_text=chunk.text, quote=quote, quote_start=quote_start, quote_end=quote_end
         ):
-            return RecoveryResult(reason=_UNAVAILABLE)
-        return RecoveryResult(
-            value=RecoveredEvidence(
-                grant=proved_chunk.grant,
-                chunk_sequence_number=proved_chunk.chunk_sequence_number,
-                quote=quote,
-                quote_start=quote_start,
-                quote_end=quote_end,
-                source_text=proved_chunk.text,
-                pages=proved_chunk.pages,
-                document_name=proved_chunk.document_name,
-                document_location=proved_chunk.document_location,
-            )
+            return None
+        return RecoveredEvidence(
+            grant=chunk.grant,
+            chunk_sequence_number=chunk.chunk_sequence_number,
+            quote=quote,
+            quote_start=quote_start,
+            quote_end=quote_end,
+            source_text=chunk.text,
+            pages=chunk.pages,
+            document_name=chunk.document_name,
+            document_location=chunk.document_location,
         )
 
     @staticmethod

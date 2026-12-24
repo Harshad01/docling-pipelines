@@ -14,7 +14,7 @@ Scenarios covered:
   - stale-revision chunk ref → source_unavailable
   - same fact ID in two documents → no two-hop path
   - task 2.7 three-mention: all-visible A-B-C non-clique, A-B-C clique, hidden-middle
-  - task 2.5 record-budget boundary: 1,000 completes, 1,001 gives candidate_limit, charged failing proof
+  - task 2.5 record-budget boundary: a call within its budget completes, one row more gives candidate_limit, charged failing proof
 """
 
 from __future__ import annotations
@@ -38,6 +38,7 @@ from docpipe.core.operators.graph.domain.read_contract import (
     RecordBudget,
 )
 from tests.unit.core.operators.graph.adapters.read_fixtures import (
+    ACL_UNPROTECTED,
     CALLER,
     GRAPH_ID,
     NAMESPACE,
@@ -56,6 +57,7 @@ from tests.unit.core.operators.graph.domain.identity_fixtures import (
     NON_CLIQUE_THRESHOLD,
     identity_documents,
 )
+from tests.unit.core.retrieval.application.fakes import expire_now
 from tests.unit.operators.storage.graph_store.conftest import NEO4J_ENV
 from tests.unit.operators.storage.graph_store.graph_documents import KeywordEmbedder
 
@@ -542,12 +544,34 @@ def test_budget_completes_with_a_moderate_input_on_both_backends(*, tmp_path: Pa
         assert "result_limit" not in result.reasons
 
 
-def test_budget_gives_candidate_limit_when_exhausted_on_both_backends(*, tmp_path: Path) -> None:
-    """A very large number of aliases exhausts the 1,000-row budget and gives candidate_limit."""
-    # 2,000 aliases comfortably exceed the budget regardless of per-call overhead.
-    world = _alias_world(count=2000)
+def test_one_entity_of_a_library_with_many_entities_expands_completely_on_both_backends(*, tmp_path: Path) -> None:
+    """A library with more than 1,000 entities does not stop the read of one entity and its facts."""
+    crowd = [
+        make_document(
+            document_id=f"crowd-{number}",
+            texts={0: "Many companies are named."},
+            entities=tuple(
+                EntitySpec(local_id=f"c{index}", name=f"Company {number}-{index}", chunks=(0,)) for index in range(300)
+            ),
+        )
+        for number in range(4)
+    ]
+    world = single_set_world(_base_doc(facts=(SUPPLY,)), *crowd)
 
-    for _name, result in _run_parity(world=world, tmp_path=tmp_path, tool="find_entities", name="Acme"):
+    for _name, result in _run_parity_with_entity(
+        world=world, tmp_path=tmp_path, tool="expand_entity", entity_name="Acme"
+    ):
+        assert result.items
+        assert result.reasons == ()
+
+
+def test_budget_gives_candidate_limit_when_exhausted_on_both_backends(*, tmp_path: Path) -> None:
+    """More aliases than the budget has units give candidate_limit."""
+    world = _alias_world(count=200)
+
+    for _name, result in _run_parity(
+        world=world, tmp_path=tmp_path, tool="find_entities", name="Acme", extra_budget=100
+    ):
         assert "candidate_limit" in result.reasons
 
 
@@ -575,3 +599,60 @@ def test_charged_row_failing_proof_on_both_backends(*, tmp_path: Path) -> None:
     ):
         assert result.items == ()
         assert "source_unavailable" in result.reasons
+
+
+def test_all_mentions_of_a_name_are_proved_in_one_step_on_both_backends(*, tmp_path: Path) -> None:
+    """A name in three documents of one set asks the verifier once for the three chunks, not three times."""
+    world = single_set_world(*identity_documents(), keywords=IDENTITY_KEYWORDS)
+    asked: list[set[str]] = []
+
+    class _Batches(FakeVerifier):
+        def prove_chunks(self, *, grant, chunks, deadline):
+            asked.append({chunk.ref.document_id for chunk in chunks})
+            return super().prove_chunks(grant=grant, chunks=chunks, deadline=deadline)
+
+    for name, backend in _backends(world=world, tmp_path=tmp_path):
+        asked.clear()
+        result = backend.reader.find_entities(
+            graph_id=GRAPH_ID,
+            scope=backend.scope_of(),
+            name="Acme",
+            verifier=_Batches(texts=world.verifier().texts),
+            deadline=CallDeadline.start(),
+            budget=RecordBudget(),
+        )
+        backend.close()
+
+        assert not result.incomplete, name
+        assert asked[0] == {document.document_id for document in identity_documents()}, name
+        assert len(asked) <= 2, name  # the mentions, then scoring chunks that no mention uses
+
+
+def test_a_deadline_while_the_second_set_is_proved_keeps_nothing_on_both_backends(*, tmp_path: Path) -> None:
+    """The chunks that the first set already proved are dropped too, and the reason is the deadline."""
+    first, second, _ = identity_documents()
+    world = World(
+        sets=tuple(
+            SetSpec(set_id=set_id, acl_state=ACL_UNPROTECTED, documents=(document,))
+            for set_id, document in (("set-a", first), ("set-b", second))
+        ),
+        keywords=IDENTITY_KEYWORDS,
+    )
+
+    class _ExpiresAtSecondSet(FakeVerifier):
+        def prove_chunks(self, *, grant, chunks, deadline):
+            if grant.set_id == "set-b":
+                expire_now(deadline=deadline)
+                return {}
+            return super().prove_chunks(grant=grant, chunks=chunks, deadline=deadline)
+
+    results = _run_parity(
+        world=world,
+        tmp_path=tmp_path,
+        tool="find_entities",
+        name="Acme",
+        verifier=_ExpiresAtSecondSet(texts=world.verifier().texts),
+    )
+    for name, result in results:
+        assert result.items == (), name
+        assert result.reasons == ("deadline",), name

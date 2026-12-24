@@ -12,6 +12,8 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 from docpipe.core.operators.graph.domain.models import CONTENT_REVISION_PREFIX
+from docpipe.core.operators.graph.domain.ports.graph_read import GraphChunk
+from docpipe.core.operators.graph.domain.projection import SetGrant
 from docpipe.core.operators.graph.domain.read_contract import (
     MAX_TOOL_RESULT_CHARS,
     CallDeadline,
@@ -25,10 +27,12 @@ from docpipe.core.operators.graph.domain.read_contract import (
     SourceGrant,
     merge_reasons,
 )
-from docpipe.core.retrieval.application.source_recovery import SourceRecoveryService
+from docpipe.core.retrieval.application.source_recovery import RecoveredChunk, SourceRecoveryService
 from docpipe.utils.infrastructure.logging import get_logger
 
 logger = get_logger()
+
+type _ChunksBySet = Mapping[str, Mapping[ChunkRef, RecoveredChunk]]
 
 _ENVELOPE_KEYS = frozenset({"literals", "time", "diagnostics"})
 _DIAGNOSTIC_ARRAY_KEYS = ("rejected_roles", "value_checks", "conflicting_proposals")
@@ -167,10 +171,11 @@ class EvidenceAssemblyService:
         assembled: list[AssembledFact] = []
         support_map = entity_support or {}
 
+        chunks_by_set = self._recover_chunks(facts=unique_facts, scope=scope, deadline=deadline)
         for fact in unique_facts:
             key = (fact.graph_id, fact.fact_id)
             recovered, fact_reasons = self._assemble_one_fact(
-                fact=fact, scope=scope, deadline=deadline, support_map=support_map
+                fact=fact, scope=scope, chunks_by_set=chunks_by_set, deadline=deadline, support_map=support_map
             )
             reasons.extend(fact_reasons)
             if recovered is None:
@@ -284,11 +289,31 @@ class EvidenceAssemblyService:
             reasons=merged,
         )
 
+    def _recover_chunks(self, *, facts: Sequence[GraphFact], scope: ReadScope, deadline: CallDeadline) -> _ChunksBySet:
+        """Read the evidence chunks of all facts together, one read per set. A set left out was not reached in time."""
+        chunks_by_set: dict[str, Mapping[ChunkRef, RecoveredChunk]] = {}
+        for grant in scope.active_grants:
+            if deadline.expired():
+                break
+            wanted = [
+                GraphChunk(
+                    ref=ChunkRef(document_id=entry.document_id, chunk_sequence_number=entry.chunk_sequence_number),
+                    source_revision=fact.source_revision,
+                    text=entry.source_text,
+                )
+                for fact in facts
+                for entry in fact.evidence
+                if self._grants_revision(grant=grant, document_id=entry.document_id, revision=fact.source_revision)
+            ]
+            chunks_by_set[grant.set_id] = self._recovery.recover_chunks(grant=grant, chunks=wanted, deadline=deadline)
+        return chunks_by_set
+
     def _assemble_one_fact(
         self,
         *,
         fact: GraphFact,
         scope: ReadScope,
+        chunks_by_set: _ChunksBySet,
         deadline: CallDeadline,
         support_map: Mapping[str, ProjectionSupport],
     ) -> tuple[AssembledFact | None, list[ReasonCode]]:
@@ -308,6 +333,7 @@ class EvidenceAssemblyService:
                 original_index=index,
                 source_revision=fact.source_revision,
                 scope=scope,
+                chunks_by_set=chunks_by_set,
                 deadline=deadline,
             )
             fact_reasons.extend(entry_reasons)
@@ -343,37 +369,28 @@ class EvidenceAssemblyService:
         original_index: int,
         source_revision: str,
         scope: ReadScope,
+        chunks_by_set: _ChunksBySet,
         deadline: CallDeadline,
     ) -> tuple[AssembledEvidence | None, list[ReasonCode]]:
-        """Prove one entry across the active grants for its revision without reading denied set text."""
-        if deadline.expired():
-            return None, [_DEADLINE]
-
+        """Check one entry against the chunk of every active grant for its revision."""
         chunk_ref = ChunkRef(document_id=entry.document_id, chunk_sequence_number=entry.chunk_sequence_number)
         proved = []
         hit_deadline = False
         for grant in scope.active_grants:
-            revision = grant.documents.get(entry.document_id)
-            if revision != source_revision or not self._is_content_revision(revision=source_revision):
+            if not self._grants_revision(grant=grant, document_id=entry.document_id, revision=source_revision):
                 continue
-            if deadline.expired():
-                hit_deadline = True
-                break
-            outcome = self._recovery.recover_evidence(
-                grant=grant,
-                chunk=chunk_ref,
-                source_revision=source_revision,
-                graph_text=entry.source_text,
-                quote=entry.quote,
-                quote_start=entry.quote_start,
-                quote_end=entry.quote_end,
-                deadline=deadline,
+            chunk = chunks_by_set.get(grant.set_id, {}).get(chunk_ref)
+            if chunk is None:
+                hit_deadline = hit_deadline or deadline.expired()
+                continue
+            # Another fact can ask for the same chunk with other text, so the proof is checked per entry.
+            if chunk.text != entry.source_text:
+                continue
+            evidence = self._recovery.recover_evidence(
+                chunk=chunk, quote=entry.quote, quote_start=entry.quote_start, quote_end=entry.quote_end
             )
-            if outcome.value is not None:
-                proved.append(outcome.value)
-            elif deadline.expired():
-                hit_deadline = True
-                break
+            if evidence is not None:
+                proved.append(evidence)
 
         reasons: list[ReasonCode] = []
         if hit_deadline:
@@ -408,6 +425,10 @@ class EvidenceAssemblyService:
             return
         if isinstance(max_chars, bool) or not isinstance(max_chars, int) or max_chars < 0:
             raise ValueError("max_chars must be an integer >= 0 or None")
+
+    @classmethod
+    def _grants_revision(cls, *, grant: SetGrant, document_id: str, revision: str) -> bool:
+        return grant.documents.get(document_id) == revision and cls._is_content_revision(revision=revision)
 
     @staticmethod
     def _is_content_revision(*, revision: str) -> bool:

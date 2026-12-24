@@ -106,7 +106,7 @@ class TestConstantsAndEnums:
         assert rc.MAX_CHUNK_CONTEXT_FACTS == 50
         assert rc.MAX_CHUNK_CONTEXT_ENTITIES == 50
         assert rc.MAX_EXPANSION_FANOUT == 100
-        assert rc.RECORD_BUDGET_LIMIT == 1000
+        assert rc.RECORD_BUDGET_LIMIT == 50_000
         assert rc.MAX_CALL_DEADLINE_SECONDS == 5.0
         assert "FactId" not in rc.__all__
         assert not hasattr(rc, "FactId")
@@ -281,10 +281,10 @@ class TestDeadlineAndBudget:
             rc.CallDeadline(expires_at=time.monotonic() + 10.0)
 
     def test_record_budget_fields_are_read_only(self) -> None:
-        budget = rc.RecordBudget()
+        budget = rc.RecordBudget(limit=1000)
         with pytest.raises(AttributeError):
             budget.limit = 1001  # type: ignore[misc]
-        assert budget.limit == rc.RECORD_BUDGET_LIMIT
+        assert budget.limit == 1000
 
         assert budget.charge(rows=1000) is True
         with pytest.raises(AttributeError):
@@ -296,7 +296,7 @@ class TestDeadlineAndBudget:
         assert budget.charge(rows=1) is False
 
     def test_record_budget_allows_exact_limit_and_rejects_overflow(self) -> None:
-        budget = rc.RecordBudget()
+        budget = rc.RecordBudget(limit=1000)
 
         assert budget.charge(rows=1000) is True
         assert budget.used == 1000
@@ -310,9 +310,9 @@ class TestDeadlineAndBudget:
 
     def test_record_budget_rejects_values_above_ceiling_or_inconsistent_used(self) -> None:
         with pytest.raises(ValueError, match="limit"):
-            rc.RecordBudget(limit=1001)
+            rc.RecordBudget(limit=rc.RECORD_BUDGET_LIMIT + 1)
         with pytest.raises(ValueError, match="used"):
-            rc.RecordBudget(used=1001)
+            rc.RecordBudget(used=rc.RECORD_BUDGET_LIMIT + 1)
         with pytest.raises(ValueError, match="used"):
             rc.RecordBudget(limit=5, used=6)
 

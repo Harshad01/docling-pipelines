@@ -411,8 +411,8 @@ Citation text SHALL be the attachment chunk whose binding is proven. A vector st
 Each tool SHALL cap results, visible fan-out, candidates examined, elapsed time and output characters within the agent's remaining budget. Its typed result SHALL include `items`, `incomplete` and bounded reason codes. Any cap, timeout, backend failure or unavailable evidence SHALL make coverage incomplete; a capped empty result SHALL NOT mean no match or no path.
 
 #### Scenario: Record budget is spent
-- **WHEN** a call needs more than 1,000 graph record rows (one unit per document, chunk, local-entity, mention, alias, fact, role, grounding or support row fetched from the store, after the scope predicates, including a fetched row that then fails the source proof; rows the predicates hide are never fetched or charged; the membership inventory, source hydration and serialization are not charged)
-- **THEN** it stops reading, returns only items whose rows were all read, and reports `incomplete: true` with `candidate_limit` and never a complete-empty result, while a call that finishes within 1,000 units is complete
+- **WHEN** a call needs more than 50,000 graph record rows (one unit per document, chunk, local-entity, mention, alias, fact, role, grounding or support row fetched from the store, after the scope predicates, including a fetched row that then fails the source proof; rows the predicates hide are never fetched or charged; the membership inventory, source hydration and serialization are not charged)
+- **THEN** it stops reading, returns only items whose rows were all read, and reports `incomplete: true` with `candidate_limit` and never a complete-empty result, while a call that finishes within 50,000 units is complete
 
 #### Scenario: Item cap applies once per call and kind
 - **WHEN** a call produces more than 50 entity items, 50 fact items or 20 paths, or `get_chunk_context` reaches more than 50 chunk items, 50 distinct facts or 50 distinct entity IDs across all its items

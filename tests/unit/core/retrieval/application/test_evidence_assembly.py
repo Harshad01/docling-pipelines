@@ -855,14 +855,14 @@ class TestDeadlineHandling:
         )
         deadline = CallDeadline.start()
         recovery = SourceRecoveryService(caller=CALLER, reader=store, reserved_principals=frozenset({LOCAL_PRINCIPAL}))
-        original_recover = recovery.recover_evidence
+        original_recover = recovery.recover_chunks
 
         def recover_then_expire(**kwargs: object) -> object:
             outcome = original_recover(**kwargs)  # type: ignore[arg-type]
             expire_now(deadline=deadline)
             return outcome
 
-        recovery.recover_evidence = recover_then_expire  # type: ignore[method-assign]
+        recovery.recover_chunks = recover_then_expire  # type: ignore[method-assign]
         service = EvidenceAssemblyService(recovery=recovery)
 
         result = service.assemble_facts(facts=[_fact()], scope=scope, deadline=deadline)
@@ -917,3 +917,43 @@ class TestDeadlineHandling:
         assert result.incomplete is True
         assert result.reasons == ("deadline",)
         assert store.reads == []
+
+
+class TestBatchedSourceReads:
+    def test_the_chunks_of_all_facts_of_a_set_are_read_together(self) -> None:
+        store, scope = _open_store_and_scope(
+            docs={f"doc-{i}": FakeDocument(doc_hash="h1", chunks=("Acme supplies Northwind.",)) for i in range(3)}
+        )
+        batches: list[int] = []
+
+        class _CountingStore(FakeSourceStore):
+            def read_authorized_chunks(self, **kwargs):
+                batches.append(len(kwargs["chunks"]))
+                return super().read_authorized_chunks(**kwargs)
+
+        counting = _CountingStore()
+        counting.sets = store.sets
+        facts = [
+            _fact(fact_id=f"fact-{i}", document_id=f"doc-{i}", evidence=(_entry(document_id=f"doc-{i}"),))
+            for i in range(3)
+        ]
+
+        result = _service(store=counting).assemble_facts(facts=facts, scope=scope, deadline=CallDeadline.start())
+
+        assert len(result.facts) == 3
+        assert batches == [3]
+
+    @pytest.mark.parametrize("order", [("other", "same"), ("same", "other")])
+    def test_only_the_fact_with_the_attachment_text_is_kept(self, order: tuple[str, str]) -> None:
+        store, scope = _open_store_and_scope(
+            docs={"doc-a": FakeDocument(doc_hash="h1", chunks=("Acme supplies Northwind.",))}
+        )
+        other_text = _entry(source_text="Acme supplies Northwind. And Contoso.")
+        facts = {"other": _fact(fact_id="other", evidence=(other_text,)), "same": _fact(fact_id="same")}
+
+        result = _service(store=store).assemble_facts(
+            facts=[facts[name] for name in order], scope=scope, deadline=CallDeadline.start()
+        )
+
+        assert [item.fact.fact_id for item in result.facts] == ["same"]
+        assert result.reasons == ("source_unavailable",)

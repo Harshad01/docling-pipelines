@@ -22,7 +22,7 @@ from docpipe.core.operators.graph.domain.ports.library_membership import (
     MembershipUnavailableError,
 )
 from docpipe.core.operators.graph.domain.ports.source_chunk_read import SourceReadError, SourceRow
-from docpipe.core.operators.graph.domain.read_contract import CallDeadline
+from docpipe.core.operators.graph.domain.read_contract import CallDeadline, ChunkRef
 from docpipe.core.retrieval.domain.ports.source_card_read import DocumentCard
 from docpipe.storage import StorageFactory
 from docpipe.storage.exceptions import StorageException
@@ -730,6 +730,130 @@ class TestReadAuthorizedChunkEvidence:
         assert recording.queries == []
 
 
+def _read_chunks(
+    *,
+    reader: DuckDBSourceReader,
+    chunks: list[tuple[str, int]],
+    allow: Callable[[str, SourceRow], bool] = lambda document_id, row: True,
+    deadline: CallDeadline | None = None,
+) -> dict[tuple[str, int], str]:
+    """The text of every chunk that one batch read returns."""
+    found = reader.read_authorized_chunks(
+        set_id=SET_ID,
+        chunks=[ChunkRef(document_id=document_id, chunk_sequence_number=number) for document_id, number in chunks],
+        is_authorized=allow,
+        deadline=deadline or _deadline(),
+    )
+    return {(ref.document_id, ref.chunk_sequence_number): evidence.text for ref, evidence in found.items()}
+
+
+class TestReadAuthorizedChunks:
+    def test_the_number_of_queries_does_not_grow_with_the_chunks(self, storage):
+        ids = [f"d{index}" for index in range(30)]
+        rows = [_row(doc_id=key, doc_hash="h", users=None, chunks=_inline(f"{key} zero", f"{key} one")) for key in ids]
+        _store(storage=storage, rows=rows)
+        few, many = _RecordingStorage(inner=storage), _RecordingStorage(inner=storage)
+
+        _read_chunks(reader=_reader(storage=few), chunks=[("d0", 0)])
+        found = _read_chunks(reader=_reader(storage=many), chunks=[(key, number) for key in ids for number in (0, 1)])
+
+        assert found == {(key, number): f"{key} {word}" for key in ids for number, word in enumerate(("zero", "one"))}
+        assert len(many.queries) == len(few.queries)
+
+    def test_more_documents_than_one_batch_are_all_read(self, storage, monkeypatch):
+        monkeypatch.setattr(source_reader, "_READ_BATCH", 2)
+        ids = [f"d{index}" for index in range(5)]
+        _store(storage=storage, rows=[_row(doc_id=key, doc_hash="h", users=None, chunks=_inline(key)) for key in ids])
+
+        found = _read_chunks(reader=_reader(storage=storage), chunks=[(key, 0) for key in ids])
+
+        assert found == {(key, 0): key for key in ids}
+
+    def test_the_evidence_equals_a_single_read(self, storage):
+        chunk = _inline("zero")[0] | {"structure": {"pages": [{"page_no": 2}]}}
+        row = _row(doc_id="a", doc_hash="h1", users=None, chunks=[chunk]) | {"name": "a.pdf", "path": "/a.pdf"}
+        _store(storage=storage, rows=[row])
+        reader = _reader(storage=storage)
+
+        found = reader.read_authorized_chunks(
+            set_id=SET_ID,
+            chunks=[ChunkRef(document_id="a", chunk_sequence_number=0)],
+            is_authorized=lambda document_id, row: True,
+            deadline=_deadline(),
+        )
+
+        assert list(found.values()) == [_read_evidence(reader=reader)]
+        assert next(iter(found.values())).pages == (2,)
+
+    def test_content_of_a_refused_document_is_never_selected(self, storage):
+        rows = [
+            _row(doc_id="mine", doc_hash="h", users=["alice"], chunks=_inline("open")),
+            _row(doc_id="theirs", doc_hash="h", users=["bob"], chunks=_inline("secret")),
+        ]
+        _store(storage=storage, rows=rows)
+        params: list[Any] = []
+
+        class _Spy(_RecordingStorage):
+            def execute_query(self, *, query: str, params: list[Any] | None = None, seen=params) -> pa.Table:
+                if "chunked_content" in query:
+                    seen.extend(params or [])
+                return super().execute_query(query=query, params=params)
+
+        found = _read_chunks(
+            reader=_reader(storage=_Spy(inner=storage)),
+            chunks=[("mine", 0), ("theirs", 0)],
+            allow=lambda document_id, row: row.allowed_users == ("alice",),
+        )
+
+        assert found == {("mine", 0): "open"}
+        assert params == ["mine"]
+
+    def test_a_document_that_changes_between_the_two_reads_is_refused(self, storage):
+        rows = [_row(doc_id=key, doc_hash="h", users=None, chunks=_inline(key)) for key in ("a", "b")]
+        _store(storage=storage, rows=rows)
+        checks: list[str] = []
+
+        def allow(document_id: str, row: SourceRow) -> bool:
+            checks.append(document_id)
+            return checks.count("a") < 2 or document_id != "a"
+
+        assert _read_chunks(reader=_reader(storage=storage), chunks=[("a", 0), ("b", 0)], allow=allow) == {
+            ("b", 0): "b"
+        }
+
+    def test_a_bad_document_does_not_stop_the_others(self, tmp_path):
+        rows = [
+            _row(doc_id="good", doc_hash="h", users=None, chunks=_inline("good")),
+            _row(doc_id="malformed", doc_hash="h", users=None, chunks="not json"),
+            _row(doc_id="no-file", doc_hash="h", users=None, chunks={"chunks_memmap_file": str(tmp_path / "gone")}),
+            _row(doc_id="bad-users", doc_hash="h", users="{", chunks=_inline("x")),  # type: ignore[arg-type]
+            _row(doc_id="twice", doc_hash="h", users=None, chunks=_inline("x")),
+            _row(doc_id="twice", doc_hash="h", users=None, chunks=_inline("x")),
+        ]
+        # The table storage keeps chunk lists as JSON text.
+        rows = [
+            row | {"name": None, "path": None}
+            if isinstance(row["chunked_content"], str)
+            else row | {"name": None, "path": None, "chunked_content": json.dumps(row["chunked_content"])}
+            for row in rows
+        ]
+        canned = _CannedStorage(rows=rows, columns=["id", "doc_id_hash", "allowed_users", "chunked_content"])
+        ids = ("good", "malformed", "no-file", "bad-users", "twice", "missing")
+
+        found = _read_chunks(reader=_reader(storage=canned), chunks=[(key, 0) for key in ids] + [("good", 7)])
+
+        assert found == {("good", 0): "good"}
+
+    @pytest.mark.parametrize("query", [1, 2, 3])
+    def test_a_deadline_during_any_query_returns_nothing(self, storage, query):
+        _store(storage=storage, rows=[_row(doc_id="a", doc_hash="h1", users=None, chunks=_inline("zero"))])
+        deadline = _deadline()
+        expiring = _ExpiringStorage(inner=storage, deadline=deadline, expire_after_query=query)
+
+        with pytest.raises(SourceReadError):
+            _read_chunks(reader=_reader(storage=expiring), chunks=[("a", 0)], deadline=deadline)
+
+
 def _table_chunk(*, tables: list[dict[str, Any]], sequence: int = 0) -> dict[str, Any]:
     return {"chunk": "text", "chunk_sequence_number": sequence, "structure": {"tables": tables}}
 
@@ -773,7 +897,7 @@ class TestIterTables:
         assert _iter_tables(reader=_reader(storage=canned), ids=["a"]) == {"a": ["a1"]}
 
     def test_more_documents_than_one_batch_are_all_read(self, storage, monkeypatch):
-        monkeypatch.setattr(source_reader, "_TABLE_READ_BATCH", 2)
+        monkeypatch.setattr(source_reader, "_READ_BATCH", 2)
         ids = [f"d{index}" for index in range(5)]
         rows = [_row(doc_id=key, doc_hash="h", users=None, chunks=[_table_chunk(tables=[{"ref": key}])]) for key in ids]
         _store(storage=storage, rows=rows)

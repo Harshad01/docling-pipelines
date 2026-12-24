@@ -663,7 +663,7 @@ class Session:
             facts=self.ledger.facts(),
             lookups=self.ledger.lookups(),
             chunks=self.ledger.chunks(),
-            deadline=CallDeadline.start(),
+            seconds=60,
         )
         return checked, GraphCitations.from_revalidated(checked=checked)
 

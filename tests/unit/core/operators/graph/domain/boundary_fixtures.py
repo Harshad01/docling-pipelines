@@ -204,7 +204,7 @@ def support_pair_with_failing_chunk_fixture() -> SupportPairCase:
 
 
 def charged_row_failing_proof_fixture() -> ChargedProofFailureFixture:
-    """One fetched row at the 1,000-unit boundary whose graph text fails attachment proof."""
+    """One fetched row at the budget boundary whose graph text fails attachment proof."""
     rev = "content:h1"
     grant = SetGrant(set_id="set-a", acl_state=ACL_UNPROTECTED, documents={"doc-a": rev})
     return ChargedProofFailureFixture(

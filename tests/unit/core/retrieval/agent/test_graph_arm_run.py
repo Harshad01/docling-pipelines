@@ -231,7 +231,7 @@ class TestRevocationAfterDelivery:
         assert llm.calls == 4
         assert result.graph_evidence == []
         assert "Acme supplies Northwind [doc:doc-prot]" not in (result.generated_text or "")
-        assert "no longer available" in result.generated_text
+        assert "could not be confirmed again" in result.generated_text
         assert result.status == AgentRunStatus.PARTIAL
         assert result.graph_coverage["incomplete"] is True
         assert "source_unavailable" in result.graph_coverage["reasons"]
@@ -395,7 +395,7 @@ class TestChunkOnlyEvidence:
 
         baseline = [FakeTool("describe_library").agent_tool]
         assert [tool.name for tool in started.tools(baseline=baseline)] == ["describe_library"]
-        delivery = started.finish(answer="Plain.", records=[], incomplete=False, deadline=CallDeadline.start())
+        delivery = started.finish(answer="Plain.", records=[], incomplete=False, seconds=60)
         assert delivery.graph_coverage["reasons"] == ["deadline"]
 
 
