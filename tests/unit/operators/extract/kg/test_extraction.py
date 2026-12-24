@@ -378,16 +378,17 @@ class TestIssuer:
         'ENTITY|e1|4|Orchard Lane Ltd|company|"Orchard Lane Ltd"\nENTITY|e2|4|M. Reyes|person|"Bill to: M. Reyes"\n'
     )
 
-    def fact_of(self, *, fact):
+    @classmethod
+    def fact_of(cls, *, fact):
         row = lease_row()
-        row["chunked_content"][0]["chunk"] = self.TEXT
+        row["chunked_content"][0]["chunk"] = cls.TEXT
         port = lease_port(
-            extraction=lambda user: f"{self.ENTITIES}{fact}ROLE|f1|issuer|e1\nNONE|5\nEND\n", admission=keep_every_name
+            extraction=lambda user: f"{cls.ENTITIES}{fact}ROLE|f1|issuer|e1\nNONE|5\nEND\n", admission=keep_every_name
         )
         rows, _ = run(make_operator(port), row)
         return rows[0]["kg_facts"][0], rows[0]["kg_entities"][0]
 
-    def test_a_name_at_the_head_is_linked_to_its_document_although_another_name_stands_in_between(self):
+    def test_an_issuer_fact_is_accepted_although_another_name_stands_in_its_quote(self):
         fact, issuer = self.fact_of(
             fact="FACT|f1|4|issued|Orchard Lane Ltd issued invoice 4471.|"
             '"Orchard Lane Ltd Bill to: M. Reyes Invoice number: 4471"\nDETAIL|f1|invoice number|4471\n'

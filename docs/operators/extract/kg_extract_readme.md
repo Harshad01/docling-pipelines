@@ -308,7 +308,8 @@ piece, and a failure then fails the chunk.
 ### Known limits
 
 - The issuer comes from the model's reading of the letterhead. A letterhead that the text extraction misses, such as a
-  logo, gives no issuer fact.
+  logo, gives no issuer fact. If the text then starts with another name, such as the recipient of a letter, that name can
+  be taken for the issuer.
 - A number followed by different short words in the statement and in the quote (such as `5 per` and `5 for`) is marked
   `value_not_in_quote`, because the words can be units.
 - A quote that covers a whole table row holds all values of that row. A fact that gives the gross price as the net price

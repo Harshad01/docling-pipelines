@@ -36,6 +36,10 @@ def test_there_are_exactly_five_versioned_prompt_files():
     assert all(load_prompt(name=name).strip() for name in PROMPT_FILES)
 
 
+def test_open_and_schema_guided_prompts_ask_for_the_issuer_in_the_letterhead():
+    assert all("letterhead" in extraction_system_prompt(with_fields=guided) for guided in (False, True))
+
+
 def test_schema_guided_prompt_adds_the_fields_section_after_named_things():
     open_prompt = extraction_system_prompt(with_fields=False)
     guided = extraction_system_prompt(with_fields=True)

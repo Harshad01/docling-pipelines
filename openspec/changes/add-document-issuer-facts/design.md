@@ -42,7 +42,7 @@ A rule that every entity needs a fact was considered. In 40 contracts, 65 of 2,8
 
 ## Measured result
 
-One model, one run each. "Before" is a complete run of the library with version 2 of the prompt, or the same documents with version 2.
+One model, one run each. "Before" is version 2 of the prompt on the same documents: for invoices and contracts a complete run of the library, for the mixed set a run of its own.
 
 | Documents | | Before | Now |
 |---|---|---|---|
@@ -60,7 +60,9 @@ No issuer fact of the 150 invoices names another company than the seller. The is
 - **The invoices come from four layouts.** Real letterheads differ more. The mixed set covers some of this, but it is small.
 - **The rule was tuned on the same invoices.** The final wording was measured on all 150, of which 40 were used to compare wordings.
 - **A model answers differently each time.** Between the two runs, single contracts have from 26 fewer to 36 more accepted facts. Small differences in the table say little.
-- **A logo is no text.** Without the name in the chunk there is no issuer fact.
+- **A logo is no text.** Without the name in the chunk there is no right issuer fact. If a letter then starts with its recipient, the model can take the recipient for the issuer. The same can happen with a client name on a cover page or a company name above an article. The measured documents hold no such case, and letters and certificates were not measured at all.
+- **How many issuers are found outside of invoices is not measured.** For the other documents only false issuers and accepted facts were counted.
+- **A short name of the issuer.** A fact that names the issuer by a defined short name is still accepted, but the model could now leave the issuer out of it.
 - **Other models.** Only one model was measured. The rule names no model.
 
 ## Migration

@@ -4,7 +4,7 @@
 
 Many invoices print their seller only as a name at the top. No line says "Seller:". The extractor finds the company, but often writes no fact about it, because its prompt rightly says that two names near each other are no fact. In a library of 150 invoices, 61 had no accepted fact with their seller. A question such as "which invoices did this company send?" then misses them in the graph.
 
-The same holds for letters, receipts, certificates and reports. Who issued them is shown by the letterhead, not by a sentence.
+The same holds for letters, receipts, certificates and reports. Who issued them is shown by the letterhead, not by a sentence. Only invoices were measured for this.
 
 ## What Changes
 
