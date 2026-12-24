@@ -64,6 +64,7 @@ distributed workloads.
 | `doc_column` | string | No | `"content"` | Input column containing text to chunk |
 | `retain_original_content` | boolean | No | `false` | Keep the original content column in the output table |
 | `docling_tokenizer` | string | No | `"sentence-transformers/all-MiniLM-L6-v2"` | HuggingFace tokenizer for `hybrid` chunking only |
+| `contextualize` | boolean | No | `false` | Add the headings and captions of a chunk to its text, for `hybrid` chunking only. Use it when names appear only in headings, for example the seller of an invoice |
 
 ### Semantic chunking parameters
 

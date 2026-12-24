@@ -78,6 +78,8 @@ SEMANTIC_EMBEDDINGS_MODEL_KEY: str = "semantic_embeddings_model"
 # Docling Chunking Constants
 DOCLING_TOKENIZER_KEY: str = "docling_tokenizer"
 DOCLING_TOKENIZER_DEFAULT: str = "sentence-transformers/all-MiniLM-L6-v2"
+CONTEXTUALIZE_KEY: str = "contextualize"
+CONTEXTUALIZE_DEFAULT: bool = False  # Headings stay out of the chunk text unless asked for
 DOCLING_CHUNK_SIZE_MIN: int = 100  # Minimum chunk size in tokens for Docling
 DOCLING_CHUNK_SIZE_MAX: int = 2048  # Maximum chunk size in tokens for Docling
 
@@ -221,6 +223,7 @@ class ChunkerOperator(AbstractOperator):
                 - breakpoint_threshold_type (str): Boundary detection method (default: "percentile")
                 - breakpoint_threshold_amount (float): Threshold value (default: None)
                 - docling_tokenizer (str): Tokenizer for docling chunking (default: "sentence-transformers/all-MiniLM-L6-v2")
+                - contextualize (bool): Add the headings of a chunk to its text, hybrid only (default: False)
                 - retain_original_content (bool): Keep original content (default: False)
         """
         super().__init__(config)
@@ -239,6 +242,7 @@ class ChunkerOperator(AbstractOperator):
             BREAKPOINT_THRESHOLD_AMOUNT_KEY, BREAKPOINT_THRESHOLD_AMOUNT_DEFAULT
         )
         self.docling_tokenizer: str = config.get(DOCLING_TOKENIZER_KEY, DOCLING_TOKENIZER_DEFAULT)
+        self.contextualize: bool = config.get(CONTEXTUALIZE_KEY, CONTEXTUALIZE_DEFAULT)
 
         # Summarization configuration (nested structure only)
         summarization_config = config.get(OperatorConstants.Config.SUMMARIZATION, {})
@@ -468,6 +472,14 @@ class ChunkerOperator(AbstractOperator):
                     OperatorConstants.Config.DEFAULT: DOCLING_TOKENIZER_DEFAULT,
                     OperatorConstants.Misc.TYPE: AttributeDataTypes.STRING,
                 },
+                CONTEXTUALIZE_KEY: {
+                    OperatorConstants.Misc.NAME: "Add Headings To Chunks",
+                    OperatorConstants.Config.DESCRIPTION: "Add the headings and captions of a chunk to its text."
+                    " Used for hybrid chunking only.",
+                    OperatorConstants.Config.REQUIRED: False,
+                    OperatorConstants.Config.DEFAULT: CONTEXTUALIZE_DEFAULT,
+                    OperatorConstants.Misc.TYPE: AttributeDataTypes.BOOLEAN,
+                },
                 RETAIN_ORIGINAL_CONTENT_KEY: {
                     OperatorConstants.Misc.NAME: "Retain Original Content",
                     OperatorConstants.Config.DESCRIPTION: "Whether to keep the original content column after chunking",
@@ -586,13 +598,15 @@ class ChunkerOperator(AbstractOperator):
                 )
             )
 
-        # Validate retain_original_content type
-        if self.should_validate_field(field_value=self.retain_original_content):
-            if not isinstance(self.retain_original_content, bool):
+        for name, value in (
+            (RETAIN_ORIGINAL_CONTENT_KEY, self.retain_original_content),
+            (CONTEXTUALIZE_KEY, self.contextualize),
+        ):
+            if self.should_validate_field(field_value=value) and not isinstance(value, bool):
                 errors.append(
                     ValidationMessage.create(
-                        message=f"Invalid type for retain_original_content: expected bool, got {type(self.retain_original_content).__name__}",
-                        message_code="CHUNKER_INVALID_RETAIN_ORIGINAL_CONTENT_TYPE",
+                        message=f"Invalid type for {name}: expected bool, got {type(value).__name__}",
+                        message_code=f"CHUNKER_INVALID_{name.upper()}_TYPE",
                     )
                 )
 
@@ -780,7 +794,7 @@ class ChunkerOperator(AbstractOperator):
                     "max_tokens": self.chunk_size,
                     "merge_peers": True,
                     "use_markdown_tables": False,
-                    "include_raw_text": False,
+                    "include_raw_text": not self.contextualize,
                 },
             }
 
@@ -829,7 +843,8 @@ class ChunkerOperator(AbstractOperator):
             documents = []
             for idx, chunk in enumerate(chunks_data):
                 if isinstance(chunk, dict):
-                    chunk_text = chunk.get("text", "")
+                    # `text` has the headings, and `raw_text` is sent only when it was asked for.
+                    chunk_text = chunk.get("raw_text") or chunk.get("text", "")
                 else:
                     chunk_text = str(chunk)
 
@@ -1217,7 +1232,8 @@ class ChunkerOperator(AbstractOperator):
                         confidence=confidence,
                         emitted_table_refs=emitted_table_refs,
                     )
-                docs.append(Document(page_content=chunk.text, metadata=chunk_metadata))
+                chunk_text = chunker.contextualize(chunk) if self.contextualize else chunk.text
+                docs.append(Document(page_content=chunk_text, metadata=chunk_metadata))
 
             logger.debug(
                 "Docling chunking created %s chunks",

@@ -590,6 +590,32 @@ class TestStrategiesFromTheChunkerUpgradeChange:
     def test_page_chunks_carry_structure_and_empty_headings(self):
         raise AssertionError
 
-    @pytest.mark.skip(reason=reason)
-    def test_contextualize_changes_chunk_text_but_not_structure(self):
-        raise AssertionError
+
+@pytest.mark.unit
+class TestContextualize:
+    def test_headings_are_added_to_the_text_and_the_structure_stays_the_same(self):
+        rows = _rows(names=["invoice.pdf"])
+        plain = _chunks(_operator().transform(rows)[0][0])[0]
+
+        with_headings = _chunks(_operator(contextualize=True).transform(rows)[0][0])[0]
+
+        assert any(chunk[STRUCTURE]["headings"] for chunk in plain)
+        for before, after in zip(plain, with_headings, strict=True):
+            assert after["chunk"] == "\n".join([*(before[STRUCTURE]["headings"] or []), before["chunk"]])
+            assert after[STRUCTURE] == before[STRUCTURE]
+            assert after["start_index"] == before["start_index"]
+
+    def test_headings_are_added_for_a_row_without_json(self):
+        rows = _rows(names=["page.html"], with_json_column=False)
+
+        chunks = _chunks(_operator(contextualize=True).transform(rows)[0][0])[0]
+
+        assert [chunk["chunk"] for chunk in chunks] == ["Heading\nSome text."]
+
+    @pytest.mark.parametrize(("value", "is_valid"), [(True, True), (False, True), ("yes", False), (1, False)])
+    def test_only_a_boolean_is_accepted(self, value, is_valid):
+        errors: list = []
+
+        _operator(contextualize=value, chunk_size=512).validate(errors, [], [])
+
+        assert (not any("contextualize" in str(error) for error in errors)) is is_valid

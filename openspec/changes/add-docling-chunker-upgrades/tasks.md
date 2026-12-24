@@ -1,9 +1,16 @@
 # Tasks
 
+Section 0 ships first, for the existing `hybrid` type only. The other sections add the new chunk types and options.
+
+## 0. Contextualization of hybrid chunks
+
+- [x] 0.1 [backend] (1 h) Add `contextualize` to `ChunkerOperator` for local and remote hybrid chunks, with its type check, metadata, error scope and docs; test the text with and without headings, the unchanged `structure` and `start_index`, a row without JSON and the remote raw text
+- [x] 0.2 [backend] (1 h) Extract facts from ten real documents with `contextualize: true` and check that names from headings reach the facts
+
 ## 1. Docling Chunker Strategies & Contextualization
 
-- [ ] 1.1 [backend] Extend `ChunkType` with `HIERARCHICAL = "hierarchical"` and `PAGE = "page"` and add configuration attributes (`contextualize`, `merge_peers`, `repeat_table_header`, `always_emit_headings`, `omit_header_on_overflow`, `merge_list_items`) to `ChunkerOperator.__init__` in `src/docpipe/core/operators/functional/chunker.py`; verify initialization defaults via `pytest tests/unit/operators/chunker/test_chunker.py`.
-- [ ] 1.2 [backend] Update `ChunkerOperator._get_docling_chunker()`, `_docling_split_text()`, and `_docling_serve_split_text()` in `src/docpipe/core/operators/functional/chunker.py` to instantiate `HybridChunker`, `HierarchicalChunker`, and `PageChunker`, apply `chunker.contextualize(chunk)` when `contextualize=True`, and route remote `hierarchical` chunking to `/v1/chunk/hierarchical/source`; verify with unit tests in `tests/unit/operators/chunker/test_chunker.py` covering `hierarchical`, `page`, `contextualize`, and `HybridChunker`/`HierarchicalChunker` flags.
+- [ ] 1.1 [backend] Extend `ChunkType` with `HIERARCHICAL = "hierarchical"` and `PAGE = "page"` and add configuration attributes (`merge_peers`, `repeat_table_header`, `always_emit_headings`, `omit_header_on_overflow`, `merge_list_items`) to `ChunkerOperator.__init__` in `src/docpipe/core/operators/functional/chunker.py`; verify initialization defaults via `pytest tests/unit/operators/chunker/test_chunker.py`.
+- [ ] 1.2 [backend] Update `ChunkerOperator._get_docling_chunker()`, `_docling_split_text()`, and `_docling_serve_split_text()` in `src/docpipe/core/operators/functional/chunker.py` to instantiate `HybridChunker`, `HierarchicalChunker`, and `PageChunker`, apply the existing `contextualize` option to the new types, and route remote `hierarchical` chunking to `/v1/chunk/hierarchical/source`; verify with unit tests in `tests/unit/operators/chunker/test_chunker.py` covering `hierarchical`, `page`, `contextualize`, and `HybridChunker`/`HierarchicalChunker` flags.
 
 ## 2. Strategy-Scoped Validation & Operator Metadata
 
