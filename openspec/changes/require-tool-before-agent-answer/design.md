@@ -6,9 +6,9 @@
 
 ## Decisions
 
-**Count tool calls, not words.** The loop already counts tool calls. A count of zero means that nothing from the library is in the conversation, whatever the text says. This covers both seen cases and every model. A search for known markers would cover one model and miss the made-up answer.
+**Look at the tools that ran, not at the words.** If no tool has run, nothing from the library is in the conversation, whatever the text says. A call with an unknown name or invalid arguments counts against the limits, but it runs no tool. This covers both seen cases and every model. A search for known markers would cover one model and miss the made-up answer.
 
-**Remind once.** A second reminder costs time and seldom helps a model that ignored the first. The reminder is a file next to the other prompts.
+**Remind once.** The reminder is only sent when a call and time are left for the reply. Otherwise it would stand right before the instruction to stop using tools. A second reminder costs time and seldom helps a model that ignored the first. The reminder is a file next to the other prompts.
 
 **Use the final answer call that exists.** It has no tools and says to use only tool results. A model without results can then only say that it found nothing. The run is marked incomplete, because the library was not read.
 
@@ -19,7 +19,9 @@ One model (Qwen4 35B), first turn of a run, without running the tools.
 | Case | Turns | Real tool call after the reminder |
 |---|---|---|
 | The seen text with a tool call written as text, two questions | 40 | 40 |
-| A made-up answer to a contract question | 20 | 20 |
+| A made-up answer to a contract question | 20 | 19 |
+
+In the one miss the model wrote its call as text again, so the run would end with the final answer call and as partial. These tests end with the tool call. Whether the later answer is right was not measured here.
 
 In 120 first turns over 60 different questions, 2 had no tool call. Both refused a question that the library cannot answer, and both called a tool after the reminder.
 

@@ -7,7 +7,7 @@ Every model call and every tool call is counted against ``AgentLimits``. There a
 model call ends the run. The last model call and ``synthesis_reserve_ms`` are kept for the final answer:
 a model call or a tool call during exploration is cut off before the reserve, and only the final call may use it.
 
-A run that has called no tool has read nothing, so its text is not an answer. The model is reminded once.
+As long as no tool has run, nothing was read, so a text reply is not an answer. The model is reminded once.
 """
 
 import asyncio
@@ -64,6 +64,8 @@ class _RunState:
     started_at: float
     llm_calls: int = 0
     tool_calls: int = 0
+    # A call with an unknown name or bad arguments counts above, but runs no tool.
+    tool_ran: bool = False
     input_tokens: int = 0
     output_tokens: int = 0
     delivered_chars: int = 0
@@ -118,9 +120,9 @@ class AgentLoop:
                 return self._finish(state=state, answer=None)
             messages.append(reply.as_assistant_message())
             if reply.content and not reply.tool_calls:
-                if state.tool_calls:
+                if state.tool_ran:
                     return self._finish(state=state, answer=reply.content)
-                if reminded:
+                if reminded or not self._may_explore(state=state):
                     break
                 reminded = True
                 messages.append({"role": "user", "content": tool_reminder})
@@ -128,7 +130,7 @@ class AgentLoop:
             empty_turn = not reply.tool_calls
             for call in reply.tool_calls:
                 messages.append(await self._answer_call(state=state, call=call, tools_by_name=tools_by_name))
-        if not empty_turn or not state.tool_calls:
+        if not empty_turn or not state.tool_ran:
             state.incomplete = True
         if not self._may_synthesize(state=state):
             state.incomplete = True
@@ -153,6 +155,7 @@ class AgentLoop:
         )
 
     def _may_synthesize(self, *, state: _RunState) -> bool:
+        """The final answer needs a model call and any time at all."""
         return (
             state.llm_calls < self._limits.max_llm_calls and self._elapsed_ms(state=state) < self._limits.max_elapsed_ms
         )
@@ -201,6 +204,7 @@ class AgentLoop:
         elif arguments is None:
             outcome = ToolOutcome.failed(error=INVALID_ARGUMENTS)
         else:
+            state.tool_ran = True
             outcome = await self._execute(state=state, tool=tool, arguments=arguments)
         delivered = self._fit(state=state, outcome=outcome)
         content = delivered.to_json()
@@ -258,6 +262,7 @@ class AgentLoop:
             kept.pop()
 
     def _finish(self, *, state: _RunState, answer: str | None) -> LoopResult:
+        """Freeze the counters of the run into its result."""
         return LoopResult(
             answer=answer,
             records=tuple(state.records),
@@ -276,9 +281,11 @@ class AgentLoop:
         )
 
     def _elapsed_ms(self, *, state: _RunState) -> int:
+        """Time since the run began, which may be before the loop started."""
         return int((self._clock() - state.started_at) * 1000)
 
     def _remaining_seconds(self, *, state: _RunState) -> float:
+        """Time left for the whole run, with the synthesis reserve."""
         return (self._limits.max_elapsed_ms - self._elapsed_ms(state=state)) / 1000
 
     def _exploration_seconds(self, *, state: _RunState) -> float:
@@ -296,4 +303,5 @@ class AgentLoop:
 
     @staticmethod
     def _tool_message(*, call: ToolCall, content: str) -> dict[str, Any]:
+        """The chat message that answers ``call``."""
         return {"role": "tool", "tool_call_id": call.id, "content": content}

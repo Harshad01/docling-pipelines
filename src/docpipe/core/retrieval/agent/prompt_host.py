@@ -25,7 +25,7 @@ class PromptHost:
 
     @staticmethod
     def tool_reminder() -> str:
-        """Return the reminder for a model that replied before it called any tool."""
+        """Return the reminder for a model that replied before any tool ran."""
         return PromptHost._read(name="tool_reminder")
 
     @staticmethod

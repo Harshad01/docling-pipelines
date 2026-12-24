@@ -85,7 +85,7 @@ class TestAnswering:
         assert llm.requests[1]["tools"] == []
 
 
-class TestReplyBeforeTheFirstToolCall:
+class TestReplyBeforeAToolHasRun:
     @pytest.mark.parametrize("text", ["I'll look.\n<function=vector_search>\n</function>", "Yes, with 90 days notice."])
     def test_it_is_not_delivered_and_the_reminded_model_can_still_use_its_tools(self, text):
         llm = ScriptedLLM(says(text), asks(call("vector_search")), says("Found it."))
@@ -111,7 +111,28 @@ class TestReplyBeforeTheFirstToolCall:
         result = run_loop(llm, [FakeTool()], max_llm_calls=2)
 
         assert llm.requests[1]["tools"] == []
+        assert [message["role"] for message in llm.requests[1]["messages"]] == ["system", "user", "assistant", "user"]
+        assert llm.requests[1]["messages"][-1]["content"] == SYNTHESIS
         assert (result.answer, llm.calls, result.incomplete) == ("I found nothing.", 2, True)
+
+    def test_no_reminder_is_sent_when_only_the_time_of_the_final_answer_is_left(self):
+        clock = FakeClock()
+        llm = ScriptedLLM(says("A guess."), says("I found nothing."))
+        llm.on_call = lambda: clock.advance(seconds=100) if llm.calls == 1 else None
+
+        result = run_loop(llm, [FakeTool()], clock=clock, max_elapsed_ms=120_000, synthesis_reserve_ms=30_000)
+
+        assert REMINDER not in [message["content"] for message in llm.requests[1]["messages"]]
+        assert (result.answer, llm.calls, result.incomplete) == ("I found nothing.", 2, True)
+
+    @pytest.mark.parametrize("bad_call", [call("no_such_tool"), call("vector_search", arguments="not json")])
+    def test_a_call_that_runs_no_tool_does_not_make_the_next_text_an_answer(self, bad_call):
+        llm = ScriptedLLM(asks(bad_call), says("A guess."), says("The same guess."), says("I found nothing."))
+
+        result = run_loop(llm, [FakeTool()])
+
+        assert llm.requests[2]["messages"][-1]["content"] == REMINDER
+        assert (result.answer, result.budget.tool_calls, result.incomplete) == ("I found nothing.", 1, True)
 
     def test_a_model_that_calls_a_tool_first_is_never_reminded(self):
         llm = ScriptedLLM(asks(call("vector_search")), says("Found it."))
@@ -147,7 +168,7 @@ class TestPairedToolCalls:
 
     def test_arguments_sent_as_an_object_instead_of_text_are_refused_without_failing_the_run(self):
         object_arguments = ToolCall(id="a", name="vector_search", arguments={"query": "ok"})  # type: ignore[arg-type]
-        llm = ScriptedLLM(asks(object_arguments), says("Done."))
+        llm = ScriptedLLM(asks(object_arguments), asks(call("vector_search", arguments={"query": "ok"})), says("Done."))
 
         result = run_loop(llm, [FakeTool(takes_query=True)])
 
