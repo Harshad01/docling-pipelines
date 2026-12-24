@@ -52,6 +52,7 @@ card and of ordinary graph use.
   previous revision
 - One JSON answer format for every model. Its schema is sent with each request, so a provider that enforces schemas
   cannot return a malformed entry
+- The company, person or organisation in a letterhead as the issuer of the document, in a fact of its own
 - One smaller retry with the same model; retries of the provider itself stay in the provider adapter
 - Inspectable run metadata under `kg_extraction`
 
@@ -306,6 +307,8 @@ piece, and a failure then fails the chunk.
 
 ### Known limits
 
+- The issuer comes from the model's reading of the letterhead. A letterhead that the text extraction misses, such as a
+  logo, gives no issuer fact.
 - A number followed by different short words in the statement and in the quote (such as `5 per` and `5 for`) is marked
   `value_not_in_quote`, because the words can be units.
 - A quote that covers a whole table row holds all values of that row. A fact that gives the gross price as the net price

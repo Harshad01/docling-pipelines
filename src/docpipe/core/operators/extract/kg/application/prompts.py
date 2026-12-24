@@ -11,7 +11,7 @@ from importlib import resources
 from docpipe.core.operators.extract.kg.domain.models import ClassField
 
 PROMPT_FILES = {
-    "open_extraction": "open_extraction.v2.txt",
+    "open_extraction": "open_extraction.v3.txt",
     "schema_section": "schema_section.v2.txt",
     "admission": "admission.v2.txt",
     "table_shape": "table_shape.v2.txt",

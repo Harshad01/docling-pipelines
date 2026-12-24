@@ -32,7 +32,7 @@ from tests.unit.operators.extract.kg import prompt_examples as examples
 
 def test_there_are_exactly_five_versioned_prompt_files():
     assert set(PROMPT_FILES) == {"open_extraction", "schema_section", "admission", "table_shape", "card"}
-    assert set(prompt_versions().values()) == {"v2"}
+    assert prompt_versions() == {name: "v3" if name == "open_extraction" else "v2" for name in PROMPT_FILES}
     assert all(load_prompt(name=name).strip() for name in PROMPT_FILES)
 
 
