@@ -943,14 +943,17 @@ class TestBatchedSourceReads:
         assert len(result.facts) == 3
         assert batches == [3]
 
-    def test_a_fact_with_other_text_for_a_proved_chunk_is_omitted(self) -> None:
+    @pytest.mark.parametrize("order", [("other", "same"), ("same", "other")])
+    def test_only_the_fact_with_the_attachment_text_is_kept(self, order: tuple[str, str]) -> None:
         store, scope = _open_store_and_scope(
             docs={"doc-a": FakeDocument(doc_hash="h1", chunks=("Acme supplies Northwind.",))}
         )
         other_text = _entry(source_text="Acme supplies Northwind. And Contoso.")
-        facts = [_fact(fact_id="other", evidence=(other_text,)), _fact(fact_id="same")]
+        facts = {"other": _fact(fact_id="other", evidence=(other_text,)), "same": _fact(fact_id="same")}
 
-        result = _service(store=store).assemble_facts(facts=facts, scope=scope, deadline=CallDeadline.start())
+        result = _service(store=store).assemble_facts(
+            facts=[facts[name] for name in order], scope=scope, deadline=CallDeadline.start()
+        )
 
         assert [item.fact.fact_id for item in result.facts] == ["same"]
         assert result.reasons == ("source_unavailable",)

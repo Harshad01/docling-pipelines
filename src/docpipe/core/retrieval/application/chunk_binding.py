@@ -99,18 +99,20 @@ class AttachmentChunkBinding:
         """Prove many chunks of one set with one read; a chunk this set does not prove is left out."""
         if grant.acl_state not in _KNOWN_ACL_STATES:
             return {}
-        asked = {
-            chunk.ref: chunk
-            for chunk in chunks
-            if chunk.text and grant.documents.get(chunk.ref.document_id) == chunk.source_revision
-        }
-        if not asked or deadline.expired():
+        # Callers can ask for one chunk with different texts, so every asked text is kept.
+        texts: dict[ChunkRef, set[str]] = {}
+        revisions: dict[str, str] = {}
+        for chunk in chunks:
+            document_id = chunk.ref.document_id
+            if chunk.text and grant.documents.get(document_id) == chunk.source_revision:
+                texts.setdefault(chunk.ref, set()).add(chunk.text)
+                revisions[document_id] = chunk.source_revision
+        if not texts or deadline.expired():
             return {}
-        revisions = {ref.document_id: chunk.source_revision for ref, chunk in asked.items()}
         try:
             read = self._reader.read_authorized_chunks(
                 set_id=grant.set_id,
-                chunks=list(asked),
+                chunks=list(texts),
                 is_authorized=lambda document_id, row: self._authorizes(
                     row=row, acl_state=grant.acl_state, source_revision=revisions[document_id]
                 ),
@@ -122,7 +124,7 @@ class AttachmentChunkBinding:
             return {}
         proved = {}
         for ref, evidence in read.items():
-            if evidence.text != asked[ref].text:
+            if evidence.text not in texts[ref]:
                 continue
             source = SourceGrant(
                 set_id=grant.set_id, document_id=ref.document_id, source_revision=revisions[ref.document_id]
