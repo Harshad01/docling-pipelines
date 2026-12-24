@@ -125,11 +125,13 @@ class TestReplyBeforeAToolHasRun:
         assert REMINDER not in [message["content"] for message in llm.requests[1]["messages"]]
         assert (result.answer, llm.calls, result.incomplete) == ("I found nothing.", 2, True)
 
-    @pytest.mark.parametrize("bad_call", [call("no_such_tool"), call("vector_search", arguments="not json")])
+    @pytest.mark.parametrize(
+        "bad_call", [call("no_such_tool"), call("vector_search", arguments="not json"), call("vector_search")]
+    )
     def test_a_call_that_runs_no_tool_does_not_make_the_next_text_an_answer(self, bad_call):
         llm = ScriptedLLM(asks(bad_call), says("A guess."), says("The same guess."), says("I found nothing."))
 
-        result = run_loop(llm, [FakeTool()])
+        result = run_loop(llm, [FakeTool(takes_query=True)])
 
         assert llm.requests[2]["messages"][-1]["content"] == REMINDER
         assert (result.answer, result.budget.tool_calls, result.incomplete) == ("I found nothing.", 1, True)

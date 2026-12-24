@@ -204,8 +204,8 @@ class AgentLoop:
         elif arguments is None:
             outcome = ToolOutcome.failed(error=INVALID_ARGUMENTS)
         else:
-            state.tool_ran = True
             outcome = await self._execute(state=state, tool=tool, arguments=arguments)
+        state.tool_ran = state.tool_ran or outcome.error is None
         delivered = self._fit(state=state, outcome=outcome)
         content = delivered.to_json()
         state.delivered_chars += len(content)
