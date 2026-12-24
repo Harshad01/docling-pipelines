@@ -32,8 +32,12 @@ from tests.unit.operators.extract.kg import prompt_examples as examples
 
 def test_there_are_exactly_five_versioned_prompt_files():
     assert set(PROMPT_FILES) == {"open_extraction", "schema_section", "admission", "table_shape", "card"}
-    assert set(prompt_versions().values()) == {"v2"}
+    assert prompt_versions() == {name: "v3" if name == "open_extraction" else "v2" for name in PROMPT_FILES}
     assert all(load_prompt(name=name).strip() for name in PROMPT_FILES)
+
+
+def test_open_and_schema_guided_prompts_ask_for_the_issuer_in_the_letterhead():
+    assert all("letterhead" in extraction_system_prompt(with_fields=guided) for guided in (False, True))
 
 
 def test_schema_guided_prompt_adds_the_fields_section_after_named_things():

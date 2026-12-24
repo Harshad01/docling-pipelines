@@ -6,6 +6,7 @@ Facts
 - A fact is one statement the text makes: an action, event, obligation, right, finding, definition, measurement, state or relation. Write one fact for each statement, with every named participant it has, however many.
 - Keep the whole meaning: negation, conditions, possibility and obligation, quantities, and who says, finds or claims it. Do not present a question, a claim or a hypothetical as established.
 - Do not infer a fact only because two names appear near each other.
+- Where a name stands can be a statement. A company, person or organisation in the letterhead of a document issued that document. A party that only the text or a signature block names is not in a letterhead. Write one separate fact for this. Its only participant is that name, its statement starts with the name, and the number or title that identifies the document is a value. Quote from the name to that number or title. Write the other facts of the document without this name, unless their own quote contains it.
 - Skip page furniture: page numbers, running headers and footers, tables of contents, reference lists, and a title or caption on its own.
 - Use only what the chunk states. Never add outside knowledge.
 

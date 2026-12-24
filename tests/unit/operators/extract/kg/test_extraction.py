@@ -169,7 +169,7 @@ class TestMetadata:
         assert report["sources"] == {"open_llm": 3}
         assert (report["chunks_extracted"], report["chunks_empty"], report["chunks_failed"]) == (1, 1, 0)
         assert set(report["timings_seconds"]) >= {"extraction", "admission", "assembly", "card"}
-        assert report["prompt_versions"]["open_extraction"] == "v2"
+        assert report["prompt_versions"]["open_extraction"] == "v3"
 
     def test_sampling_settings_reach_every_call(self):
         port = lease_port()
@@ -368,6 +368,42 @@ class TestRoles:
         rows, _ = run(make_operator(port), row)
 
         assert rows[0]["kg_facts"][0]["disposition"] == expected_disposition
+
+
+class TestIssuer:
+    """An invoice that shows its seller only as the first line, without a label."""
+
+    TEXT = "Orchard Lane Ltd\nBill to: M. Reyes\nInvoice number: 4471\nDue date: 2025-08-15"
+    ENTITIES = (
+        'ENTITY|e1|4|Orchard Lane Ltd|company|"Orchard Lane Ltd"\nENTITY|e2|4|M. Reyes|person|"Bill to: M. Reyes"\n'
+    )
+
+    @classmethod
+    def fact_of(cls, *, fact):
+        row = lease_row()
+        row["chunked_content"][0]["chunk"] = cls.TEXT
+        port = lease_port(
+            extraction=lambda user: f"{cls.ENTITIES}{fact}ROLE|f1|issuer|e1\nNONE|5\nEND\n", admission=keep_every_name
+        )
+        rows, _ = run(make_operator(port), row)
+        return rows[0]["kg_facts"][0], rows[0]["kg_entities"][0]
+
+    def test_an_issuer_fact_is_accepted_although_another_name_stands_in_its_quote(self):
+        fact, issuer = self.fact_of(
+            fact="FACT|f1|4|issued|Orchard Lane Ltd issued invoice 4471.|"
+            '"Orchard Lane Ltd Bill to: M. Reyes Invoice number: 4471"\nDETAIL|f1|invoice number|4471\n'
+        )
+
+        assert fact["disposition"] == "accepted"
+        assert fact["roles"] == [{"role": "issuer", "entity_id": issuer["entity_id"]}]
+
+    def test_an_issuer_that_the_quote_does_not_hold_is_flagged(self):
+        fact, _ = self.fact_of(
+            fact="FACT|f1|4|due date|The invoice issued by Orchard Lane Ltd is due on 2025-08-15.|"
+            '"Due date: 2025-08-15"\n'
+        )
+
+        assert fact["flag_reasons"] == ["role_not_in_quote"]
 
 
 class TestAliases:
