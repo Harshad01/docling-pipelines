@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: The Docling-pipeline Contributors
+# SPDX-License-Identifier: MIT
+
 """Flow API DTOs for request/response serialization and validation.
 
 DTOs maintain separation from domain models (hexagonal architecture) and handle
