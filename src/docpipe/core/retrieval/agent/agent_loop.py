@@ -6,6 +6,8 @@
 Every model call and every tool call is counted against ``AgentLimits``. There are no retries: a failed
 model call ends the run. The last model call and ``synthesis_reserve_ms`` are kept for the final answer:
 a model call or a tool call during exploration is cut off before the reserve, and only the final call may use it.
+
+A run that has called no tool has read nothing, so its text is not an answer. The model is reminded once.
 """
 
 import asyncio
@@ -85,6 +87,7 @@ class AgentLoop:
         *,
         system_prompt: str,
         user_prompt: str,
+        tool_reminder: str,
         synthesis_prompt: str,
         tools: Sequence[AgentTool],
         before_synthesis: Callable[[Sequence[ToolRecord], float], bool] | None = None,
@@ -106,6 +109,7 @@ class AgentLoop:
         ]
         # A turn with no text and no tool call hands over to the final answer call.
         empty_turn = False
+        reminded = False
         while not empty_turn and self._may_explore(state=state):
             reply = await self._ask(
                 state=state, messages=messages, schemas=schemas, seconds=self._exploration_seconds(state=state)
@@ -114,11 +118,17 @@ class AgentLoop:
                 return self._finish(state=state, answer=None)
             messages.append(reply.as_assistant_message())
             if reply.content and not reply.tool_calls:
-                return self._finish(state=state, answer=reply.content)
+                if state.tool_calls:
+                    return self._finish(state=state, answer=reply.content)
+                if reminded:
+                    break
+                reminded = True
+                messages.append({"role": "user", "content": tool_reminder})
+                continue
             empty_turn = not reply.tool_calls
             for call in reply.tool_calls:
                 messages.append(await self._answer_call(state=state, call=call, tools_by_name=tools_by_name))
-        if not empty_turn:
+        if not empty_turn or not state.tool_calls:
             state.incomplete = True
         if not self._may_synthesize(state=state):
             state.incomplete = True

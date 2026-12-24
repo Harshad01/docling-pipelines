@@ -20,7 +20,15 @@ from docpipe.core.retrieval.agent.table_tools import TABLE_TOOL_NAMES, TableTool
 from docpipe.core.retrieval.application import library_population
 from docpipe.core.retrieval.application.library_tables import LibraryTables, TableResult
 from docpipe.core.retrieval.domain.agent_run import AgentRunRequest, AgentRunStatus, VectorHit
-from tests.unit.core.retrieval.agent.fake_llm import ScriptedLLM, asks, call, change_before_the_answer, limits, says
+from tests.unit.core.retrieval.agent.fake_llm import (
+    ScriptedLLM,
+    asks,
+    call,
+    change_before_the_answer,
+    limits,
+    looks_then,
+    says,
+)
 from tests.unit.core.retrieval.application.fakes import expire_now
 from tests.unit.core.retrieval.application.table_fakes import FakeTableStore, grid, library, table_source
 from tests.unit.core.retrieval.vector_fakes import (
@@ -203,7 +211,7 @@ class TestAgentRun:
     def test_an_answer_without_table_evidence_is_not_checked(self, store, monkeypatch):
         monkeypatch.setattr(LibraryTables, "sources_hold", lambda self, **_: pytest.fail("nothing to check"))
 
-        result = run(store=store, llm=ScriptedLLM(says("I could not find it.")))
+        result = run(store=store, llm=looks_then("I could not find it."))
 
         assert result.generated_text == "I could not find it."
 

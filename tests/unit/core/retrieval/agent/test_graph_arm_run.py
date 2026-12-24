@@ -17,7 +17,7 @@ from docpipe.core.operators.graph.domain.read_contract import CallDeadline, Chun
 from docpipe.core.retrieval.agent.agent_runner import RetrievalAgentRunner
 from docpipe.core.retrieval.application.vector_retriever import VectorRetriever
 from docpipe.core.retrieval.domain.agent_run import AgentRunRequest, AgentRunStatus
-from tests.unit.core.retrieval.agent.fake_llm import FakeTool, ScriptedLLM, asks, call, limits, says
+from tests.unit.core.retrieval.agent.fake_llm import FakeTool, ScriptedLLM, asks, call, limits, looks_then, says
 from tests.unit.core.retrieval.application.graph_run_fakes import (
     LIBRARY,
     FakeOpener,
@@ -153,7 +153,7 @@ class TestGraphArm:
     def test_a_run_without_a_graph_call_still_reports_empty_evidence_and_complete_coverage(self, backend):
         world = GraphWorld(backend=backend)
 
-        result = run(runner(ScriptedLLM(says("Plain answer.")), extension=world.extension()))
+        result = run(runner(looks_then("Plain answer."), extension=world.extension()))
 
         assert (result.graph_evidence, result.graph_coverage) == (
             [],
@@ -163,7 +163,7 @@ class TestGraphArm:
 
     def test_a_target_that_cannot_be_opened_gets_no_tools_and_reports_unavailable(self, backend):
         world = GraphWorld(backend=backend)
-        llm = ScriptedLLM(says("Plain answer."))
+        llm = looks_then("Plain answer.")
 
         result = run(
             runner(llm, extension=world.extension(opener=FakeOpener(error=RuntimeError("bolt://private-host"))))
@@ -401,7 +401,7 @@ class TestChunkOnlyEvidence:
 
 class TestBaselineArm:
     def test_the_baseline_arm_shows_no_graph_tool_prompt_or_response_field(self):
-        llm = ScriptedLLM(says("Plain answer."))
+        llm = looks_then("Plain answer.")
 
         result = run(runner(llm))
 
@@ -411,7 +411,7 @@ class TestBaselineArm:
         assert (result.graph_evidence, result.graph_coverage) == (None, None)
 
     def test_the_graph_arm_adds_only_graph_tools_facts_and_fragment_to_the_baseline_request(self):
-        baseline_llm, graph_llm = ScriptedLLM(says("Done.")), ScriptedLLM(says("Done."))
+        baseline_llm, graph_llm = looks_then("Done."), looks_then("Done.")
 
         run(runner(baseline_llm))
         run(runner(graph_llm, extension=GraphWorld().extension()))

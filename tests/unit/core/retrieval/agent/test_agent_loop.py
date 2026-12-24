@@ -24,6 +24,7 @@ from tests.unit.core.retrieval.agent.fake_llm import (
 )
 from tests.unit.core.retrieval.fake_clock import FakeClock
 
+REMINDER = "Use a tool."
 SYNTHESIS = "Answer now."
 
 
@@ -33,6 +34,7 @@ def run_loop(llm, tools, *, clock=None, before_synthesis=None, started_at=None, 
         loop.run(
             system_prompt="system",
             user_prompt="question?",
+            tool_reminder=REMINDER,
             synthesis_prompt=SYNTHESIS,
             tools=[t.agent_tool for t in tools],
             before_synthesis=before_synthesis,
@@ -46,14 +48,6 @@ def tool_messages(request) -> list[dict]:
 
 
 class TestAnswering:
-    def test_a_model_that_answers_at_once_uses_one_call_and_no_tool(self):
-        llm = ScriptedLLM(says("Done."))
-
-        result = run_loop(llm, [FakeTool()])
-
-        assert (result.answer, result.budget.llm_calls, result.budget.tool_calls) == ("Done.", 1, 0)
-        assert (result.trace, result.incomplete) == ((), False)
-
     def test_a_tool_result_is_returned_to_the_model_under_the_same_call_id(self):
         search = FakeTool()
         llm = ScriptedLLM(
@@ -73,7 +67,7 @@ class TestAnswering:
         assert [(record.tool, record.items) for record in result.records] == [("vector_search", [hit_item("d1")])]
 
     def test_the_first_request_carries_the_prompts_the_schemas_and_a_timeout(self):
-        llm = ScriptedLLM(says("Done."))
+        llm = ScriptedLLM(asks(call("vector_search")), says("Done."))
 
         run_loop(llm, [FakeTool(), FakeTool("describe_library")])
 
@@ -87,8 +81,44 @@ class TestAnswering:
 
         result = run_loop(llm, [FakeTool()])
 
-        assert (result.answer, llm.calls) == ("Final.", 2)
+        assert (result.answer, llm.calls, result.incomplete) == ("Final.", 2, True)
         assert llm.requests[1]["tools"] == []
+
+
+class TestReplyBeforeTheFirstToolCall:
+    @pytest.mark.parametrize("text", ["I'll look.\n<function=vector_search>\n</function>", "Yes, with 90 days notice."])
+    def test_it_is_not_delivered_and_the_reminded_model_can_still_use_its_tools(self, text):
+        llm = ScriptedLLM(says(text), asks(call("vector_search")), says("Found it."))
+
+        result = run_loop(llm, [FakeTool()])
+
+        assert llm.requests[1]["messages"][-1] == {"role": "user", "content": REMINDER}
+        assert llm.requests[1]["tools"] == llm.requests[0]["tools"]
+        assert (result.answer, result.budget.llm_calls, result.incomplete) == ("Found it.", 3, False)
+
+    def test_a_model_that_ignores_the_reminder_gets_the_final_answer_call_and_ends_incomplete(self):
+        llm = ScriptedLLM(says("A guess."), says("The same guess."), says("I found nothing."))
+
+        result = run_loop(llm, [FakeTool()])
+
+        assert llm.requests[2]["messages"][-1] == {"role": "user", "content": SYNTHESIS}
+        assert llm.requests[2]["tools"] == []
+        assert (result.answer, llm.calls, result.incomplete) == ("I found nothing.", 3, True)
+
+    def test_the_reminder_does_not_take_the_model_call_of_the_final_answer(self):
+        llm = ScriptedLLM(says("A guess."), says("I found nothing."))
+
+        result = run_loop(llm, [FakeTool()], max_llm_calls=2)
+
+        assert llm.requests[1]["tools"] == []
+        assert (result.answer, llm.calls, result.incomplete) == ("I found nothing.", 2, True)
+
+    def test_a_model_that_calls_a_tool_first_is_never_reminded(self):
+        llm = ScriptedLLM(asks(call("vector_search")), says("Found it."))
+
+        run_loop(llm, [FakeTool()])
+
+        assert all(message["content"] != REMINDER for request in llm.requests for message in request["messages"])
 
 
 class TestPairedToolCalls:
@@ -279,7 +309,13 @@ class TestCancellation:
 
         async def scenario() -> None:
             task = asyncio.create_task(
-                loop.run(system_prompt="s", user_prompt="q", synthesis_prompt=SYNTHESIS, tools=[search.agent_tool])
+                loop.run(
+                    system_prompt="s",
+                    user_prompt="q",
+                    tool_reminder=REMINDER,
+                    synthesis_prompt=SYNTHESIS,
+                    tools=[search.agent_tool],
+                )
             )
             await asyncio.to_thread(gate.entered.wait, 5)
             task.cancel()
@@ -377,7 +413,7 @@ class TestBeforeSynthesis:
             calls.append(1)
             return True
 
-        llm = ScriptedLLM(says("At once."))
+        llm = ScriptedLLM(asks(call("vector_search")), says("Found it."))
 
         run_loop(llm, [FakeTool()], before_synthesis=hook)
 

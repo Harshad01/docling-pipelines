@@ -34,7 +34,12 @@ class TestPromptFragment:
         prompts = Path(prompt_host.__file__).parent / "prompts"
 
         assert (prompts / "graph.md").is_file()
-        assert {path.name for path in prompts.iterdir()} == {"system.md", "synthesis.md", "graph.md"}
+        assert {path.name for path in prompts.iterdir()} == {
+            "system.md",
+            "synthesis.md",
+            "graph.md",
+            "tool_reminder.md",
+        }
 
     def test_the_fragment_names_all_five_tools_and_their_selectors(self):
         text = PromptHost.graph_fragment()

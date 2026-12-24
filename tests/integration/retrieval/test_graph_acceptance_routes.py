@@ -48,7 +48,7 @@ from tests.unit.api.routes.test_retrieval_agent_routes import (
     SUBMIT,
     assert_error,
 )
-from tests.unit.core.retrieval.agent.fake_llm import Gate, ScriptedLLM, asks, call, says
+from tests.unit.core.retrieval.agent.fake_llm import Gate, ScriptedLLM, asks, call, looks_then, says
 from tests.unit.core.retrieval.agent.test_graph_arm_run import HandleAwareLLM
 from tests.unit.core.retrieval.fake_clock import FakeClock
 
@@ -199,7 +199,7 @@ class TestTerminalBody:
                 assert entry["source_text"] == stored["chunk"]
 
     def test_the_baseline_arm_over_the_same_library_has_neither_graph_key(self, make_client, library_id):
-        llm = ScriptedLLM(says("No evidence."))
+        llm = looks_then("No evidence.")
         client = make_client(llm=llm, graph_tools=False)
 
         response = run_to_the_end(client, library=library_id)

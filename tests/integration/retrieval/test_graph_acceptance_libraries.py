@@ -258,7 +258,7 @@ class TestUnmappedConnection:
     def test_a_run_over_only_the_unmapped_label_has_no_graph_evidence_and_says_why(self, databases):
         result = run_agent(
             databases=databases,
-            llm=TwoHandleLLM(says("I could not read the graph.")),
+            llm=TwoHandleLLM(asks(call("describe_library")), says("I could not read the graph.")),
             library_id=databases.library("beta"),
             graph_stores=self.beta_unmapped(databases),
         )

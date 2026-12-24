@@ -80,6 +80,7 @@ class RetrievalAgentRunner:
             outcome = await AgentLoop(llm=self._llm, limits=self._limits, clock=self._clock).run(
                 system_prompt=PromptHost.system_prompt(fragment=session.prompt_fragment),
                 user_prompt=request.query,
+                tool_reminder=PromptHost.tool_reminder(),
                 synthesis_prompt=PromptHost.synthesis_prompt(),
                 tools=tools,
                 before_synthesis=lambda records, seconds: session.before_synthesis(records=records, seconds=seconds),
