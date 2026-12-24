@@ -11,6 +11,7 @@
   - Add `"page"` (`ChunkType.PAGE`) backed by `docling_core.transforms.chunker.page_chunker.PageChunker` (creates one chunk per page with non-empty serialized content; documents without page metadata are treated as a single page).
 - **Heading contextualization (`contextualize`)**:
   - Add boolean configuration parameter `contextualize` (default `False`) for Docling chunkers (`hybrid`, `hierarchical`, `page`). When `True`, serialize each chunk via `chunker.contextualize(chunk)` instead of `chunk.text` using the context available in each chunk; page chunks without heading metadata do not gain synthesized parent headings.
+  - A name that is printed only as a heading, such as the seller of an invoice, is otherwise missing from the chunk text. Embeddings and `kg_extract` then never see it. In a library of 150 invoices this was the case for 149 sellers.
 - **Configurable Docling chunker parameters**:
   - Expose `merge_peers: bool = True`, `repeat_table_header: bool = True`, `always_emit_headings: bool = False`, and `omit_header_on_overflow: bool = False` for `HybridChunker` (`chunk_type="hybrid"`).
   - Expose `merge_list_items: bool = True` and `always_emit_headings: bool = False` for `HierarchicalChunker` (`chunk_type="hierarchical"`).

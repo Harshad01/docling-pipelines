@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: The Docling-pipeline Contributors
+# SPDX-License-Identifier: MIT
+
 """Flow API DTOs for request/response serialization and validation.
 
 DTOs maintain separation from domain models (hexagonal architecture) and handle
@@ -1010,6 +1013,7 @@ _MESSAGE_CODE_TO_SCOPE: dict[str, ValidationErrorScope] = {
     "CHUNKER_INVALID_CHUNK_OVERLAP_TYPE": ValidationErrorScope.NODE_CONFIG,
     "CHUNK_OVERLAP_EXCEEDS_THRESHOLD": ValidationErrorScope.NODE_CONFIG,
     "CHUNKER_INVALID_RETAIN_ORIGINAL_CONTENT_TYPE": ValidationErrorScope.NODE_CONFIG,
+    "CHUNKER_INVALID_CONTEXTUALIZE_TYPE": ValidationErrorScope.NODE_CONFIG,
     "DOCLING_SERVE_BASE_URL_REQUIRED": ValidationErrorScope.NODE_CONFIG,
     "DOCLING_SERVE_TIMEOUT_INVALID": ValidationErrorScope.NODE_CONFIG,
     "DOCLING_SERVE_POLL_INTERVAL_INVALID": ValidationErrorScope.NODE_CONFIG,

@@ -64,6 +64,7 @@ distributed workloads.
 | `doc_column` | string | No | `"content"` | Input column containing text to chunk |
 | `retain_original_content` | boolean | No | `false` | Keep the original content column in the output table |
 | `docling_tokenizer` | string | No | `"sentence-transformers/all-MiniLM-L6-v2"` | HuggingFace tokenizer for `hybrid` chunking only |
+| `contextualize` | boolean | No | `false` | Add the headings and captions of a chunk to its text, for `hybrid` chunking only. Use it when names appear only in headings, for example the seller of an invoice. Set it to `true` to keep the headings that `docling_serve` chunks always had in earlier versions |
 
 ### Semantic chunking parameters
 
@@ -306,6 +307,7 @@ Memory-mapped chunk storage holds the same `structure` as inline output. The `em
 | Very large number of tiny chunks | `chunk_size` is too small | Increase `chunk_size`; recommend 512–1024 tokens for hybrid |
 | Chunks have `structure` = `null` and `structure_unparsed_docs` is above 0 | `content_json` cannot be loaded as a `DoclingDocument`, for example JSON from an older or newer Docling schema | Re-extract with `additional_formats: ["json"]` on a docling-serve that matches the installed `docling-core` |
 | Chunk text differs from earlier runs of the same flow | The flow now passes `content_json`, so chunks are cut from the Docling JSON instead of the document column | Remove `json` from the extract `additional_formats` to chunk the document column as before |
+| `docling_serve` chunks no longer contain headings | Headings are now added only on request, as for local chunks | Set `contextualize: true` |
 | Downstream embeddings fail | Input column name mismatch | Ensure the `doc_column` matches what `ExtractOperator` writes (default: `content`) |
 
 ---

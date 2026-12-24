@@ -2139,6 +2139,20 @@ class TestDoclingServeSplitText:
         assert payload["convert_options"]["from_formats"] == ["md"]
         assert docs[0].metadata["doc_name"] == doc_name
 
+    @pytest.mark.parametrize(("contextualize", "expected"), [(False, "Total 5"), (True, "Acme Ltd\nTotal 5")])
+    def test_remote_text_has_headings_only_with_contextualize(self, *, contextualize: bool, expected: str) -> None:
+        op = self._make_op()
+        op.contextualize = contextualize
+        mock_client = MagicMock()
+        mock_client.call_rest_json.return_value = {"chunks": [{"text": "Acme Ltd\nTotal 5", "raw_text": "Total 5"}]}
+        op._remote_chunking_client = mock_client
+
+        docs = op._docling_serve_split_text(content="# Acme Ltd\n\nTotal 5")
+
+        options = mock_client.call_rest_json.call_args.kwargs["json_data"]["chunking_options"]
+        assert options["include_raw_text"] is not contextualize
+        assert [doc.page_content for doc in docs] == [expected]
+
     def test_returns_empty_list_when_no_chunks(self):
         op = self._make_op()
         mock_client = MagicMock()
