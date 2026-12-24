@@ -6,14 +6,15 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterable
 from dataclasses import dataclass
 
-from docpipe.core.operators.graph.adapters.file.read_session import ReadSession, Row
-from docpipe.core.operators.graph.adapters.file.read_sql import chunk_by_key, documents_by_id
+from docpipe.core.operators.graph.adapters.file.read_session import ReadSession, ReadStop, Row
+from docpipe.core.operators.graph.adapters.file.read_sql import chunks_by_keys, documents_by_id
 from docpipe.core.operators.graph.domain.chunk_pages import pages_from_structure
-from docpipe.core.operators.graph.domain.ports.graph_read import ChunkBindingVerifier
+from docpipe.core.operators.graph.domain.ports.graph_read import ChunkBindingVerifier, GraphChunk
 from docpipe.core.operators.graph.domain.projection import SetGrant
-from docpipe.core.operators.graph.domain.read_contract import SourceGrant
+from docpipe.core.operators.graph.domain.read_contract import ChunkRef, SourceGrant
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -61,46 +62,67 @@ class SourceReader:
 
     def chunk_row(self, *, document_id: str, sequence: int) -> Row | None:
         """Return the stored chunk of a document served at its stored revision, or None."""
-        key = (document_id, sequence)
-        if key not in self._chunk_rows:
-            rows = self._session.fetch(body=chunk_by_key(document_id=document_id, sequence=sequence))
-            self._chunk_rows[key] = rows[0] if rows else None
-        return self._chunk_rows[key]
+        self._load_chunk_rows(keys=[(document_id, sequence)])
+        return self._chunk_rows[(document_id, sequence)]
+
+    def load_proofs(self, *, keys: Iterable[tuple[str, int]]) -> None:
+        """Prove many chunk bindings together, or note `source_unavailable`; at the deadline none of them is kept."""
+        wanted = [key for key in dict.fromkeys(keys) if key not in self._proofs]
+        if not wanted:
+            return
+        documents = self.documents(document_ids=[document_id for document_id, _ in wanted])
+        served = {document_id for document_id, document in documents.items() if document and document.grants}
+        self._load_chunk_rows(keys=[key for key in wanted if key[0] in served])
+        proofs: dict[tuple[str, int], ProvenChunk] = {}
+        for grant in sorted(self._session.scope.active_grants, key=lambda grant: grant.set_id):
+            proofs |= self._prove_with(grant=grant, keys=[key for key in wanted if key not in proofs])
+            if self._session.deadline.expired():
+                raise ReadStop(reason="deadline")
+        for key in wanted:
+            self._proofs[key] = proofs.get(key)
+            if key not in proofs:
+                self._session.note("source_unavailable")
 
     def proven_chunk(self, *, document_id: str, sequence: int) -> ProvenChunk | None:
         """Prove a chunk binding, or return None and note `source_unavailable`."""
-        key = (document_id, sequence)
-        if key not in self._proofs:
-            self._proofs[key] = self._prove(document_id=document_id, sequence=sequence)
-            if self._proofs[key] is None:
-                self._session.note("source_unavailable")
-        return self._proofs[key]
+        self.load_proofs(keys=[(document_id, sequence)])
+        return self._proofs[(document_id, sequence)]
 
-    def _prove(self, *, document_id: str, sequence: int) -> ProvenChunk | None:
-        """Try each grant serving the stored revision until one proves the chunk."""
-        document = self.documents(document_ids=[document_id])[document_id]
-        row = self.chunk_row(document_id=document_id, sequence=sequence) if document and document.grants else None
-        if document is None or row is None:
-            return None
-        for grant in document.grants:
-            proof = self._verifier.prove_chunk(
-                grant=grant,
-                document_id=document_id,
-                source_revision=document.source_revision,
-                chunk_sequence_number=sequence,
-                graph_text=row["text"],
-                deadline=self._session.deadline,
+    def _load_chunk_rows(self, *, keys: list[tuple[str, int]]) -> None:
+        """Fetch the chunk rows that this call has not read yet."""
+        missing = [key for key in keys if key not in self._chunk_rows]
+        if not missing:
+            return
+        rows = self._session.fetch(body=chunks_by_keys(keys=missing))
+        self._chunk_rows.update(dict.fromkeys(missing))
+        self._chunk_rows.update({(row["document_id"], row["sequence"]): row for row in rows})
+
+    def _prove_with(self, *, grant: SetGrant, keys: list[tuple[str, int]]) -> dict[tuple[str, int], ProvenChunk]:
+        """Prove the chunks whose document this set serves at the stored revision."""
+        chunks = []
+        for document_id, sequence in keys:
+            document = self._documents[document_id]
+            row = self._chunk_rows.get((document_id, sequence))
+            if document is not None and row is not None and grant in document.grants:
+                ref = ChunkRef(document_id=document_id, chunk_sequence_number=sequence)
+                chunks.append(GraphChunk(ref=ref, source_revision=document.source_revision, text=row["text"]))
+        if not chunks:
+            return {}
+        proved = {}
+        proofs = self._verifier.prove_chunks(grant=grant, chunks=chunks, deadline=self._session.deadline)
+        for ref, (source_grant, source_text) in proofs.items():
+            key = (ref.document_id, ref.chunk_sequence_number)
+            document, row = self._documents[ref.document_id], self._chunk_rows[key]
+            assert document is not None
+            assert row is not None
+            proved[key] = ProvenChunk(
+                document=document,
+                sequence=ref.chunk_sequence_number,
+                source_text=source_text,
+                pages=pages_from_structure(json.loads(row["structure_json"]) if row["structure_json"] else None),
+                grant=source_grant,
             )
-            if proof is not None:
-                source_grant, source_text = proof
-                return ProvenChunk(
-                    document=document,
-                    sequence=sequence,
-                    source_text=source_text,
-                    pages=pages_from_structure(json.loads(row["structure_json"]) if row["structure_json"] else None),
-                    grant=source_grant,
-                )
-        return None
+        return proved
 
     def _document_info(self, *, row: Row) -> DocumentInfo:
         """Attach the grants that serve exactly the stored revision."""

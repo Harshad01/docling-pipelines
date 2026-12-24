@@ -6,10 +6,11 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from functools import partial
 
-from docpipe.core.operators.graph.domain.read_contract import CallDeadline
+from docpipe.core.operators.graph.domain.read_contract import CallDeadline, ChunkRef
 
 
 class SourceReadError(Exception):
@@ -80,3 +81,38 @@ class SourceChunkReadPort(ABC):
             SourceReadError: When the row is duplicated, the stored row or chunks are malformed,
                 the store cannot be read or the deadline is reached.
         """
+
+    def read_authorized_chunks(
+        self,
+        *,
+        set_id: str,
+        chunks: Sequence[ChunkRef],
+        is_authorized: Callable[[str, SourceRow], bool],
+        deadline: CallDeadline,
+    ) -> dict[ChunkRef, ChunkEvidence]:
+        """Return the evidence of every chunk that can be read, under the guard of ``read_authorized_chunk_evidence``.
+
+        ``is_authorized`` also gets the document ID. A chunk is left out when its document is refused, duplicated
+        or malformed, or when the sequence is absent; the other chunks are not affected. A store that can read
+        many rows with one query overrides this.
+
+        Raises:
+            SourceReadError: When the store cannot be read or the deadline is reached.
+        """
+        found = {}
+        for chunk in chunks:
+            try:
+                evidence = self.read_authorized_chunk_evidence(
+                    set_id=set_id,
+                    document_id=chunk.document_id,
+                    chunk_sequence_number=chunk.chunk_sequence_number,
+                    is_authorized=partial(is_authorized, chunk.document_id),
+                    deadline=deadline,
+                )
+            except SourceReadError:
+                if deadline.expired():
+                    raise
+                continue
+            if evidence is not None:
+                found[chunk] = evidence
+        return found

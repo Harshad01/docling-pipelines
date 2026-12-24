@@ -10,6 +10,7 @@ import pytest
 from docpipe.core.operators.graph.application.context_scoring import ContextScorer
 from docpipe.core.operators.graph.application.publisher import DocumentPublisher
 from docpipe.core.operators.graph.domain.models import SourceAlias, SourceChunk, StageTimers
+from docpipe.core.operators.graph.domain.ports.graph_read import ChunkBindingVerifier
 from docpipe.core.operators.graph.domain.read_contract import (
     ACL_PROTECTED,
     ACL_UNKNOWN,
@@ -46,7 +47,7 @@ from tests.unit.operators.storage.graph_store.conftest import NEO4J_ENV
 from tests.unit.operators.storage.graph_store.graph_documents import KeywordEmbedder
 
 
-class Attachments:
+class Attachments(ChunkBindingVerifier):
     def __init__(self, documents):
         self.allowed_users = {document.document_id: document.allowed_users for document in documents}
         self.texts = {

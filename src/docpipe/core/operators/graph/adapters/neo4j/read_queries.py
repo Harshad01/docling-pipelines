@@ -80,6 +80,14 @@ CHUNK = f"""
     RETURN {_CHUNK_ROW} AS row
 """
 
+CHUNKS = f"""
+    UNWIND range(0, size($wanted) - 1) AS position
+    WITH position, $wanted[position] AS wanted
+    {_DOCUMENT}-[:HAS_CHUNK]->(c:KGChunk {{sequence: wanted.sequence}})
+    WHERE {_scope("d")} AND d.document_id = wanted.document AND {_CHUNK_SCOPE}
+    RETURN {_CHUNK_ROW} AS row ORDER BY position
+"""
+
 
 def neighbor(*, forwards: bool) -> str:
     """Follow one stored NEXT edge without crossing the document boundary."""

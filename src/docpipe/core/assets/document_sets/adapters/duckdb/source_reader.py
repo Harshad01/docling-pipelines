@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from itertools import batched
 from typing import Any
 
@@ -33,7 +33,7 @@ from docpipe.core.operators.graph.domain.ports.source_chunk_read import (
     SourceReadError,
     SourceRow,
 )
-from docpipe.core.operators.graph.domain.read_contract import CallDeadline
+from docpipe.core.operators.graph.domain.read_contract import CallDeadline, ChunkRef
 from docpipe.core.retrieval.domain.ports.source_card_read import DocumentCard, SourceCardReadPort
 from docpipe.core.retrieval.domain.ports.source_table_read import DocumentTables, SourceTableReadPort
 from docpipe.exceptions.docpipe_exceptions import DocpipeException
@@ -49,7 +49,7 @@ _PATH_COLUMN = OperatorConstants.Columns.PATH
 _STRUCTURE_COLUMN = OperatorConstants.Columns.STRUCTURE
 _MAX_INT32 = (1 << 31) - 1
 _TABLE_NAME = re.compile(r"^\w+$")
-_TABLE_READ_BATCH = 100
+_READ_BATCH = 100
 
 
 class _AttachmentUnreadableError(Exception):
@@ -144,6 +144,35 @@ class DuckDBSourceReader(LibraryMembershipPort, SourceChunkReadPort, SourceTable
         except (_AttachmentUnreadableError, OSError, ValueError) as error:
             raise SourceReadError("attachment chunk cannot be read") from error
 
+    def read_authorized_chunks(
+        self,
+        *,
+        set_id: str,
+        chunks: Sequence[ChunkRef],
+        is_authorized: Callable[[str, SourceRow], bool],
+        deadline: CallDeadline,
+    ) -> dict[ChunkRef, ChunkEvidence]:
+        """Read the chunks of many documents in batches, because every query opens the database again."""
+        wanted: dict[str, set[int]] = {}
+        for chunk in chunks:
+            wanted.setdefault(chunk.document_id, set()).add(chunk.chunk_sequence_number)
+        found: dict[ChunkRef, ChunkEvidence] = {}
+        try:
+            table, columns = self._open(set_id=set_id, deadline=deadline)
+            for batch in batched(wanted, _READ_BATCH):
+                rows = self._authorized_contents(
+                    table=table,
+                    columns=columns,
+                    names=(_CHUNKS_COLUMN, _NAME_COLUMN, _PATH_COLUMN),
+                    document_ids=batch,
+                    is_authorized=is_authorized,
+                    deadline=deadline,
+                )
+                found.update(self._batch_evidence(rows=rows, wanted=wanted, deadline=deadline))
+        except _AttachmentUnreadableError as error:
+            raise SourceReadError("attachment chunks cannot be read") from error
+        return found
+
     def iter_tables(
         self,
         *,
@@ -155,7 +184,7 @@ class DuckDBSourceReader(LibraryMembershipPort, SourceChunkReadPort, SourceTable
         """Yield the native tables of each document, reading content in batches of accepted rows only."""
         try:
             table, columns = self._open(set_id=set_id, deadline=deadline)
-            for batch in batched(document_ids, _TABLE_READ_BATCH):
+            for batch in batched(document_ids, _READ_BATCH):
                 yield from self._batch_tables(
                     table=table, columns=columns, document_ids=batch, is_authorized=is_authorized, deadline=deadline
                 )
@@ -287,19 +316,8 @@ class DuckDBSourceReader(LibraryMembershipPort, SourceChunkReadPort, SourceTable
         )
         if chunk_row is None or not is_authorized(self._source_row(row=chunk_row)):
             return None
-        chunks = self._chunks(value=chunk_row[_CHUNKS_COLUMN], deadline=deadline)
-        entry = self._chunk_entry(chunks=chunks, sequence=chunk_sequence_number)
-        if deadline.expired():
-            raise _AttachmentUnreadableError("deadline reached")
-        if entry is None:
-            return None
-        text, pages = entry
-        return ChunkEvidence(
-            text=text,
-            pages=pages,
-            document_name=self._optional_text(value=chunk_row.get(_NAME_COLUMN)),
-            document_location=self._optional_text(value=chunk_row.get(_PATH_COLUMN)),
-        )
+        evidence = self._chunk_evidence(row=chunk_row, sequences={chunk_sequence_number}, deadline=deadline)
+        return evidence.get(chunk_sequence_number)
 
     def _open(self, *, set_id: str, deadline: CallDeadline) -> tuple[str, set[str]]:
         """Return the attachment's validated table name and its column names, which include ``id``."""
@@ -542,11 +560,28 @@ class DuckDBSourceReader(LibraryMembershipPort, SourceChunkReadPort, SourceTable
         return tuple(pages)
 
     @staticmethod
-    def _chunk_entry(*, chunks: Iterator[Any], sequence: int) -> tuple[str, tuple[int, ...] | None] | None:
-        """Return text and native pages for ``sequence``; every chunk must be well-formed."""
+    def _batch_evidence(
+        *, rows: Mapping[str, Mapping[str, Any]], wanted: Mapping[str, Collection[int]], deadline: CallDeadline
+    ) -> dict[ChunkRef, ChunkEvidence]:
+        """Collect the wanted chunks of several rows; a row with malformed chunks gives none."""
+        found = {}
+        for document_id, row in rows.items():
+            try:
+                evidence = DuckDBSourceReader._chunk_evidence(row=row, sequences=wanted[document_id], deadline=deadline)
+            except (OSError, ValueError):
+                continue
+            for sequence, chunk in evidence.items():
+                found[ChunkRef(document_id=document_id, chunk_sequence_number=sequence)] = chunk
+        return found
+
+    @staticmethod
+    def _chunk_evidence(
+        *, row: Mapping[str, Any], sequences: Collection[int], deadline: CallDeadline
+    ) -> dict[int, ChunkEvidence]:
+        """Return the wanted chunks of one row with their provenance; every chunk must be well-formed."""
         seen: set[int] = set()
-        found: tuple[str, tuple[int, ...] | None] | None = None
-        for chunk in chunks:
+        found: dict[int, ChunkEvidence] = {}
+        for chunk in DuckDBSourceReader._chunks(value=row[_CHUNKS_COLUMN], deadline=deadline):
             if not isinstance(chunk, dict):
                 raise ValueError("chunk is not an object")
             number = chunk.get(OperatorConstants.Columns.CHUNK_SEQUENCE_NUMBER)
@@ -556,6 +591,13 @@ class DuckDBSourceReader(LibraryMembershipPort, SourceChunkReadPort, SourceTable
             if number in seen:
                 raise ValueError("chunk sequence is not unique")
             seen.add(number)
-            if number == sequence:
-                found = (text, DuckDBSourceReader._extract_pages(chunk=chunk))
+            if number in sequences:
+                found[number] = ChunkEvidence(
+                    text=text,
+                    pages=DuckDBSourceReader._extract_pages(chunk=chunk),
+                    document_name=DuckDBSourceReader._optional_text(value=row[_NAME_COLUMN]),
+                    document_location=DuckDBSourceReader._optional_text(value=row[_PATH_COLUMN]),
+                )
+        if deadline.expired():
+            raise _AttachmentUnreadableError("deadline reached")
         return found

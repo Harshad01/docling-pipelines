@@ -3,6 +3,8 @@
 
 """Per-call Neo4j row accounting and exact source proofs."""
 
+from collections import defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
@@ -10,9 +12,11 @@ from neo4j import Transaction
 from neo4j.exceptions import DriverError, Neo4jError
 
 from docpipe.core.operators.graph.adapters.neo4j import read_queries as cypher
-from docpipe.core.operators.graph.domain.ports.graph_read import ChunkBindingVerifier
+from docpipe.core.operators.graph.domain.ports.graph_read import ChunkBindingVerifier, GraphChunk
+from docpipe.core.operators.graph.domain.projection import SetGrant
 from docpipe.core.operators.graph.domain.read_contract import (
     CallDeadline,
+    ChunkRef,
     ReadEnvelope,
     ReadScope,
     ReasonCode,
@@ -64,13 +68,12 @@ class ReadSession:
         self._transaction = transaction
         self._verifier = verifier
         self._failure: ReasonCode | None = None
-        self._grants = scope.grants_by_document()
         # Protected memberships carry the current attachment ACL decision from scope construction.
         revisions = {
             document: sorted(
                 {candidate.source_revision for candidate in scope.membership_candidates(document_id=document)}
             )
-            for document in self._grants
+            for document in scope.grants_by_document()
         }
         self._params = {"ns": scope.namespace, "documents": list(revisions), "revisions": revisions}
         self._chunks: dict[tuple[str, int], ProvedChunk | None] = {}
@@ -141,42 +144,67 @@ class ReadSession:
             return None
         return chunk
 
+    def load_chunks(self, *, keys: Iterable[tuple[str, int]]) -> None:
+        """Read and prove many chunks together, so that ``chunk`` finds them.
+
+        A chunk that the graph does not return here is left to ``chunk``, which knows the exact reason.
+        """
+        wanted = [
+            {"document": document, "sequence": sequence}
+            for document, sequence in dict.fromkeys(keys)
+            if (document, sequence) not in self._chunks
+        ]
+        if wanted:
+            rows, _ = self.rows(query=cypher.CHUNKS, wanted=wanted)
+            self._prove_rows(rows=rows)
+
     def prove(self, *, row: Row) -> ProvedChunk | None:
         """Recheck each eligible attachment independently against current ACL and text."""
-        document, revision = row["document_id"], row["revision"]
-        text = row.get("text")
-        if not text:
-            self.reasons.append("source_unavailable")
-            return None
-        assert self._verifier is not None
-        bindings = []
-        for grant in self._grants[document]:
-            if grant.documents[document] != revision:
-                continue
-            if self.deadline.expired():
-                self.reasons.append("deadline")
-                return None
-            # The verifier checks the current ACL of this particular attachment before reading its text.
-            proof = self._verifier.prove_chunk(
-                grant=grant,
-                document_id=document,
-                source_revision=revision,
-                chunk_sequence_number=row["sequence"],
-                graph_text=text,
-                deadline=self.deadline,
+        self._prove_rows(rows=[row])
+        return self._chunks.get((row["document_id"], row["sequence"]))
+
+    def _prove_rows(self, *, rows: list[Row]) -> None:
+        """Prove graph chunks against every set that grants them; at the deadline none of them is kept."""
+        chunks = [
+            GraphChunk(
+                ref=ChunkRef(document_id=row["document_id"], chunk_sequence_number=row["sequence"]),
+                source_revision=row["revision"],
+                text=row.get("text"),
             )
+            for row in rows
+        ]
+        bindings: dict[ChunkRef, list[tuple[SourceGrant, str]]] = defaultdict(list)
+        for grant in self.scope.active_grants:
+            for ref, proof in self._proofs(grant=grant, chunks=chunks).items():
+                bindings[ref].append(proof)
             if self.deadline.expired():
                 self.reasons.append("deadline")
-                return None
-            if (
-                proof is not None
-                and proof[0] == SourceGrant(set_id=grant.set_id, document_id=document, source_revision=revision)
-                and proof[1] == text
-            ):
-                bindings.append(proof)
-        if not bindings:
-            self.reasons.append("source_unavailable")
-            return None
-        chunk = ProvedChunk(row=row, bindings=tuple(bindings))
-        self._chunks[(document, row["sequence"])] = chunk
-        return chunk
+                return
+        for row, chunk in zip(rows, chunks, strict=True):
+            proved = bindings.get(chunk.ref)
+            if not proved:
+                self.reasons.append("source_unavailable")
+            self._chunks[(row["document_id"], row["sequence"])] = (
+                ProvedChunk(row=row, bindings=tuple(proved)) if proved else None
+            )
+
+    def _proofs(self, *, grant: SetGrant, chunks: list[GraphChunk]) -> dict[ChunkRef, tuple[SourceGrant, str]]:
+        """Ask the verifier about the chunks this set grants, and keep only proofs of exactly those chunks."""
+        assert self._verifier is not None
+        granted = [
+            chunk
+            for chunk in chunks
+            if chunk.text and grant.documents.get(chunk.ref.document_id) == chunk.source_revision
+        ]
+        if not granted:
+            return {}
+        # The verifier checks the current ACL of every document before reading its text.
+        proofs = self._verifier.prove_chunks(grant=grant, chunks=granted, deadline=self.deadline)
+        kept = {}
+        for chunk in granted:
+            source = SourceGrant(
+                set_id=grant.set_id, document_id=chunk.ref.document_id, source_revision=chunk.source_revision
+            )
+            if proofs.get(chunk.ref) == (source, chunk.text):
+                kept[chunk.ref] = proofs[chunk.ref]
+        return kept

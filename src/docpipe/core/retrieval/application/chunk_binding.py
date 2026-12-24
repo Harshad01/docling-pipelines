@@ -5,6 +5,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
+from docpipe.core.operators.graph.domain.ports.graph_read import GraphChunk
 from docpipe.core.operators.graph.domain.ports.source_chunk_read import (
     ChunkEvidence,
     SourceChunkReadPort,
@@ -12,14 +15,14 @@ from docpipe.core.operators.graph.domain.ports.source_chunk_read import (
     SourceRow,
 )
 from docpipe.core.operators.graph.domain.projection import ACL_PROTECTED, ACL_UNPROTECTED, SetGrant
-from docpipe.core.operators.graph.domain.read_contract import CallDeadline, ReadScope, SourceGrant
+from docpipe.core.operators.graph.domain.read_contract import CallDeadline, ChunkRef, ReadScope, SourceGrant
 from docpipe.core.retrieval.application.caller_access import caller_is_listed
 
 _KNOWN_ACL_STATES = (ACL_PROTECTED, ACL_UNPROTECTED)
 
 
 class AttachmentChunkBinding:
-    """Proves graph chunks against each set's own current attachment, one chunk and one set at a time.
+    """Proves graph chunks against each set's own current attachment, one set at a time.
 
     The attachment row, not the copy stored in the graph, is the access authority: a protected set
     grants only when the row's current ``allowed_users`` lists the caller. The reader selects the chunk
@@ -82,6 +85,43 @@ class AttachmentChunkBinding:
             deadline=deadline,
         )
         return None if proved is None else (proved[0], proved[1].text)
+
+    def prove_chunks(
+        self, *, grant: SetGrant, chunks: Sequence[GraphChunk], deadline: CallDeadline
+    ) -> dict[ChunkRef, tuple[SourceGrant, str]]:
+        """Prove many chunks of one set with one read; a chunk this set does not prove is left out."""
+        if grant.acl_state not in _KNOWN_ACL_STATES:
+            return {}
+        asked = {
+            chunk.ref: chunk
+            for chunk in chunks
+            if chunk.text and grant.documents.get(chunk.ref.document_id) == chunk.source_revision
+        }
+        if not asked or deadline.expired():
+            return {}
+        revisions = {ref.document_id: chunk.source_revision for ref, chunk in asked.items()}
+        try:
+            read = self._reader.read_authorized_chunks(
+                set_id=grant.set_id,
+                chunks=list(asked),
+                is_authorized=lambda document_id, row: self._authorizes(
+                    row=row, acl_state=grant.acl_state, source_revision=revisions[document_id]
+                ),
+                deadline=deadline,
+            )
+        except SourceReadError:
+            return {}
+        if deadline.expired():
+            return {}
+        proved = {}
+        for ref, evidence in read.items():
+            if evidence.text != asked[ref].text:
+                continue
+            source = SourceGrant(
+                set_id=grant.set_id, document_id=ref.document_id, source_revision=revisions[ref.document_id]
+            )
+            proved[ref] = (source, evidence.text)
+        return proved
 
     def granting_sets(
         self,

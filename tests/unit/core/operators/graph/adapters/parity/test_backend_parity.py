@@ -38,6 +38,7 @@ from docpipe.core.operators.graph.domain.read_contract import (
     RecordBudget,
 )
 from tests.unit.core.operators.graph.adapters.read_fixtures import (
+    ACL_UNPROTECTED,
     CALLER,
     GRAPH_ID,
     NAMESPACE,
@@ -56,6 +57,7 @@ from tests.unit.core.operators.graph.domain.identity_fixtures import (
     NON_CLIQUE_THRESHOLD,
     identity_documents,
 )
+from tests.unit.core.retrieval.application.fakes import expire_now
 from tests.unit.operators.storage.graph_store.conftest import NEO4J_ENV
 from tests.unit.operators.storage.graph_store.graph_documents import KeywordEmbedder
 
@@ -575,3 +577,60 @@ def test_charged_row_failing_proof_on_both_backends(*, tmp_path: Path) -> None:
     ):
         assert result.items == ()
         assert "source_unavailable" in result.reasons
+
+
+def test_all_mentions_of_a_name_are_proved_in_one_step_on_both_backends(*, tmp_path: Path) -> None:
+    """A name in three documents of one set asks the verifier once for the three chunks, not three times."""
+    world = single_set_world(*identity_documents(), keywords=IDENTITY_KEYWORDS)
+    asked: list[set[str]] = []
+
+    class _Batches(FakeVerifier):
+        def prove_chunks(self, *, grant, chunks, deadline):
+            asked.append({chunk.ref.document_id for chunk in chunks})
+            return super().prove_chunks(grant=grant, chunks=chunks, deadline=deadline)
+
+    for name, backend in _backends(world=world, tmp_path=tmp_path):
+        asked.clear()
+        result = backend.reader.find_entities(
+            graph_id=GRAPH_ID,
+            scope=backend.scope_of(),
+            name="Acme",
+            verifier=_Batches(texts=world.verifier().texts),
+            deadline=CallDeadline.start(),
+            budget=RecordBudget(),
+        )
+        backend.close()
+
+        assert not result.incomplete, name
+        assert asked[0] == {document.document_id for document in identity_documents()}, name
+        assert len(asked) <= 2, name  # the mentions, then scoring chunks that no mention uses
+
+
+def test_a_deadline_while_the_second_set_is_proved_keeps_nothing_on_both_backends(*, tmp_path: Path) -> None:
+    """The chunks that the first set already proved are dropped too, and the reason is the deadline."""
+    first, second, _ = identity_documents()
+    world = World(
+        sets=tuple(
+            SetSpec(set_id=set_id, acl_state=ACL_UNPROTECTED, documents=(document,))
+            for set_id, document in (("set-a", first), ("set-b", second))
+        ),
+        keywords=IDENTITY_KEYWORDS,
+    )
+
+    class _ExpiresAtSecondSet(FakeVerifier):
+        def prove_chunks(self, *, grant, chunks, deadline):
+            if grant.set_id == "set-b":
+                expire_now(deadline=deadline)
+                return {}
+            return super().prove_chunks(grant=grant, chunks=chunks, deadline=deadline)
+
+    results = _run_parity(
+        world=world,
+        tmp_path=tmp_path,
+        tool="find_entities",
+        name="Acme",
+        verifier=_ExpiresAtSecondSet(texts=world.verifier().texts),
+    )
+    for name, result in results:
+        assert result.items == (), name
+        assert result.reasons == ("deadline",), name

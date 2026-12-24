@@ -88,6 +88,27 @@ class IdentityReader:
                 {member[0] for member in entities} | {row[f"document_{side}"] for row in support_rows for side in "ab"}
             )
         )
+        supports = [
+            IdentitySupport(left=self._endpoint(row=row, side="a"), right=self._endpoint(row=row, side="b"))
+            for row in support_rows
+        ]
+        scoped_revisions = {
+            document_id: document.source_revision if document.grants else None
+            for document_id, document in documents.items()
+            if document is not None
+        }
+        # The projection skips outdated and hidden links, so their chunks must not cost records or add a reason.
+        for_projection = [
+            (support.left, support.right)
+            for support in supports
+            if all(
+                side.member in mentions and side.revision == scoped_revisions[side.member[0]]
+                for side in (support.left, support.right)
+            )
+        ]
+        self._sources.load_proofs(
+            keys=((side.member[0], side.chunk_sequence_number) for sides in for_projection for side in sides)
+        )
         projection = project_visible_identity(
             namespace=self._session.scope.namespace,
             name_key=name_key,
@@ -96,15 +117,8 @@ class IdentityReader:
                 for member, rows in mentions.items()
                 for row in rows
             ],
-            scoped_revisions={
-                document_id: document.source_revision if document.grants else None
-                for document_id, document in documents.items()
-                if document is not None
-            },
-            supports=[
-                IdentitySupport(left=self._endpoint(row=row, side="a"), right=self._endpoint(row=row, side="b"))
-                for row in support_rows
-            ],
+            scoped_revisions=scoped_revisions,
+            supports=supports,
             chunk_is_proved=lambda endpoint: (
                 self._sources.proven_chunk(document_id=endpoint.member[0], sequence=endpoint.chunk_sequence_number)
                 is not None
@@ -118,7 +132,9 @@ class IdentityReader:
     def _proved_mentions(self, *, name_key: str) -> dict[LocalKey, tuple[Row, ...]]:
         """Located mentions of one name whose chunk passed the binding proof."""
         proved: dict[LocalKey, list[Row]] = defaultdict(list)
-        for row in self._session.fetch(body=located_mentions_named(name_key=name_key)):
+        rows = self._session.fetch(body=located_mentions_named(name_key=name_key))
+        self._sources.load_proofs(keys=((row["document_id"], row["chunk_sequence"]) for row in rows))
+        for row in rows:
             if self._sources.proven_chunk(document_id=row["document_id"], sequence=row["chunk_sequence"]) is not None:
                 proved[(row["document_id"], row["local_id"])].append(row)
         return {member: tuple(rows) for member, rows in proved.items()}

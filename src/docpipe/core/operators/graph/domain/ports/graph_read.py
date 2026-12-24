@@ -6,6 +6,8 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Protocol
 
 from docpipe.core.operators.graph.domain.projection import SetGrant
@@ -31,6 +33,15 @@ from docpipe.core.operators.graph.domain.read_contract import (
 )
 
 
+@dataclass(frozen=True, kw_only=True)
+class GraphChunk:
+    """A stored graph chunk whose text needs a proof."""
+
+    ref: ChunkRef
+    source_revision: str
+    text: str | None
+
+
 class ChunkBindingVerifier(Protocol):
     """Proves a graph chunk's text matches the caller-authorized attachment chunk."""
 
@@ -49,6 +60,24 @@ class ChunkBindingVerifier(Protocol):
         Adapters must still charge the fetched graph row against the call's
         ``RecordBudget`` even when this returns None.
         """
+
+    def prove_chunks(
+        self, *, grant: SetGrant, chunks: Sequence[GraphChunk], deadline: CallDeadline
+    ) -> dict[ChunkRef, tuple[SourceGrant, str]]:
+        """Prove many chunks of one set by the rules of ``prove_chunk``; an unproved chunk is left out."""
+        found = {}
+        for chunk in chunks:
+            proof = self.prove_chunk(
+                grant=grant,
+                document_id=chunk.ref.document_id,
+                source_revision=chunk.source_revision,
+                chunk_sequence_number=chunk.ref.chunk_sequence_number,
+                graph_text=chunk.text,
+                deadline=deadline,
+            )
+            if proof is not None:
+                found[chunk.ref] = proof
+        return found
 
 
 class GraphReadPort(ABC):

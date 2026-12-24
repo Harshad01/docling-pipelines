@@ -97,6 +97,7 @@ class ReadIdentity:
             alias_locals, _ = self._session.rows(query=cypher.LOCALS, name_keys=sorted(alias_names), needle=None)
             locals_.extend(alias_locals)
         by_member: dict[LocalKey, list[EntityAlias]] = defaultdict(list)
+        self._load_sources(aliases)
         for row in aliases:
             if self._proved(row):
                 by_member[_member(row)].append(_alias(row))
@@ -156,6 +157,13 @@ class ReadIdentity:
         supports = [
             IdentitySupport(left=_endpoint(row=row, side="a"), right=_endpoint(row=row, side="b")) for row in rows
         ]
+        self._session.load_chunks(
+            keys=(
+                (endpoint.member[0], endpoint.chunk_sequence_number)
+                for support in supports
+                for endpoint in (support.left, support.right)
+            )
+        )
         proved = set()
         for support in supports:
             for endpoint in (support.left, support.right):
@@ -186,6 +194,7 @@ class ReadIdentity:
         mentions: dict[LocalKey, list[EntitySourceRef]] = defaultdict(list)
         revisions: dict[str, str | None] = {}
         if complete:
+            self._load_sources(rows)
             for row in rows:
                 document = row["document_id"]
                 revisions.setdefault(document, None)
@@ -193,6 +202,10 @@ class ReadIdentity:
                     revisions[document] = row["revision"]
                     mentions[_member(row)].append(_source(row))
         return mentions, revisions, complete
+
+    def _load_sources(self, rows: list[Row]) -> None:
+        """Prove the chunks of many name or alias sources together."""
+        self._session.load_chunks(keys=((row["document_id"], row["sequence"]) for row in rows))
 
     def _support_chunk(self, endpoint: SupportEndpoint) -> bool:
         """Check the scoring chunk of one side of a support row."""

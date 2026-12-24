@@ -76,12 +76,13 @@ def documents_by_id(*, document_ids: list[str]) -> Query:
     )
 
 
-def chunk_by_key(*, document_id: str, sequence: int) -> Query:
-    """One stored chunk of a visible document."""
+def chunks_by_keys(*, keys: list[tuple[str, int]]) -> Query:
+    """Many stored chunks of visible documents."""
     return Query(
         sql="SELECT c.document_id, c.sequence, c.text, c.structure_json FROM kg_chunks c "  # nosec B608
-        f"{_visible('c')} WHERE c.document_id = ? AND c.sequence = ? ORDER BY c.sequence",
-        params=(document_id, sequence),
+        f"{_visible('c')} JOIN (SELECT unnest(?::VARCHAR[]) AS document_id, unnest(?::BIGINT[]) AS sequence) k "
+        "ON c.document_id = k.document_id AND c.sequence = k.sequence ORDER BY c.document_id, c.sequence",
+        params=([document_id for document_id, _ in keys], [sequence for _, sequence in keys]),
     )
 
 

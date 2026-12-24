@@ -54,7 +54,9 @@ def _matched_aliases(
 ) -> dict[LocalKey, tuple[EntityAlias, ...]]:
     """Group the matching aliases of one name by the local entity they belong to."""
     matched: dict[LocalKey, list[EntityAlias]] = {}
-    for row in session.fetch(body=aliases_matching(name_key=view.normalized_name, needle=needle)):
+    rows = session.fetch(body=aliases_matching(name_key=view.normalized_name, needle=needle))
+    sources.load_proofs(keys=((row["document_id"], row["chunk_sequence"]) for row in rows))
+    for row in rows:
         if sources.proven_chunk(document_id=row["document_id"], sequence=row["chunk_sequence"]) is None:
             continue
         matched.setdefault((row["document_id"], row["local_id"]), []).append(_alias_of(row=row))

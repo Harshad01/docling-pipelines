@@ -7,9 +7,9 @@ from __future__ import annotations
 
 import pytest
 
-from docpipe.core.operators.graph.domain.ports.graph_read import ChunkBindingVerifier
+from docpipe.core.operators.graph.domain.ports.graph_read import ChunkBindingVerifier, GraphChunk
 from docpipe.core.operators.graph.domain.projection import ACL_PROTECTED, ACL_UNKNOWN, ACL_UNPROTECTED, SetGrant
-from docpipe.core.operators.graph.domain.read_contract import CallDeadline, SourceGrant
+from docpipe.core.operators.graph.domain.read_contract import CallDeadline, ChunkRef, SourceGrant
 from docpipe.core.retrieval.application.chunk_binding import AttachmentChunkBinding
 from tests.unit.core.retrieval.application.fakes import (
     CALLER,
@@ -363,3 +363,59 @@ def test_shared_namespace_combinations_let_each_set_decide_only_its_own_document
 ) -> None:
     for document_id, granting in expected.items():
         assert _granting_set_ids(set_ids=set_ids, document_id=document_id) == granting
+
+
+def _graph_chunk(
+    *, document_id: str = DOC, sequence: int = 0, revision: str = REVISION, text: str | None = GRAPH_TEXT
+) -> GraphChunk:
+    ref = ChunkRef(document_id=document_id, chunk_sequence_number=sequence)
+    return GraphChunk(ref=ref, source_revision=revision, text=text)
+
+
+class TestProveChunks:
+    def test_each_chunk_is_judged_alone(self) -> None:
+        store = _store(prot=FakeDocument("h1", users=(CALLER,), chunks=("chunk zero", "chunk one")))
+        store.add(set_id="prot", document_id="hidden", document=FakeDocument("h1", users=("someone-else",)))
+        store.add(set_id="prot", document_id="broken", document=FakeDocument("h1", users=(CALLER,)))
+        store.unreadable_rows.add(("prot", "broken"))
+        grant = make_grant(
+            set_id="prot", acl_state=ACL_PROTECTED, documents=dict.fromkeys((DOC, "hidden", "broken"), REVISION)
+        )
+        good = _graph_chunk()
+        chunks = [
+            good,
+            _graph_chunk(sequence=1, text="another text"),
+            _graph_chunk(sequence=2),
+            _graph_chunk(document_id="hidden"),
+            _graph_chunk(document_id="broken"),
+            _graph_chunk(document_id="not-granted"),
+        ]
+
+        proved = _binding(store).prove_chunks(grant=grant, chunks=chunks, deadline=CallDeadline.start())
+
+        source = SourceGrant(set_id="prot", document_id=DOC, source_revision=REVISION)
+        assert proved == {good.ref: (source, GRAPH_TEXT)}
+        assert "hidden" not in {document_id for _, document_id, _ in store.chunk_reads}
+
+    @pytest.mark.parametrize(
+        "acl_state,chunk",
+        [
+            (ACL_UNKNOWN, _graph_chunk()),
+            (ACL_UNPROTECTED, _graph_chunk(revision="content:old")),
+            (ACL_UNPROTECTED, _graph_chunk(text=None)),
+            (ACL_UNPROTECTED, _graph_chunk(text="")),
+        ],
+    )
+    def test_nothing_is_read_for_chunks_the_grant_cannot_prove(self, acl_state: str, chunk: GraphChunk) -> None:
+        store = _store(open=FakeDocument("h1"))
+        grant = make_grant(set_id="open", acl_state=acl_state, documents={DOC: REVISION})
+
+        assert _binding(store).prove_chunks(grant=grant, chunks=[chunk], deadline=CallDeadline.start()) == {}
+        assert store.reads == []
+
+    def test_a_deadline_during_the_read_proves_nothing(self) -> None:
+        store = _store(open=FakeDocument("h1"))
+        deadline = CallDeadline.start()
+        store.on_read = lambda: expire_now(deadline=deadline)
+
+        assert _binding(store).prove_chunks(grant=_open_grant(), chunks=[_graph_chunk()], deadline=deadline) == {}
