@@ -82,7 +82,7 @@ class RetrievalAgentRunner:
                 user_prompt=request.query,
                 synthesis_prompt=PromptHost.synthesis_prompt(),
                 tools=tools,
-                before_synthesis=lambda records, deadline: session.before_synthesis(records=records, deadline=deadline),
+                before_synthesis=lambda records, seconds: session.before_synthesis(records=records, seconds=seconds),
                 started_at=started_at,
             )
             delivery = await asyncio.to_thread(
@@ -90,7 +90,7 @@ class RetrievalAgentRunner:
                 answer=outcome.answer,
                 records=outcome.records,
                 incomplete=outcome.incomplete,
-                deadline=self._deadline(started_at=started_at),
+                seconds=self._remaining_seconds(started_at=started_at),
             )
             delivery = await self._withhold_stale(delivery=delivery, tables=tables, started_at=started_at)
         finally:
@@ -156,8 +156,10 @@ class RetrievalAgentRunner:
 
     def _deadline(self, *, started_at: float) -> CallDeadline:
         """What is left of the run's time budget, at most the per-call cap; already over when nothing is left."""
-        remaining_seconds = self._limits.max_elapsed_ms / 1000 - (self._clock() - started_at)
-        return CallDeadline.start(remaining_seconds=remaining_seconds)
+        return CallDeadline.start(remaining_seconds=self._remaining_seconds(started_at=started_at))
+
+    def _remaining_seconds(self, *, started_at: float) -> float:
+        return self._limits.max_elapsed_ms / 1000 - (self._clock() - started_at)
 
     def _elapsed_ms(self, *, started_at: float) -> int:
         return int((self._clock() - started_at) * 1000)

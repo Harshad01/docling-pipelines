@@ -14,7 +14,7 @@ Scenarios covered:
   - stale-revision chunk ref → source_unavailable
   - same fact ID in two documents → no two-hop path
   - task 2.7 three-mention: all-visible A-B-C non-clique, A-B-C clique, hidden-middle
-  - task 2.5 record-budget boundary: 1,000 completes, 1,001 gives candidate_limit, charged failing proof
+  - task 2.5 record-budget boundary: a call within its budget completes, one row more gives candidate_limit, charged failing proof
 """
 
 from __future__ import annotations
@@ -544,12 +544,34 @@ def test_budget_completes_with_a_moderate_input_on_both_backends(*, tmp_path: Pa
         assert "result_limit" not in result.reasons
 
 
-def test_budget_gives_candidate_limit_when_exhausted_on_both_backends(*, tmp_path: Path) -> None:
-    """A very large number of aliases exhausts the 1,000-row budget and gives candidate_limit."""
-    # 2,000 aliases comfortably exceed the budget regardless of per-call overhead.
-    world = _alias_world(count=2000)
+def test_one_entity_of_a_library_with_many_entities_expands_completely_on_both_backends(*, tmp_path: Path) -> None:
+    """A library with more than 1,000 entities does not stop the read of one entity and its facts."""
+    crowd = [
+        make_document(
+            document_id=f"crowd-{number}",
+            texts={0: "Many companies are named."},
+            entities=tuple(
+                EntitySpec(local_id=f"c{index}", name=f"Company {number}-{index}", chunks=(0,)) for index in range(300)
+            ),
+        )
+        for number in range(4)
+    ]
+    world = single_set_world(_base_doc(facts=(SUPPLY,)), *crowd)
 
-    for _name, result in _run_parity(world=world, tmp_path=tmp_path, tool="find_entities", name="Acme"):
+    for _name, result in _run_parity_with_entity(
+        world=world, tmp_path=tmp_path, tool="expand_entity", entity_name="Acme"
+    ):
+        assert result.items
+        assert result.reasons == ()
+
+
+def test_budget_gives_candidate_limit_when_exhausted_on_both_backends(*, tmp_path: Path) -> None:
+    """More aliases than the budget has units give candidate_limit."""
+    world = _alias_world(count=200)
+
+    for _name, result in _run_parity(
+        world=world, tmp_path=tmp_path, tool="find_entities", name="Acme", extra_budget=100
+    ):
         assert "candidate_limit" in result.reasons
 
 

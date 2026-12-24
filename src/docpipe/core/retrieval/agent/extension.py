@@ -39,6 +39,7 @@ class ExtensionRun:
     """State of one run. The defaults add nothing, so a subclass overrides only what it needs.
 
     ``tools``, ``before_synthesis`` and ``finish`` block, so the host calls them in worker threads.
+    ``seconds`` is how long a check may take. It can cover several reads, each with its own call deadline.
     """
 
     prompt_fragment: str | None = None
@@ -47,12 +48,12 @@ class ExtensionRun:
         """The tools the model sees, given the baseline ones. An extension may wrap a baseline tool."""
         return baseline
 
-    def before_synthesis(self, *, records: Sequence[ToolRecord], deadline: CallDeadline) -> bool:
+    def before_synthesis(self, *, records: Sequence[ToolRecord], seconds: float) -> bool:
         """False skips the final answer call, for example when delivered evidence is no longer valid."""
         return True
 
     def finish(
-        self, *, answer: str | None, records: Sequence[ToolRecord], incomplete: bool, deadline: CallDeadline
+        self, *, answer: str | None, records: Sequence[ToolRecord], incomplete: bool, seconds: float
     ) -> ExtensionDelivery:
         """Check the finished loop and return what is delivered."""
         return ExtensionDelivery(answer=answer, incomplete=incomplete)

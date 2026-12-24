@@ -199,7 +199,7 @@ class TestRunHooks:
         closed = []
 
         class Run(ExtensionRun):
-            def before_synthesis(self, *, records, deadline):
+            def before_synthesis(self, *, records, seconds):
                 raise RuntimeError("boom")
 
             def close(self):
@@ -215,7 +215,7 @@ class TestRunHooks:
 
     def test_before_synthesis_false_skips_the_final_answer_call(self):
         class Run(ExtensionRun):
-            def before_synthesis(self, *, records, deadline):
+            def before_synthesis(self, *, records, seconds):
                 return False
 
         llm = ScriptedLLM(asks(call("vector_search", arguments={"query": "a"})), says("Never asked."), fallback=asks())
@@ -227,7 +227,7 @@ class TestRunHooks:
 
     def test_finish_can_replace_the_answer_add_citable_chunks_and_set_the_graph_fields(self):
         class Run(ExtensionRun):
-            def finish(self, *, answer, records, incomplete, deadline):
+            def finish(self, *, answer, records, incomplete, seconds):
                 return ExtensionDelivery(
                     answer="Summary [doc:g1] [chunk:g1:2] [chunk:g1:3].",
                     incomplete=True,
@@ -246,7 +246,7 @@ class TestRunHooks:
 
     def test_a_graph_only_answer_without_an_answer_text_is_partial_not_an_error(self):
         class Run(ExtensionRun):
-            def finish(self, *, answer, records, incomplete, deadline):
+            def finish(self, *, answer, records, incomplete, seconds):
                 return ExtensionDelivery(
                     answer=None, incomplete=True, graph_evidence=[{"fact_id": "f"}], graph_coverage={"incomplete": True}
                 )
@@ -257,16 +257,16 @@ class TestRunHooks:
 
     def test_the_extension_works_within_the_time_the_run_has_left_and_that_time_counts_in_the_budget(self):
         clock = FakeClock()
-        deadlines = {}
+        given = {}
 
         class Run(ExtensionRun):
-            def finish(self, *, answer, records, incomplete, deadline):
-                deadlines["finish"] = deadline
+            def finish(self, *, answer, records, incomplete, seconds):
+                given["finish"] = seconds
                 clock.advance(seconds=1)
-                return super().finish(answer=answer, records=records, incomplete=incomplete, deadline=deadline)
+                return super().finish(answer=answer, records=records, incomplete=incomplete, seconds=seconds)
 
         def start_run(request, deadline):
-            deadlines["start"] = deadline
+            given["start"] = deadline
             clock.advance(seconds=2)
             return Run()
 
@@ -280,6 +280,6 @@ class TestRunHooks:
             )
         )
 
-        assert deadlines["start"].remaining() <= 4.0
-        assert deadlines["finish"].remaining() <= 2.0
+        assert given["start"].remaining() <= 4.0
+        assert given["finish"] == 2.0
         assert result.budget.elapsed_ms == 3_000

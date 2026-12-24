@@ -180,16 +180,16 @@ class GraphRun(ExtensionRun):
             )
         return tools
 
-    def before_synthesis(self, *, records: Sequence[ToolRecord], deadline: CallDeadline) -> bool:
+    def before_synthesis(self, *, records: Sequence[ToolRecord], seconds: float) -> bool:
         """Do not ask for an answer over evidence that is no longer valid."""
-        return not self._revalidate(records=records, deadline=deadline).has_losses
+        return not self._revalidate(records=records, seconds=seconds).has_losses
 
     def finish(
-        self, *, answer: str | None, records: Sequence[ToolRecord], incomplete: bool, deadline: CallDeadline
+        self, *, answer: str | None, records: Sequence[ToolRecord], incomplete: bool, seconds: float
     ) -> ExtensionDelivery:
         """Revalidate once more, then build the graph fields and replace an answer whose evidence was lost."""
         self._ledger.close()
-        checked = self._revalidate(records=records, deadline=deadline)
+        checked = self._revalidate(records=records, seconds=seconds)
         graph_records = [record for record in records if record.tool in GRAPH_TOOL_NAMES]
         loop_reasons = merge_reasons(*(self._reasons(record=record) for record in graph_records))
         loss_reasons = checked.reasons or (_SOURCE_UNAVAILABLE,)
@@ -306,7 +306,7 @@ class GraphRun(ExtensionRun):
 
         return run
 
-    def _revalidate(self, *, records: Sequence[ToolRecord], deadline: CallDeadline) -> Revalidated:
+    def _revalidate(self, *, records: Sequence[ToolRecord], seconds: float) -> Revalidated:
         """Check the facts, entity lookups and chunks the model was shown against the library as it is now."""
         known = self._ledger.facts()
         keys = delivered_fact_keys(records=records)
@@ -319,7 +319,7 @@ class GraphRun(ExtensionRun):
                 for chunk in self._ledger.chunks()
                 if (chunk.document_id, chunk.chunk_sequence_number) in delivered_chunks
             ],
-            deadline=deadline,
+            seconds=seconds,
         )
         unknown = {key for key in keys if key not in known}
         return replace(checked, lost=checked.lost | unknown) if unknown else checked
@@ -333,7 +333,7 @@ class GraphRun(ExtensionRun):
     def _summary(*, facts: list[GraphFact]) -> str:
         """Fixed wording plus the statements that still hold, so the text never depends on the lost evidence."""
         lines = [
-            "Some graph evidence behind this answer is no longer available, so no generated answer is given.",
+            "Some graph evidence behind this answer could not be confirmed again, so no generated answer is given.",
         ]
         if not facts:
             lines.append("No graph fact remains verified.")

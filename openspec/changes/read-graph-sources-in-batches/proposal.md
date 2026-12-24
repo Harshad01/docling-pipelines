@@ -6,12 +6,20 @@ Every graph read proves each chunk it uses against the current attachment of a d
 
 In a library of 190 documents with 10,768 accepted facts, one proof took about 50 ms. A fact search needed up to 390 proofs and had time for about 40. In 22 test questions, 71 of 114 fact searches ended at their deadline, and most answers were marked partial. The graph queries themselves took about 0.2 seconds.
 
+Two fixed limits stopped more reads in the same library:
+
+- A read may fetch 1,000 graph records. Finding one entity by its ID reads every entity of the library, here about 3,200. So `expand_entity` failed in 17 of 17 calls.
+- The check before an answer is delivered had 5 seconds and one read for up to 50 facts. In a test with three checks at the same time, 81 of 86 unchanged facts counted as lost. The answer is then replaced by a list of facts.
+
 ## What Changes
 
 - A graph read proves the chunks of many mentions together, with a few storage queries for all of them.
 - The access rules stay the same. The row of each document is checked before its chunks are read, and the row that carries the chunks is checked again.
 - One unreadable document does not affect the proofs of the other documents.
 - Both graph stores use the same step.
+- Evidence is prepared for an answer with the same batch proof.
+- One read may fetch 50,000 graph records instead of 1,000.
+- In the check before delivery, each read has its own limits, within the time the run has left. A read that stops at a limit continues with the facts it did not reach.
 
 ## Capabilities
 
@@ -25,12 +33,12 @@ In a library of 190 documents with 10,768 accepted facts, one proof took about 5
 
 ## Non-goals
 
-- Higher limits. The record budget of one read stays at 1,000, and the deadlines stay the same. A read that needs more records still ends with `candidate_limit`.
+- Longer deadlines. One read still ends after 5 seconds, and a run after its configured time.
 - Keeping proofs after a call. Every call proves its chunks again, so a removed permission applies to the next call.
 - New settings, routes, columns or dependencies.
 
 ## Impact
 
-**Layer: backend-only.** Affected code: the source chunk port with its DuckDB reader, the chunk binding, and the DuckDB and Neo4j graph readers. Stored data does not change, so no flow has to run again.
+**Layer: backend-only.** Affected code: the source chunk port with its DuckDB reader, the chunk binding, the DuckDB and Neo4j graph readers, the evidence assembly, the check before delivery and the agent hooks that call it. Stored data does not change, so no flow has to run again.
 
 Depends on `add-graph-retrieval-tools` and `add-graph-fact-search`.

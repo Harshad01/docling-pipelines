@@ -7,6 +7,8 @@ import asyncio
 import json
 import time
 
+import pytest
+
 from docpipe.core.ports.llm_tool_calling_port import ToolCall
 from docpipe.core.retrieval.agent.agent_loop import AgentLoop
 from docpipe.core.retrieval.agent.agent_tool import ToolOutcome
@@ -327,7 +329,7 @@ class TestBeforeSynthesis:
     def test_the_hook_sees_what_the_tools_delivered_and_true_lets_the_answer_call_happen(self):
         seen = []
 
-        def hook(records, deadline):
+        def hook(records, seconds):
             seen.append(records)
             return True
 
@@ -341,24 +343,23 @@ class TestBeforeSynthesis:
     def test_false_skips_the_answer_call_and_ends_incomplete(self):
         llm = ScriptedLLM(asks(call("vector_search")), says(None), says("Never asked."))
 
-        result = run_loop(llm, [FakeTool()], before_synthesis=lambda records, deadline: False)
+        result = run_loop(llm, [FakeTool()], before_synthesis=lambda records, seconds: False)
 
         assert (result.answer, result.incomplete, llm.calls) == (None, True, 2)
 
-    def test_the_hook_gets_the_time_the_run_has_left_not_a_fresh_call_deadline(self):
+    def test_the_hook_gets_half_of_the_time_the_run_has_left(self):
         clock = FakeClock()
-        deadlines = []
+        allowed = []
         llm = ScriptedLLM(asks(call("vector_search")), says(None), says("Final."))
-        llm.on_call = lambda: clock.advance(seconds=119.5) if llm.calls == 2 else None
+        llm.on_call = lambda: clock.advance(seconds=100) if llm.calls == 2 else None
 
-        def hook(records, deadline):
-            deadlines.append(deadline)
+        def hook(records, seconds):
+            allowed.append(seconds)
             return True
 
         run_loop(llm, [FakeTool()], clock=clock, before_synthesis=hook)
 
-        (deadline,) = deadlines
-        assert 0 < deadline.remaining() <= 0.5
+        assert allowed == [pytest.approx(10)]
 
     def test_a_run_that_started_before_the_loop_counts_that_time(self):
         clock = FakeClock()
@@ -372,7 +373,7 @@ class TestBeforeSynthesis:
     def test_a_model_that_answers_during_exploration_never_reaches_the_hook(self):
         calls = []
 
-        def hook(records, deadline):
+        def hook(records, seconds):
             calls.append(1)
             return True
 

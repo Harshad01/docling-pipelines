@@ -53,3 +53,43 @@ Each graph chunk row that is read SHALL be charged once to the record budget. Bo
 #### Scenario: Budget ends inside a batch
 - **WHEN** a batch needs 150 graph chunks and the budget has 100 records left
 - **THEN** at most 100 records are charged and the read reports `candidate_limit`
+
+### Requirement: The record budget fits the largest library
+
+One graph read SHALL be able to fetch 50,000 graph records. The deadline of the read SHALL stay unchanged. A read that needs more records SHALL stop and report `candidate_limit`.
+
+#### Scenario: One entity of a large library
+- **WHEN** the library holds more than 1,000 entities and a caller asks for the facts of one of them
+- **THEN** the read returns the facts and is not marked incomplete
+
+### Requirement: Evidence of an answer is proved together
+
+The source chunks of all facts prepared for one result SHALL be read together for each document set. Each evidence entry SHALL still be compared with the attachment text on its own.
+
+#### Scenario: Facts from many documents
+- **WHEN** a result holds facts from three documents of one set
+- **THEN** their chunks are read with one batch read
+
+#### Scenario: Two texts for one chunk
+- **WHEN** two facts name the same chunk and only one of them holds the text of the attachment
+- **THEN** only that fact is delivered
+
+### Requirement: The last check covers all delivered facts
+
+Before delivery, the check SHALL give each read its own deadline and record budget, within the time the run has left. When a read of facts stops at a limit and returned at least one fact, the check SHALL read the missing facts again. A fact that changed, or that is not confirmed in this time, SHALL count as lost. When the time ends before all evidence is confirmed, the reason SHALL be `deadline`.
+
+#### Scenario: More facts than one read returns
+- **WHEN** a run delivered 40 facts and one read returns only 15 before it stops at a limit
+- **THEN** the check reads the other facts with new limits, and an unchanged answer is delivered
+
+#### Scenario: Read without progress
+- **WHEN** a read stops at a limit and returns none of the missing facts
+- **THEN** the check ends for these facts and they count as lost
+
+#### Scenario: Time for the answer
+- **WHEN** the check runs before the answer is generated
+- **THEN** it may take at most half of the time the run has left
+
+#### Scenario: Changed fact
+- **WHEN** a delivered fact changed since the model saw it
+- **THEN** the generated answer is not delivered

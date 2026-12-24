@@ -116,8 +116,8 @@ shown to the model is re-verified against a fresh read scope. A fact must be the
 sources and the revision it was read from; an unchanged quote in a changed document is not enough. If any evidence is lost (for example, due to ACL changes,
 revision updates, or store unavailability), the generated answer is discarded and replaced by a deterministic summary
 of surviving facts, the run status is marked `partial`, and reason codes explain the cause. Only sources that pass
-revalidation can be cited in the response. All checks are bounded by the remaining time of the run; if the deadline
-expires, unverified evidence is lost with the reason `deadline`.
+revalidation can be cited in the response. Each read of this check has its own limits, and all of them together
+are bounded by the remaining time of the run. If that time ends, unverified evidence is lost with the reason `deadline`.
 
 ---
 
@@ -147,7 +147,8 @@ with an `invalid_arguments` error rather than asserting a zero-fact self-path.
 
 ### Record budget
 
-Every graph tool call operates under a strict budget of **1,000 record units**:
+Every graph tool call can read at most **50,000 record units**. The budget protects memory; a slow call ends at its
+deadline first:
 
 - **1 unit charged** for each record row fetched from graph storage after scope predicates are applied (document rows,
   chunk rows, local entities, mentions, aliases, facts, roles, groundings, identity support rows).
@@ -156,7 +157,7 @@ Every graph tool call operates under a strict budget of **1,000 record units**:
 - Membership inventory, source hydration from document set storage, and JSON serialization do not consume record
   budget units.
 
-A call that uses exactly 1,000 units completes normally. Reading stops when it needs the 1,001st row. The tool then
+A call that uses exactly 50,000 units completes normally. Reading stops when it needs one more row. The tool then
 returns the complete items assembled up to that point, sets `incomplete: true`, and includes the reason code
 `candidate_limit`. A budget stop never produces a complete-empty result.
 
@@ -203,7 +204,7 @@ A graph tool response always returns an envelope containing items, an `incomplet
 Standard reason codes include:
 - `result_limit`: Result set reached maximum item count.
 - `fanout_limit`: Graph expansion exceeded visible neighbor cap.
-- `candidate_limit`: 1,000-unit record budget exhausted.
+- `candidate_limit`: 50,000-unit record budget exhausted.
 - `output_limit`: Output character budget exceeded during serialization.
 - `deadline`: Per-call or remaining run deadline expired.
 - `unavailable`: Graph store unreachable, unmapped, or empty.
@@ -214,13 +215,13 @@ Standard reason codes include:
 1. **DuckDB in-process concurrency**: A read-only DuckDB file reader cannot open a database file that has an active
    in-process writer lock. When this occurs, the tool reports `unavailable`.
 2. **Neo4j locate scan**: `expand_entity` and `find_path` on Neo4j fetch the scoped local entities (`LOCALS`) to derive
-   projected IDs and verify them against scope. When a namespace contains approximately 1,000 local entities, this scan
-   consumes the 1,000-unit record budget and returns `candidate_limit`. The file backend does not fetch these rows. It
+   projected IDs and verify them against scope. A library of 190 documents needs about 3,300 units for it. A library
+   with 50,000 local entities would use up the record budget and return `candidate_limit`. The file backend does not fetch these rows. It
    filters in SQL on a SHA-256 hash of each visible local entity and returns only the names whose hash equals the
    requested ID, so only matching rows are charged.
 3. **Alias scan in `find_entities` (Neo4j only)**: On Neo4j, `find_entities` fetches every visible alias in scope and
-   filters them in the reader. In libraries with approximately 1,000 visible aliases, the scan consumes the budget and
-   returns `candidate_limit`. The file backend matches aliases in SQL with `contains(...)`, so only matching rows are
+   filters them in the reader. In libraries with approximately 50,000 visible aliases, the scan consumes the budget
+   and returns `candidate_limit`. The file backend matches aliases in SQL with `contains(...)`, so only matching rows are
    charged.
 
 ---

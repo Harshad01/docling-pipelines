@@ -8,12 +8,16 @@ come from a fresh resolution, each fact is read by ID through the same scoped re
 again and its role IDs are projected again. A fact that differs in anything the model saw is lost, and
 so is a fact that cannot be read at all, because evidence that cannot be verified is not delivered. Each
 delivered chunk is read again on its own through the same reader, so a chunk that carries no facts is checked too.
+
+One read is bounded by its own record budget and deadline, and a run can deliver more than one read may return.
+So every read here starts with fresh limits, within the time the whole check may take.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+import time
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, replace
 from itertools import batched
 
 from docpipe.core.operators.graph.domain.ports.graph_read import ChunkBindingVerifier
@@ -40,12 +44,14 @@ logger = get_logger()
 
 type FactKey = tuple[str, str]
 
+_LIMIT_REASONS: frozenset[ReasonCode] = frozenset({"candidate_limit", "deadline"})
+
 
 @dataclass(frozen=True, kw_only=True)
 class Revalidated:
     """What still holds (facts, entity lookups, chunks) and what does not.
 
-    ``reasons`` is set only when no time was left to check anything.
+    ``reasons`` is set only when the time ended before everything was checked.
     """
 
     surviving: dict[FactKey, GraphFact]
@@ -88,13 +94,18 @@ class GraphRevalidator:
         facts: Mapping[FactKey, GraphFact],
         lookups: Sequence[EntityLookup],
         chunks: Sequence[ChunkReference],
-        deadline: CallDeadline,
+        seconds: float,
     ) -> Revalidated:
-        """Re-read every delivered fact, lookup and chunk within ``deadline`` against one fresh resolution.
+        """Re-read every delivered fact, lookup and chunk within ``seconds`` against one fresh resolution.
 
         With no time left, everything delivered is lost and the reason is ``deadline``.
         """
-        if deadline.expired() and (facts or lookups or chunks):
+        ends_at = time.monotonic() + seconds
+
+        def next_deadline() -> CallDeadline:
+            return CallDeadline.start(remaining_seconds=ends_at - time.monotonic())
+
+        if next_deadline().expired() and (facts or lookups or chunks):
             return Revalidated(
                 surviving={},
                 lost=set(facts),
@@ -107,7 +118,7 @@ class GraphRevalidator:
             resolver=self._resolver,
             library_id=self._library_id,
             caller=self._caller,
-            deadline=deadline,
+            deadline=next_deadline(),
         )
         by_graph: dict[str, list[GraphFact]] = {}
         for fact in facts.values():
@@ -115,7 +126,10 @@ class GraphRevalidator:
         surviving: dict[FactKey, GraphFact] = {}
         for graph_id, delivered in by_graph.items():
             fresh = self._fresh_facts(
-                current=current.get(graph_id=graph_id), graph_id=graph_id, delivered=delivered, deadline=deadline
+                current=current.get(graph_id=graph_id),
+                graph_id=graph_id,
+                delivered=delivered,
+                next_deadline=next_deadline,
             )
             for fact in delivered:
                 key = (fact.graph_id, fact.fact_id)
@@ -125,14 +139,16 @@ class GraphRevalidator:
         held_lookups = tuple(
             lookup
             for lookup in lookups
-            if self._lookup_holds(lookup=lookup, current=current.get(graph_id=lookup.graph_id), deadline=deadline)
+            if self._lookup_holds(
+                lookup=lookup, current=current.get(graph_id=lookup.graph_id), deadline=next_deadline()
+            )
         )
         surviving_chunks = tuple(
             chunk
             for chunk in chunks
-            if self._chunk_holds(chunk=chunk, current=current.get(graph_id=chunk.graph_id), deadline=deadline)
+            if self._chunk_holds(chunk=chunk, current=current.get(graph_id=chunk.graph_id), deadline=next_deadline())
         )
-        return Revalidated(
+        checked = Revalidated(
             surviving=surviving,
             lost={key for key in facts if key not in surviving},
             lost_lookups=len(held_lookups) < len(lookups),
@@ -140,32 +156,60 @@ class GraphRevalidator:
             surviving_chunks=surviving_chunks,
             lost_chunks=tuple(chunk for chunk in chunks if chunk not in surviving_chunks),
         )
+        timed_out = checked.has_losses and next_deadline().expired()
+        return replace(checked, reasons=("deadline",)) if timed_out else checked
 
     def _fresh_facts(
-        self, *, current: CurrentTarget | None, graph_id: str, delivered: list[GraphFact], deadline: CallDeadline
+        self,
+        *,
+        current: CurrentTarget | None,
+        graph_id: str,
+        delivered: list[GraphFact],
+        next_deadline: Callable[[], CallDeadline],
     ) -> dict[FactKey, GraphFact]:
         """The delivered facts as the store and the sources show them now; empty when they cannot be read."""
         if current is None:
             return {}
         fresh: dict[FactKey, GraphFact] = {}
         for batch in batched((fact.fact_id for fact in delivered), MAX_FACT_IDS_INPUT):
-            try:
-                read = current.reader.get_facts(
-                    graph_id=GraphId(graph_id),
-                    scope=current.scope,
-                    selector=FactIds(batch),
-                    verifier=self._verifier,
-                    deadline=deadline,
-                    budget=RecordBudget(),
+            missing = batch
+            while missing:
+                found, stopped = self._read_facts(
+                    current=current, graph_id=graph_id, fact_ids=missing, next_deadline=next_deadline
                 )
-                assembled = self._assembly.assemble_facts(
-                    facts=read.items, scope=current.scope, deadline=deadline, max_chars=None
-                )
-            except Exception as exc:
-                logger.warning("Graph evidence could not be revalidated: %s", type(exc).__name__)
-                continue
-            fresh.update({(item.fact.graph_id, item.fact.fact_id): item.fact for item in assembled.facts})
+                fresh.update(found)
+                # A read that stopped at a limit says nothing about the facts it did not reach, so go on with those.
+                if not (stopped and found):
+                    break
+                missing = tuple(fact_id for fact_id in missing if (graph_id, fact_id) not in found)
         return fresh
+
+    def _read_facts(
+        self,
+        *,
+        current: CurrentTarget,
+        graph_id: str,
+        fact_ids: tuple[str, ...],
+        next_deadline: Callable[[], CallDeadline],
+    ) -> tuple[dict[FactKey, GraphFact], bool]:
+        """One read of facts by ID, and whether it stopped at a limit before it reached all of them."""
+        try:
+            read = current.reader.get_facts(
+                graph_id=GraphId(graph_id),
+                scope=current.scope,
+                selector=FactIds(fact_ids),
+                verifier=self._verifier,
+                deadline=next_deadline(),
+                budget=RecordBudget(),
+            )
+            assembled = self._assembly.assemble_facts(
+                facts=read.items, scope=current.scope, deadline=next_deadline(), max_chars=None
+            )
+        except Exception as exc:
+            logger.warning("Graph evidence could not be revalidated: %s", type(exc).__name__)
+            return {}, False
+        found = {(item.fact.graph_id, item.fact.fact_id): item.fact for item in assembled.facts}
+        return found, not _LIMIT_REASONS.isdisjoint((*read.reasons, *assembled.reasons))
 
     def _lookup_holds(self, *, lookup: EntityLookup, current: CurrentTarget | None, deadline: CallDeadline) -> bool:
         """Every delivered entity is still found with at least the aliases and sources it was delivered with."""

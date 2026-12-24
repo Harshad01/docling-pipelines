@@ -14,6 +14,7 @@ import pytest
 
 from docpipe.core.assets.common.domain.models.attachment_ref import AttachmentRef
 from docpipe.core.assets.document_sets.adapters.duckdb.source_reader import DuckDBSourceReader
+from docpipe.core.operators.graph.domain.ports.graph_read import GraphChunk
 from docpipe.core.operators.graph.domain.ports.source_chunk_read import (
     ChunkEvidence,
     SourceChunkReadPort,
@@ -25,7 +26,6 @@ from docpipe.core.operators.graph.domain.read_contract import CallDeadline, Chun
 from docpipe.core.retrieval.application.source_recovery import (
     RecoveredChunk,
     RecoveredEvidence,
-    RecoveryResult,
     SourceRecoveryService,
     normalize_whitespace_only,
 )
@@ -74,14 +74,14 @@ def _recover_chunk(
     revision: str = REV,
     text: str | None = TEXT,
     deadline: CallDeadline | None = None,
-) -> RecoveryResult[RecoveredChunk]:
-    return service.recover_chunk(
+) -> RecoveredChunk | None:
+    ref = chunk or _chunk()
+    found = service.recover_chunks(
         grant=grant or _open_grant(),
-        chunk=chunk or _chunk(),
-        source_revision=revision,
-        graph_text=text,
+        chunks=[GraphChunk(ref=ref, source_revision=revision, text=text)],
         deadline=deadline or CallDeadline.start(),
     )
+    return found.get(ref)
 
 
 def _recover(
@@ -94,17 +94,11 @@ def _recover(
     quote: str = QUOTE,
     span: tuple[Any, Any] = SPAN,
     deadline: CallDeadline | None = None,
-) -> RecoveryResult[RecoveredEvidence]:
-    return service.recover_evidence(
-        grant=grant or _open_grant(),
-        chunk=chunk or _chunk(),
-        source_revision=revision,
-        graph_text=text,
-        quote=quote,
-        quote_start=span[0],
-        quote_end=span[1],
-        deadline=deadline or CallDeadline.start(),
-    )
+) -> RecoveredEvidence | None:
+    recovered = _recover_chunk(service, grant=grant, chunk=chunk, revision=revision, text=text, deadline=deadline)
+    if recovered is None:
+        return None
+    return service.recover_evidence(chunk=recovered, quote=quote, quote_start=span[0], quote_end=span[1])
 
 
 class _LeakingReader(SourceChunkReadPort):
@@ -148,14 +142,13 @@ class TestRecoverChunk:
 
         result = _recover_chunk(_service(reader=store))
 
-        assert result.reason is None
-        assert result.value is not None
-        assert result.value.grant == SourceGrant(set_id="open", document_id=DOC, source_revision=REV)
-        assert result.value.chunk_sequence_number == 0
-        assert result.value.text == TEXT
-        assert result.value.pages == (2, 4)
-        assert result.value.document_name == "contract.pdf"
-        assert result.value.document_location == "/docs/contract.pdf"
+        assert result is not None
+        assert result.grant == SourceGrant(set_id="open", document_id=DOC, source_revision=REV)
+        assert result.chunk_sequence_number == 0
+        assert result.text == TEXT
+        assert result.pages == (2, 4)
+        assert result.document_name == "contract.pdf"
+        assert result.document_location == "/docs/contract.pdf"
 
     def test_missing_native_pages_and_metadata_stay_none(self) -> None:
         store = FakeSourceStore()
@@ -163,45 +156,37 @@ class TestRecoverChunk:
 
         result = _recover_chunk(_service(reader=store))
 
-        assert result.reason is None
-        assert result.value is not None
-        assert result.value.pages is None
-        assert result.value.document_name is None
-        assert result.value.document_location is None
+        assert result is not None
+        assert result.pages is None
+        assert result.document_name is None
+        assert result.document_location is None
 
     @pytest.mark.parametrize("graph_text", [None, ""])
-    def test_missing_or_empty_graph_text_returns_source_unavailable_without_reading(
-        self, graph_text: str | None
-    ) -> None:
+    def test_missing_or_empty_graph_text_returns_nothing_without_reading(self, graph_text: str | None) -> None:
         store = FakeSourceStore()
         store.add(set_id="open", document_id=DOC, document=FakeDocument("h1", chunks=(TEXT,)))
 
         result = _recover_chunk(_service(reader=store), text=graph_text)
 
-        assert result.value is None
-        assert result.reason == "source_unavailable"
+        assert result is None
         assert store.reads == []
 
-    def test_missing_attachment_chunk_returns_source_unavailable(self) -> None:
+    def test_missing_attachment_chunk_returns_nothing(self) -> None:
         store = FakeSourceStore()
         store.add(set_id="open", document_id=DOC, document=FakeDocument("h1", chunks=(TEXT,)))
 
         result = _recover_chunk(_service(reader=store), chunk=_chunk(sequence=3))
 
-        assert result.value is None
-        assert result.reason == "source_unavailable"
+        assert result is None
 
     @pytest.mark.parametrize("users", [None, (), ("other-user",)])
-    def test_denied_source_returns_source_unavailable_without_reading_chunk(
-        self, users: tuple[str, ...] | None
-    ) -> None:
+    def test_denied_source_returns_nothing_without_reading_chunk(self, users: tuple[str, ...] | None) -> None:
         store = FakeSourceStore()
         store.add(set_id="prot", document_id=DOC, document=FakeDocument("h1", users=users, chunks=(TEXT,)))
 
         result = _recover_chunk(_service(reader=store), grant=_protected_grant())
 
-        assert result.value is None
-        assert result.reason == "source_unavailable"
+        assert result is None
         assert store.chunk_reads == []
 
     def test_reserved_principal_is_denied(self) -> None:
@@ -210,17 +195,15 @@ class TestRecoverChunk:
 
         result = _recover_chunk(_service(reader=store, caller=LOCAL_PRINCIPAL), grant=_protected_grant())
 
-        assert result.value is None
-        assert result.reason == "source_unavailable"
+        assert result is None
         assert store.chunk_reads == []
 
-    def test_reader_error_is_sanitized_to_source_unavailable(self) -> None:
+    def test_reader_error_is_sanitized_to_nothing(self) -> None:
         result = _recover_chunk(_service(reader=_LeakingReader()))
 
-        assert result.value is None
-        assert result.reason == "source_unavailable"
+        assert result is None
 
-    def test_deadline_expiring_during_read_returns_source_unavailable(self) -> None:
+    def test_deadline_expiring_during_read_returns_nothing(self) -> None:
         store = FakeSourceStore()
         store.add(set_id="open", document_id=DOC, document=FakeDocument("h1", chunks=(TEXT,)))
         deadline = CallDeadline.start()
@@ -228,8 +211,7 @@ class TestRecoverChunk:
 
         result = _recover_chunk(_service(reader=store), deadline=deadline)
 
-        assert result.value is None
-        assert result.reason == "source_unavailable"
+        assert result is None
 
 
 class TestRecoverEvidenceQuoteValidation:
@@ -247,14 +229,13 @@ class TestRecoverEvidenceQuoteValidation:
 
         result = _recover(_service(reader=store))
 
-        assert result.reason is None
-        assert result.value is not None
-        assert result.value.quote == QUOTE
-        assert result.value.quote_start == 0
-        assert result.value.quote_end == len(TEXT)
-        assert result.value.source_text == TEXT
-        assert result.value.pages == (5,)
-        assert result.value.document_name == "doc.pdf"
+        assert result is not None
+        assert result.quote == QUOTE
+        assert result.quote_start == 0
+        assert result.quote_end == len(TEXT)
+        assert result.source_text == TEXT
+        assert result.pages == (5,)
+        assert result.document_name == "doc.pdf"
 
     def test_case_mismatch_is_rejected(self) -> None:
         store = FakeSourceStore()
@@ -262,8 +243,7 @@ class TestRecoverEvidenceQuoteValidation:
 
         result = _recover(_service(reader=store), quote=QUOTE.lower())
 
-        assert result.value is None
-        assert result.reason == "source_unavailable"
+        assert result is None
 
     @pytest.mark.parametrize(
         ("quote", "start", "end"),
@@ -281,16 +261,13 @@ class TestRecoverEvidenceQuoteValidation:
             ("   \u00a0", 0, 4),  # blank quote
         ],
     )
-    def test_stale_or_invalid_offsets_and_quotes_return_source_unavailable(
-        self, quote: str, start: Any, end: Any
-    ) -> None:
+    def test_stale_or_invalid_offsets_and_quotes_return_nothing(self, quote: str, start: Any, end: Any) -> None:
         store = FakeSourceStore()
         store.add(set_id="open", document_id=DOC, document=FakeDocument("h1", chunks=(TEXT,)))
 
         result = _recover(_service(reader=store), quote=quote, span=(start, end))
 
-        assert result.value is None
-        assert result.reason == "source_unavailable"
+        assert result is None
 
     def test_both_offsets_null_accepts_only_present_normalized_quote(self) -> None:
         store = FakeSourceStore()
@@ -300,9 +277,9 @@ class TestRecoverEvidenceQuoteValidation:
         present = _recover(service, quote="supplies Northwind", span=(None, None))
         absent = _recover(service, quote="supplies Contoso", span=(None, None))
 
-        assert present.reason is None and present.value is not None
-        assert present.value.quote_start is None and present.value.quote_end is None
-        assert absent.value is None and absent.reason == "source_unavailable"
+        assert present is not None
+        assert present.quote_start is None and present.quote_end is None
+        assert absent is None
 
     def test_matching_quote_with_unproved_revision_is_omitted_without_validating_quote(
         self, monkeypatch: pytest.MonkeyPatch
@@ -321,8 +298,7 @@ class TestRecoverEvidenceQuoteValidation:
 
         result = _recover(_service(reader=store))
 
-        assert result.value is None
-        assert result.reason == "source_unavailable"
+        assert result is None
         assert checked is False
         assert store.chunk_reads == []
 
@@ -333,8 +309,7 @@ class TestRecoverEvidenceQuoteValidation:
         unk_grant = make_grant(set_id="unk", acl_state=ACL_UNKNOWN, documents={DOC: REV})
         result = _recover(_service(reader=store), grant=unk_grant)
 
-        assert result.value is None
-        assert result.reason == "source_unavailable"
+        assert result is None
         assert store.reads == []
 
 
@@ -414,12 +389,12 @@ class TestSourceRecoveryDuckDB:
             span=SHARED_SPAN,
         )
 
-        assert open_result.reason is None and open_result.value is not None
-        assert open_result.value.grant.set_id == "open"
-        assert open_result.value.pages == (1,)
-        assert open_result.value.document_name == "open.pdf"
-        assert prot_result.value is None and prot_result.reason == "source_unavailable"
-        assert cross_revision.value is None and cross_revision.reason == "source_unavailable"
+        assert open_result is not None
+        assert open_result.grant.set_id == "open"
+        assert open_result.pages == (1,)
+        assert open_result.document_name == "open.pdf"
+        assert prot_result is None
+        assert cross_revision is None
 
     @pytest.mark.parametrize("write_order", [("open", "prot"), ("prot", "open")])
     def test_same_id_open_and_authorized_protected_revisions_stay_bound_to_their_own_set(
@@ -459,9 +434,9 @@ class TestSourceRecoveryDuckDB:
             span=SHARED_SPAN,
         )
 
-        assert open_ok.reason is None and open_ok.value is not None and open_ok.value.pages == (1,)
-        assert prot_ok.reason is None and prot_ok.value is not None and prot_ok.value.pages == (3,)
-        assert swapped.value is None and swapped.reason == "source_unavailable"
+        assert open_ok is not None and open_ok.pages == (1,)
+        assert prot_ok is not None and prot_ok.pages == (3,)
+        assert swapped is None
 
     def test_failed_refresh_omits_broken_source_while_unrelated_open_document_remains_usable(
         self, *, tmp_path: Path
@@ -498,6 +473,6 @@ class TestSourceRecoveryDuckDB:
             span=SHARED_SPAN,
         )
 
-        assert failed.value is None and failed.reason == "source_unavailable"
-        assert open_ok.reason is None and open_ok.value is not None
-        assert open_ok.value.document_name == "open.pdf"
+        assert failed is None
+        assert open_ok is not None
+        assert open_ok.document_name == "open.pdf"

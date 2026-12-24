@@ -89,6 +89,13 @@ class AttachmentChunkBinding:
     def prove_chunks(
         self, *, grant: SetGrant, chunks: Sequence[GraphChunk], deadline: CallDeadline
     ) -> dict[ChunkRef, tuple[SourceGrant, str]]:
+        """Return the proved grant and attachment text of every chunk this set proves."""
+        proved = self.prove_chunks_evidence(grant=grant, chunks=chunks, deadline=deadline)
+        return {ref: (source, evidence.text) for ref, (source, evidence) in proved.items()}
+
+    def prove_chunks_evidence(
+        self, *, grant: SetGrant, chunks: Sequence[GraphChunk], deadline: CallDeadline
+    ) -> dict[ChunkRef, tuple[SourceGrant, ChunkEvidence]]:
         """Prove many chunks of one set with one read; a chunk this set does not prove is left out."""
         if grant.acl_state not in _KNOWN_ACL_STATES:
             return {}
@@ -120,7 +127,7 @@ class AttachmentChunkBinding:
             source = SourceGrant(
                 set_id=grant.set_id, document_id=ref.document_id, source_revision=revisions[ref.document_id]
             )
-            proved[ref] = (source, evidence.text)
+            proved[ref] = (source, evidence)
         return proved
 
     def granting_sets(

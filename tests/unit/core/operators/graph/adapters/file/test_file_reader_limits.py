@@ -14,7 +14,6 @@ from docpipe.core.operators.graph.adapters.file.graph_reader import FileGraphRea
 from docpipe.core.operators.graph.adapters.file.read_session import ReadSession, ReadStop
 from docpipe.core.operators.graph.adapters.file.read_sql import any_visible_document
 from docpipe.core.operators.graph.domain.read_contract import (
-    RECORD_BUDGET_LIMIT,
     CallDeadline,
     ChunkRef,
     DocumentId,
@@ -177,10 +176,10 @@ def _many_entities_world(*, count: int) -> World:
 
 
 @pytest.mark.parametrize(("count", "budget_is_spent"), [(200, False), (201, True)])
-def test_the_default_budget_is_exactly_one_thousand_units(*, tmp_path: Path, count: int, budget_is_spent: bool) -> None:
+def test_a_budget_is_used_up_to_its_last_unit(*, tmp_path: Path, count: int, budget_is_spent: bool) -> None:
     world = _many_entities_world(count=count)
     publish_world(world=world, path=tmp_path / "graph.duckdb")
-    deadline, budget = fresh_call()
+    deadline, budget = fresh_call(budget=1000)
 
     with open_reader(path=tmp_path / "graph.duckdb") as reader:
         result = reader.find_entities(
@@ -193,7 +192,7 @@ def test_the_default_budget_is_exactly_one_thousand_units(*, tmp_path: Path, cou
             budget=budget,
         )
 
-    assert (budget.used, "candidate_limit" in result.reasons) == (RECORD_BUDGET_LIMIT, budget_is_spent)
+    assert (budget.used, "candidate_limit" in result.reasons) == (1000, budget_is_spent)
     assert "result_limit" in result.reasons or budget_is_spent
 
 

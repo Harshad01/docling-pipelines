@@ -10,7 +10,6 @@ from dataclasses import replace
 import pytest
 
 from docpipe.core.operators.graph.domain.read_contract import (
-    CallDeadline,
     ChunkItem,
     ChunkRef,
     EntityAlias,
@@ -21,7 +20,8 @@ from docpipe.core.operators.graph.domain.read_contract import (
 from docpipe.core.retrieval.application.graph_ledger import ChunkReference, EntityLookup
 from docpipe.core.retrieval.application.graph_revalidation import GraphRevalidator
 from tests.unit.core.operators.graph.domain.boundary_fixtures import COLLISION_ATTRIBUTES_JSON, make_evidence
-from tests.unit.core.retrieval.application.graph_run_fakes import GraphWorld, ScopeAwareChunkReader
+from tests.unit.core.retrieval.application.fakes import expire_now
+from tests.unit.core.retrieval.application.graph_run_fakes import FakeGraphReader, GraphWorld, ScopeAwareChunkReader
 
 
 def _revalidator(world: GraphWorld) -> GraphRevalidator:
@@ -35,12 +35,12 @@ def _revalidator(world: GraphWorld) -> GraphRevalidator:
     )
 
 
-def _revalidate(world: GraphWorld, *facts, lookups=(), chunks=(), deadline=None):
+def _revalidate(world: GraphWorld, *facts, lookups=(), chunks=(), seconds=60.0):
     return _revalidator(world).revalidate(
         facts={(fact.graph_id, fact.fact_id): fact for fact in facts},
         lookups=lookups,
         chunks=chunks,
-        deadline=deadline or CallDeadline.start(),
+        seconds=seconds,
     )
 
 
@@ -175,6 +175,54 @@ class TestFacts:
         assert world.reader.reads(method="get_facts") == []
 
 
+class _StoppingReader(FakeGraphReader):
+    """Returns the first ``per_read`` requested facts and then stops at the record budget, as a store does."""
+
+    def __init__(self, *, per_read: int) -> None:
+        super().__init__()
+        self._per_read = per_read
+
+    def get_facts(self, *, graph_id, scope, selector, **kwargs):
+        answer = super().get_facts(graph_id=graph_id, scope=scope, selector=selector, **kwargs)
+        wanted = [fact for fact in answer.items if fact.fact_id in selector.fact_ids]
+        if len(wanted) <= self._per_read:
+            return ReadEnvelope(items=tuple(wanted), incomplete=False)
+        return ReadEnvelope(items=tuple(wanted[: self._per_read]), incomplete=True, reasons=("candidate_limit",))
+
+
+class TestReadsThatStopAtALimit:
+    def test_facts_that_one_read_does_not_reach_are_read_next_with_fresh_limits(self):
+        world = GraphWorld(reader=_StoppingReader(per_read=15))
+        facts = [world.fact(fact_id=f"fact-{index:02d}") for index in range(40)]
+        _store_answer(world, *facts)
+
+        result = _revalidate(world, *facts)
+
+        reads = world.reader.reads(method="get_facts")
+        assert [len(read["selector"].fact_ids) for read in reads] == [40, 25, 10]
+        assert len({id(read["budget"]) for read in reads}) == 3
+        assert not result.has_losses
+
+    def test_a_read_that_reaches_nothing_ends_the_check_of_its_batch(self):
+        world = GraphWorld(reader=_StoppingReader(per_read=0))
+        fact = world.fact(fact_id="fact-1")
+        _store_answer(world, fact)
+
+        result = _revalidate(world, fact)
+
+        assert result.lost == {(world.handle, "fact-1")}
+        assert len(world.reader.reads(method="get_facts")) == 1
+
+    def test_a_changed_fact_is_lost_also_when_it_is_reached_by_a_later_read(self):
+        world = GraphWorld(reader=_StoppingReader(per_read=1))
+        first, second = (world.fact(fact_id=f"fact-{index}") for index in (1, 2))
+        _store_answer(world, first, replace(second, statement="Acme no longer supplies Northwind."))
+
+        result = _revalidate(world, first, second)
+
+        assert result.lost == {(world.handle, "fact-2")}
+
+
 class TestEntityLookups:
     @staticmethod
     def _lookup(world: GraphWorld, *items: EntityItem) -> EntityLookup:
@@ -295,9 +343,7 @@ class TestDeadline:
         entity = EntityItem(entity_id="entity-1", name="Acme", entity_type=None)
         lookup = EntityLookup(graph_id=world.handle, name="acme", entity_type=None, items=(entity,))
 
-        result = _revalidate(
-            world, fact, lookups=(lookup,), chunks=(chunk,), deadline=CallDeadline.start(remaining_seconds=0)
-        )
+        result = _revalidate(world, fact, lookups=(lookup,), chunks=(chunk,), seconds=0)
 
         assert result.surviving == {}
         assert result.lost == {(world.handle, "fact-1")}
@@ -305,7 +351,23 @@ class TestDeadline:
         assert world.reader.reads(method="get_facts") == []
 
     def test_with_nothing_delivered_no_time_left_is_not_a_loss(self):
-        result = _revalidate(GraphWorld(), deadline=CallDeadline.start(remaining_seconds=0))
+        result = _revalidate(GraphWorld(), seconds=0)
 
         assert not result.has_losses
         assert result.reasons == ()
+
+    def test_a_read_that_used_up_its_own_time_goes_on_while_the_check_has_time_left(self):
+        class _SlowReader(_StoppingReader):
+            def get_facts(self, *, graph_id, scope, selector, **kwargs):
+                answer = super().get_facts(graph_id=graph_id, scope=scope, selector=selector, **kwargs)
+                expire_now(deadline=kwargs["deadline"])
+                return replace(answer, reasons=("deadline",)) if answer.incomplete else answer
+
+        world = GraphWorld(reader=_SlowReader(per_read=3))
+        facts = [world.fact(fact_id=f"fact-{index}") for index in range(5)]
+        _store_answer(world, *facts)
+
+        result = _revalidate(world, *facts)
+
+        assert [len(read["selector"].fact_ids) for read in world.reader.reads(method="get_facts")] == [5, 2]
+        assert not result.has_losses
