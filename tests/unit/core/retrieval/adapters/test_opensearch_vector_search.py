@@ -21,7 +21,7 @@ from docpipe.core.retrieval.domain.vector_search import VectorSearchTarget
 from tests.unit.core.retrieval.vector_fakes import CALLER, LOCAL_PRINCIPAL
 
 
-def target(*, acl_field: str | None = "allowed_users") -> VectorSearchTarget:
+def target(*, acl_field: str | None = "allowed_users", name_field: str | None = None) -> VectorSearchTarget:
     return VectorSearchTarget(
         set_id="set-1",
         provider="opensearch",
@@ -33,6 +33,7 @@ def target(*, acl_field: str | None = "allowed_users") -> VectorSearchTarget:
         acl_field=acl_field,
         embedding_provider="litellm",
         embedding_model_id="embed-1",
+        name_field=name_field,
     )
 
 
@@ -47,7 +48,14 @@ class Search:
 
 
 def run_search(
-    *, rows=(), acl_field="allowed_users", caller=CALLER, error: Exception | None = None, document_id=None, mapping=None
+    *,
+    rows=(),
+    acl_field="allowed_users",
+    caller=CALLER,
+    error: Exception | None = None,
+    document_id=None,
+    mapping=None,
+    name_field=None,
 ) -> Search:
     search = Search(hits=None)
 
@@ -71,7 +79,7 @@ def run_search(
         subject = OpenSearchVectorSearch(reserved_principals=frozenset({LOCAL_PRINCIPAL}))
         try:
             search.hits = subject.search(
-                target=target(acl_field=acl_field),
+                target=target(acl_field=acl_field, name_field=name_field),
                 query_vector=[0.1, 0.2],
                 limit=4,
                 caller=caller,
@@ -115,6 +123,15 @@ def test_a_reserved_principal_still_searches_an_unprotected_store():
     search = run_search(acl_field=None, caller=LOCAL_PRINCIPAL)
 
     assert "filter" not in search.body["query"]["knn"]["knn_vec"]
+
+
+def test_a_mapped_name_field_is_read_with_the_passage():
+    names = {"d1": "acme_q4.pdf", "d2": "", "d3": None}
+
+    search = run_search(name_field="title", rows=[row(source={"doc": key, "title": names[key]}) for key in names])
+
+    assert search.body["_source"] == ["doc", "body", "title"]
+    assert [hit.document_name for hit in search.hits] == ["acme_q4.pdf", None, None]
 
 
 def test_rows_become_hits_and_rows_without_a_document_id_are_dropped():

@@ -66,6 +66,25 @@ def test_vector_search_returns_flat_hit_items_with_their_set():
     assert outcome.incomplete is False
 
 
+def test_a_passage_names_its_document_when_the_store_does():
+    named = VectorHit(document_id="d1", text="Revenue: 5", score=0.9, document_name="acme_q4.pdf")
+    tools = build(derivative(vector_store()), searcher=FakeSearcher(hits={"index-1": [named, hit("d2", 0.4)]}))
+
+    outcome = tools["vector_search"].run(raw_arguments={"query": "revenue"}, deadline=CallDeadline.start())
+
+    assert [item.get("document_name") for item in outcome.items] == ["acme_q4.pdf", None]
+    assert "document_name" not in outcome.items[1]
+
+
+def test_a_very_long_document_name_is_cut():
+    named = VectorHit(document_id="d1", text="Revenue: 5", score=0.9, document_name="n" * 219)
+    tools = build(derivative(vector_store()), searcher=FakeSearcher(hits={"index-1": [named]}))
+
+    outcome = tools["vector_search"].run(raw_arguments={"query": "revenue"}, deadline=CallDeadline.start())
+
+    assert outcome.items[0]["document_name"] == "n" * 100
+
+
 def test_the_request_limit_is_the_default_and_the_ceiling_of_the_per_store_limit():
     searcher = FakeSearcher()
     tools = build(derivative(vector_store()), searcher=searcher)

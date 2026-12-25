@@ -370,6 +370,15 @@ class TestResultSize:
         assert result.incomplete is True
         assert len(result.records[0].items) == len(delivered["items"])
 
+    def test_the_only_passage_loses_its_name_before_it_is_dropped(self):
+        passage = hit_item("d1", text="x" * 100)
+        llm = ScriptedLLM(asks(call("vector_search")), says("Done."))
+        outcome = ToolOutcome(items=[passage | {"document_name": "\u6587" * 40}])
+
+        run_loop(llm, [FakeTool(outcome=outcome)], max_tool_result_chars=300)
+
+        assert json.loads(tool_messages(llm.requests[1])[0]["content"])["items"] == [passage]
+
     def test_once_the_synthesis_cap_is_spent_a_call_still_gets_an_answer_with_no_items(self):
         items = [hit_item(f"d{n}", text="x" * 100) for n in range(3)]
         llm = ScriptedLLM(asks(call("vector_search")), asks(call("vector_search")), says("Done."))

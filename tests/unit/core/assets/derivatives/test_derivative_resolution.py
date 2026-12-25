@@ -449,6 +449,7 @@ class TestEmbeddingPairingAndColumns:
                     DataCardFeatureMapping(feature_name="id", mapped_column_name="doc_id"),
                     DataCardFeatureMapping(feature_name="embeddings", mapped_column_name="vec"),
                     DataCardFeatureMapping(feature_name="allowed_users", mapped_column_name="acl"),
+                    DataCardFeatureMapping(feature_name="name", mapped_column_name="doc_name"),
                 ]
             ),
         ]
@@ -468,6 +469,7 @@ class TestEmbeddingPairingAndColumns:
             vector="vec",
             sparse=None,
             allowed_users="acl",
+            document_name="doc_name",
         )
         assert store.correlatable is True
 

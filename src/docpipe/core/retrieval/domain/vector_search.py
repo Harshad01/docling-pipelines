@@ -16,7 +16,8 @@ class VectorSearchTarget:
     """One routable vector store of one document set.
 
     ``acl_field`` is the index field that lists the users allowed to read a row. It is None only for a set
-    that is not access protected. ``connection`` holds credentials, so it stays out of ``repr``.
+    that is not access protected. ``name_field`` is None when the index has no known column for the document
+    name. ``connection`` holds credentials, so it stays out of ``repr``.
     """
 
     set_id: str
@@ -30,6 +31,13 @@ class VectorSearchTarget:
     embedding_provider: str
     embedding_model_id: str
     sparse_field: str | None = None
+    name_field: str | None = None
+
+    @property
+    def output_fields(self) -> list[str]:
+        """The fields of a row that make a hit."""
+        fields = [self.document_id_field, self.text_field]
+        return fields if self.name_field is None else [*fields, self.name_field]
 
 
 class VectorSearchPort(ABC):

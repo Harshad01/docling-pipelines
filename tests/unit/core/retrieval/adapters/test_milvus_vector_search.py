@@ -31,7 +31,10 @@ def connection(monkeypatch):
     return factory, handle, client
 
 
-def search(*, sparse_field=None, acl_field=None, document_id=None):
+NAMES = {"a": "acme_q4.pdf", "b": "", "c": None}
+
+
+def search(*, sparse_field=None, acl_field=None, document_id=None, name_field=None):
     target = VectorSearchTarget(
         set_id="invoice-set",
         provider="milvus",
@@ -45,7 +48,7 @@ def search(*, sparse_field=None, acl_field=None, document_id=None):
         embedding_model_id="embedding-model",
     )
     return milvus_vector_search.MilvusVectorSearch().search(
-        target=replace(target, sparse_field=sparse_field, acl_field=acl_field),
+        target=replace(target, sparse_field=sparse_field, acl_field=acl_field, name_field=name_field),
         query_vector=[1.0, 0.0],
         query_text="bill total",
         limit=5,
@@ -69,6 +72,41 @@ def test_dense_search_uses_mapped_fields_and_index_metric(connection):
     assert query["output_fields"] == ["doc", "body"]
     assert query["search_params"] == {"metric_type": "L2"}
     handle.close.assert_called_once()
+
+
+@pytest.mark.parametrize("sparse_field", [None, "keywords"])
+def test_a_mapped_name_column_is_read_with_the_passage(connection, sparse_field):
+    _, _, client = connection
+    client.describe_collection.return_value = {"fields": [{"name": "title"}]}
+    call = client.search if sparse_field is None else client.hybrid_search
+    call.return_value = [
+        [{"distance": 0.5, "entity": {"doc": key, "body": "revenue", "title": name}} for key, name in NAMES.items()]
+    ]
+
+    hits = search(sparse_field=sparse_field, name_field="title")
+
+    assert call.call_args.kwargs["output_fields"] == ["doc", "body", "title"]
+    assert [hit.document_name for hit in hits] == ["acme_q4.pdf", None, None]
+
+
+def test_a_name_column_that_the_collection_lacks_is_not_asked_for(connection):
+    _, _, client = connection
+    client.describe_collection.return_value = {"fields": [{"name": "doc"}, {"name": "body"}]}
+
+    hits = search(name_field="title")
+
+    assert client.search.call_args.kwargs["output_fields"] == ["doc", "body"]
+    assert [hit.document_id for hit in hits] == ["a", "b"]
+
+
+def test_a_failed_look_at_the_collection_costs_only_the_name(connection):
+    _, _, client = connection
+    client.describe_collection.side_effect = MilvusException(message="no permission")
+
+    hits = search(name_field="title")
+
+    assert client.search.call_args.kwargs["output_fields"] == ["doc", "body"]
+    assert [hit.document_id for hit in hits] == ["a", "b"]
 
 
 def test_sparse_field_uses_dense_and_bm25_with_rrf(connection):

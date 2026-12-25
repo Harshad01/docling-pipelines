@@ -33,11 +33,12 @@ class AgentRunRequest:
 
 @dataclass(frozen=True)
 class VectorHit:
-    """One vector hit. ``text`` is None when the index row carries no text."""
+    """One vector hit. ``text`` and ``document_name`` are None when the index row does not carry them."""
 
     document_id: str
     text: str | None
     score: float
+    document_name: str | None = None
 
 
 @dataclass(frozen=True)

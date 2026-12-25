@@ -22,6 +22,8 @@ from docpipe.core.retrieval.application.vector_retriever import VectorRetriever
 from docpipe.core.retrieval.domain.agent_run import AgentRunRequest
 
 _STRICT = ConfigDict(extra="forbid", strict=True)
+# A very long file name must not push its passage over the size limit of a result.
+_MAX_NAME_CHARS = 100
 
 
 class DescribeLibraryArguments(BaseModel):
@@ -109,6 +111,7 @@ class BaselineTools:
                 {
                     "document_set_id": result.document_set_id,
                     "document_id": hit.document_id,
+                    **({"document_name": hit.document_name[:_MAX_NAME_CHARS]} if hit.document_name else {}),
                     "text": hit.text,
                     "score": hit.score,
                 }

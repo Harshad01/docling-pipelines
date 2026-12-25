@@ -44,6 +44,7 @@ class DerivativeResolution:
     _TEXT_FEATURE = "content"
     _SPARSE_FEATURE = "sparse_embeddings"
     _ACL_FEATURE = "allowed_users"
+    _NAME_FEATURE = "name"
 
     @staticmethod
     def resolve(*, card: DataCard | None, merge_default_connection: bool = False) -> DocumentSetDerivative:
@@ -260,6 +261,7 @@ class DerivativeResolution:
             vector=mapped.get(vector_feature) if vector_feature is not None else None,
             sparse=mapped.get(DerivativeResolution._SPARSE_FEATURE),
             allowed_users=mapped.get(DerivativeResolution._ACL_FEATURE),
+            document_name=mapped.get(DerivativeResolution._NAME_FEATURE),
         )
         return column_mapping, document_id is not None
 
