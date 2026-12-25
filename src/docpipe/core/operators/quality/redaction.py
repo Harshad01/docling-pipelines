@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: The Docling-pipeline Contributors
+# SPDX-License-Identifier: MIT
+
 """RedactionOperator implementation for redacting text in document columns."""
 
 from typing import Any, Pattern
