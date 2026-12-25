@@ -79,7 +79,6 @@ def test_an_unprotected_set_carries_no_acl_field_even_when_one_is_mapped():
     [
         pytest.param(None, "no_embedding_model", id="no-embedding"),
         pytest.param(embedding(model_id=None), "no_embedding_model", id="no-model-id"),
-        pytest.param(embedding(dimension=None), "no_embedding_model", id="no-dimension"),
         pytest.param(
             EmbeddingSpec(embedding_type="binary", provider="litellm", model_id="embed-1", dimension_size=4),
             "embedding_type_unsupported",
@@ -95,6 +94,12 @@ def test_a_store_without_a_usable_allowed_embedding_is_skipped_with_a_fixed_note
     result = plan(derivative(store))
 
     assert (result.targets, result.notes) == ((), (note,))
+
+
+def test_a_store_without_a_recorded_vector_size_is_searched():
+    result = plan(derivative(vector_store(spec=embedding(dimension=None))))
+
+    assert (len(result.targets), result.notes) == (1, ())
 
 
 def test_a_null_embedding_provider_uses_the_default_provider():
