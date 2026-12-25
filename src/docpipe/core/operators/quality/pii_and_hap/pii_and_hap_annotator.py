@@ -948,6 +948,12 @@ class PIIAndHAPAnnotator(AbstractOperator):  # type: ignore[misc]
             table = OperatorUtils.remove_all_rows(table=table, remove_row_id=remove_row_id)
 
         table = update_table(table, table_columns, fields_to_redact, self.display_pii)
+        masks_pii = self.redaction and OperatorConstants.PIIHAP.PII_FIELD_NAME in self.expected_redactions
+        masks_hap = self.hap_redaction and OperatorConstants.PIIHAP.HAP_FIELD_NAME in self.expected_redactions
+        if masks_pii or masks_hap:
+            table = OperatorUtils.clear_format_copies(
+                table=table, masked_column=OperatorConstants.Columns.DOC_COLUMN_DEFAULT
+            )
         metadata[Metrics.External.PROCESSED_ROWS] = table.num_rows
 
         return [table], metadata

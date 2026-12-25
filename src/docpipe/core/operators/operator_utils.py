@@ -322,6 +322,20 @@ class OperatorUtils:
         return str(ExecutionStatus.COMPLETED.value)
 
     @staticmethod
+    def clear_format_copies(*, table: pa.Table, masked_column: str) -> pa.Table:
+        """Empty the other formats of a document after ``masked_column`` was masked.
+
+        The chunker and the document set read these copies, and nobody masked them. They are emptied for documents
+        without a match too, because they hold text that the masked column does not have, such as page headers.
+        """
+        for name in OperatorConstants.Extraction.FORMAT_COLUMN_MAPPING.values():
+            index = table.schema.get_field_index(name)
+            if name != masked_column and index >= 0:
+                field = table.schema.field(index).with_nullable(True)
+                table = table.set_column(index, field, pa.nulls(table.num_rows, type=field.type))
+        return table
+
+    @staticmethod
     def validate_columns(
         table: pa.Table | list[str],
         required: list[str],

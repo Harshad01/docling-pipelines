@@ -257,6 +257,7 @@ class RedactionOperator(AbstractOperator):
         col_idx = table.schema.get_field_index(self.doc_column)
         table = table.set_column(col_idx, self.doc_column, pa.array(updated_content_column))
         table = table.append_column(self.stats_column, pa.array(redaction_status))
+        table = OperatorUtils.clear_format_copies(table=table, masked_column=self.doc_column)
 
         metadata[Metrics.External.PROCESSED_DOCS] = table.num_rows
         metadata["total_redactions"] = total_redactions

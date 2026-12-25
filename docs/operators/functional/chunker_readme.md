@@ -118,7 +118,7 @@ Each item in `chunked_content`:
 The chunk source depends on the row:
 
 - **Row has a loadable `content_json`** (the Docling JSON that `extract_operator` writes with `additional_formats: ["json"]`): the local `HybridChunker` cuts that document with the same settings as before. `chunk` is the plain text Docling produces for the chunk, not DocLang markup. Each chunk gets a `structure`. The chunker adds no setting for this.
-- **Row has no `content_json` value**: the chunker cuts the document column exactly as before, and `structure` is `null`.
+- **Row has no `content_json` value**: the chunker cuts the document column exactly as before, and `structure` is `null`. This is also the case after a step that masks text, because it empties `content_json`.
 - **Row has a `content_json` that cannot be loaded as a `DoclingDocument`** (a legacy table, an empty string or a producer other than `extract_operator`): the row is chunked from the document column as before, `structure` is `null`, and the row is counted in `structure_unparsed_docs`. It is not recorded as failed.
 
 The `simple` and `semantic` strategies and the `docling_serve` provider never read `content_json` and add no `structure` key. When the input has no `content_json` column, `chunked_content` has exactly the type it had before. When it has the column, `chunked_content` has one fixed type in every batch, even when no row of a batch has loadable JSON, so batches combine. Zero-row and all-failed batches that have `content_json` emit an empty `chunked_content` column with that same fixed type. A row whose document column is blank is chunked when its JSON loads, and fails when it does not.

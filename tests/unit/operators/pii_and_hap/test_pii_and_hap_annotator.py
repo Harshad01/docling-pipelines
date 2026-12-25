@@ -1333,6 +1333,18 @@ def test_huggingface_hap_redaction_masks_only_the_flagged_sentence(huggingface_h
     assert table["content"][0].as_py().count("\n") == content.count("\n")
 
 
+@pytest.mark.parametrize(("masks", "copies"), [(True, [None, None]), (False, ["{}", "{}"])])
+def test_masking_empties_the_unmasked_copies_and_detection_alone_does_not(
+    huggingface_hap_operator_factory, masks, copies
+):
+    table = _hf_table(_HF_DOCS[:2]).append_column("content_json", pa.array(["{}", "{}"]))
+
+    (result,), _ = huggingface_hap_operator_factory(hap_redaction=masks).transform(table)
+
+    assert result["content_json"].to_pylist() == copies
+    assert result.schema.field("content_json").type == pa.string()
+
+
 def test_huggingface_hap_scoring_failure_removes_only_that_document(huggingface_hap_operator_factory):
     operator = huggingface_hap_operator_factory(partial_ingest=True)
     failing = f"{_HF_SCORING_FAILURE_MARKER} secret customer sentence."
