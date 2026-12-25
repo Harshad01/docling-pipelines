@@ -365,7 +365,8 @@ class GuardRailsPIIAndHAPExtractor:
                 input_dict["doc_content"], input_dict["detection_dict"], detected_field
             )
             input_dict["updated_content_list"][input_dict["row_index"]] = input_dict["doc_content"]
-            new_content = pa.array(input_dict["updated_content_list"])
+            content_type = input_dict["table"].schema.field(content_column_name).type
+            new_content = pa.array(input_dict["updated_content_list"], type=content_type)
             table = input_dict["table"].set_column(
                 input_dict["table"].column_names.index(content_column_name),
                 content_column_name,

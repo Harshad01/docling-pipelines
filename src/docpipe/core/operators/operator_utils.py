@@ -327,9 +327,13 @@ class OperatorUtils:
 
         The chunker and the document set read these copies, and nobody masked them. They are emptied for documents
         without a match too, because they hold text that the masked column does not have, such as page headers.
+        ``content`` gets the masked text, because later steps read it by default.
         """
-        copies = OperatorConstants.Extraction.FORMAT_COLUMN_MAPPING.values()
-        for name in (OperatorConstants.Columns.DOC_COLUMN_DEFAULT, *copies):
+        content = table.schema.get_field_index(OperatorConstants.Columns.DOC_COLUMN_DEFAULT)
+        if content >= 0 and masked_column != OperatorConstants.Columns.DOC_COLUMN_DEFAULT:
+            field = table.schema.field(content)
+            table = table.set_column(content, field, table[masked_column].cast(field.type))
+        for name in OperatorConstants.Extraction.FORMAT_COLUMN_MAPPING.values():
             index = table.schema.get_field_index(name)
             if name != masked_column and index >= 0:
                 field = table.schema.field(index).with_nullable(True)
