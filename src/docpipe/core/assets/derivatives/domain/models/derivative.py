@@ -53,7 +53,7 @@ class ColumnMapping:
     """Explicit index column names mapped from a vectordb operator's feature_mappings.
 
     Null means no explicit mapping was recorded; consumers apply operator defaults
-    for every field except ``allowed_users``, which has no default.
+    for every field except ``allowed_users`` and ``document_name``, which have no default.
     """
 
     document_id: str | None = None
@@ -61,6 +61,7 @@ class ColumnMapping:
     vector: str | None = None
     sparse: str | None = None
     allowed_users: str | None = None
+    document_name: str | None = None
 
 
 @dataclass(frozen=True)

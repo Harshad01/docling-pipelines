@@ -62,7 +62,6 @@ class MilvusVectorSearch(VectorSearchPort):
                 collection_name=collection, index_name=index, timeout=self._remaining(deadline=deadline)
             )["metric_type"]
             client.load_collection(collection_name=collection, timeout=self._remaining(deadline=deadline))
-            output_fields = [target.document_id_field, target.text_field]
             vector = [list(query_vector)]
             search_params = {"metric_type": metric}
             # A JSON string is a valid Milvus string, so quotes in an ID cannot end the value.
@@ -76,7 +75,7 @@ class MilvusVectorSearch(VectorSearchPort):
                     rows = client.hybrid_search(
                         collection_name=collection,
                         limit=limit,
-                        output_fields=output_fields,
+                        output_fields=target.output_fields,
                         reqs=[
                             AnnSearchRequest(
                                 data=vector,
@@ -105,7 +104,7 @@ class MilvusVectorSearch(VectorSearchPort):
                 collection_name=collection,
                 filter=only_document,
                 limit=limit,
-                output_fields=output_fields,
+                output_fields=target.output_fields,
                 data=vector,
                 anns_field=target.vector_field,
                 search_params=search_params,
@@ -136,5 +135,13 @@ class MilvusVectorSearch(VectorSearchPort):
             if l2:
                 # Retrieval sorts stores by descending score; nearer L2 hits have a smaller distance.
                 score = 1.0 / (1.0 + score)
-            hits.append(VectorHit(document_id=document_id, text=text if isinstance(text, str) else None, score=score))
+            name = entity.get(target.name_field) if target.name_field else None
+            hits.append(
+                VectorHit(
+                    document_id=document_id,
+                    text=text if isinstance(text, str) else None,
+                    score=score,
+                    document_name=name if isinstance(name, str) and name else None,
+                )
+            )
         return hits

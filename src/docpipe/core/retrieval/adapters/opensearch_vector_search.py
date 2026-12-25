@@ -55,7 +55,7 @@ class OpenSearchVectorSearch(VectorSearchPort):
                 knn["filter"] = filters[0] if len(filters) == 1 else {"bool": {"filter": filters}}
             body = {
                 "size": limit,
-                "_source": [target.document_id_field, target.text_field],
+                "_source": target.output_fields,
                 "query": {"knn": {target.vector_field: knn}},
             }
             response = client.search(index=target.index_name, body=body, request_timeout=timeout_seconds)
@@ -115,11 +115,13 @@ class OpenSearchVectorSearch(VectorSearchPort):
             if not isinstance(document_id, str) or not document_id:
                 continue
             text = source.get(target.text_field)
+            name = source.get(target.name_field) if target.name_field else None
             hits.append(
                 VectorHit(
                     document_id=document_id,
                     text=text if isinstance(text, str) else None,
                     score=float(row.get("_score") or 0.0),
+                    document_name=name if isinstance(name, str) and name else None,
                 )
             )
         return hits

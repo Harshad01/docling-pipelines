@@ -34,11 +34,14 @@ def test_a_routable_store_becomes_a_target_with_operator_default_fields():
         "vector_embeddings",
     )
     assert (target.set_id, target.index_name, target.provider) == ("set-1", "index-1", "opensearch")
+    assert target.output_fields == ["document_id", "text"]
     assert not result.incomplete
 
 
 def test_mapped_columns_replace_the_defaults():
-    mapping = ColumnMapping(document_id="doc", text="body", vector="knn_vec", allowed_users="acl")
+    mapping = ColumnMapping(
+        document_id="doc", text="body", vector="knn_vec", allowed_users="acl", document_name="title"
+    )
 
     (target,) = plan(derivative(vector_store(mapping=mapping), protected=True)).targets
 
@@ -48,6 +51,7 @@ def test_mapped_columns_replace_the_defaults():
         "knn_vec",
         "acl",
     )
+    assert target.output_fields == ["doc", "body", "title"]
 
 
 def test_a_protected_set_needs_a_mapped_acl_field():

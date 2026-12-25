@@ -109,6 +109,7 @@ class BaselineTools:
                 {
                     "document_set_id": result.document_set_id,
                     "document_id": hit.document_id,
+                    **({"document_name": hit.document_name} if hit.document_name else {}),
                     "text": hit.text,
                     "score": hit.score,
                 }

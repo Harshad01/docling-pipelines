@@ -120,4 +120,5 @@ class VectorTargetPlanner:
             embedding_provider=str(embedding_provider),
             embedding_model_id=embedding.model_id,
             sparse_field=sparse_field,
+            name_field=mapping.document_name,
         )
