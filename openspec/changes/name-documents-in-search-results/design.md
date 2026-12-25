@@ -15,12 +15,12 @@
 
 Ten questions for one figure of one company, each asked four times, in a library of 94 documents with 12 earnings reports. The answers were checked by hand against the known figures.
 
-| | with names | without names |
-|---|---|---|
-| Right figure | 37 of 40 | 40 of 40 |
-| Right figure, wrong unit | 1 | 0 |
-| No figure found | 2 | 0 |
-| Figure of another company | 0 | 0 |
-| Model calls per question | 6.3 | 6.8 |
+| | with names | with names, first wording of the instructions | without names |
+|---|---|---|---|
+| Right figure | 39 of 40 | 37 of 40 | 40 of 40 |
+| Right figure, missing or wrong unit | 1 | 1 | 0 |
+| No figure found | 0 | 2 | 0 |
+| Figure of another company | 0 | 0 | 0 |
+| Model calls per question | 7.2 | 6.3 | 6.8 |
 
-The mix-up that led to this change did not happen again in either run, so this test shows no gain in accuracy. The two answers without a figure were the same question. Asked four more times with names, it was answered right each time. The difference is small enough to be chance, but it was not proved to be.
+The mix-up that led to this change did not happen in any of the runs, so this test shows no gain in accuracy. It shows that the names reach the agent and that the current wording does not keep it from an answer.
