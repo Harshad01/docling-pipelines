@@ -1379,3 +1379,47 @@ def test_huggingface_hap_debug_logs_contain_no_document_text(huggingface_hap_ope
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+def _masked(service, *, text: str, detections, **config) -> str:
+    """Mask ``text`` with a detector that reports ``detections(part)`` for each part of it."""
+    service.detect_pii_hap.side_effect = lambda payload: PIIHAPDetectionResponse(
+        detections=detections(payload["input"])
+    )
+    settings = {"provider": "litellm", "provider_config": {"model_id": "openai/m"}, "redaction": True}
+    operator = PIIAndHAPAnnotator(settings | {"expected_redactions": ["pii"]} | config)
+    (table,), _ = operator.transform(_hf_table([text]))
+    return table["content"][0].as_py()
+
+
+def _pii(text: str, *, start: int, detection: str = "PersonName") -> DetectionResult:
+    return DetectionResult(
+        detection=detection, detection_type="pii", score=0.9, start=start, end=start + len(text), text=text
+    )
+
+
+@pytest.mark.parametrize("sizes", [{}, {"min_chunk_size_kb": 10, "max_chunk_size_kb": 40}])
+def test_the_mask_covers_the_text_in_every_part_and_after_blank_lines(mock_pii_hap_service, sizes):
+    mail = "bob@example.com"
+    text = f"  Überschrift\n\n\n\nFirst paragraph of the text.\n \n\nSecond paragraph.\n\n\nMail {mail} now.\n"
+
+    def detect(part):
+        return [_pii(mail, start=part.find(mail), detection="EmailAddress")] if mail in part else []
+
+    assert _masked(mock_pii_hap_service, text=text, detections=detect, **sizes) == text.replace(mail, "*" * len(mail))
+
+
+def test_wrong_positions_are_replaced_by_every_place_of_the_reported_text(mock_pii_hap_service):
+    text = "Über uns: Maria Rossi, maria.rossi@example.com. Approved by MARIA\nROSSI."
+    found = [_pii("Rossi", start=0), _pii("maria.rossi@example.com", start=3), _pii("Maria Rossi", start=500)]
+
+    masked = _masked(mock_pii_hap_service, text=text, detections=lambda _: found)
+
+    assert masked == f"Über uns: {'*' * 11}, {'*' * 23}. Approved by {'*' * 11}."
+
+
+def test_a_reported_text_that_is_not_in_the_document_keeps_its_position(mock_pii_hap_service, caplog):
+    masked = _masked(mock_pii_hap_service, text="Hello Bob", detections=lambda _: [_pii("Robert", start=6)])
+
+    assert masked == "Hello ***"
+    assert "Robert" not in caplog.text

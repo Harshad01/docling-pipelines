@@ -183,6 +183,14 @@ class TestSplitTextIntoChunks(unittest.TestCase):
         result = split_text_into_chunks(text="", min_size=10, max_size=100)
         self.assertEqual(result, [])
 
+    def test_split_text_chunks_add_up_to_the_text(self):
+        """A position in a chunk can be moved to the text only when no character is lost."""
+        text = "\n\nPara1\n \n\n\nPara2 is longer\n\nPara3\n\n"
+        for max_size in (5, 15, 100):
+            result = split_text_into_chunks(text=text, min_size=4, max_size=max_size)
+            self.assertEqual("".join(result), text)
+        self.assertEqual(split_text_into_chunks(text=" \n\n ", min_size=4, max_size=5), [])
+
     def test_split_text_large_paragraph(self):
         """Test with paragraph larger than max_size."""
         text = "A" * 5000 + "\n\n" + "B" * 5000

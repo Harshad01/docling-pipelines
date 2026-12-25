@@ -474,7 +474,7 @@ Use another Hugging Face classifier without code changes. Pin `revision` to a co
 | `'provider_config' is shared by the capability providers ...` | `provider` is unset and one `provider_config` serves two providers, with keys `huggingface` does not accept | Configure `huggingface` in `hap_provider_config` and the other provider in its own `*_provider_config` |
 | Few or no HAP detections in non-English text | The default Granite models are English-only | Set a multilingual `model_id` with its `toxic_labels`; review its license first (some multilingual classifiers use licenses such as OpenRAIL++ rather than Apache 2.0) |
 | A short insult inside a long sentence is not flagged | The whole sentence is scored as one unit, so surrounding neutral text dilutes the score | Lower `hap_threshold` for higher recall, at the cost of more false positives |
-| Redaction is misplaced in very large documents | Documents larger than the chunk size are split for detection; offsets are relative to each chunk, which affects every provider from the second chunk onward | Known limitation; keep documents below the chunk size or rely on the `hap` count instead of redaction until it is fixed |
+| The log says `A detected text of type ... was not found` | The model reported a text that is not in the document, so the operator masked the position that the model gave, which can be wrong | Use a more capable model, or a provider that computes positions, such as `presidio` for PII or `huggingface` for HAP |
 | Memory grows with several HAP nodes | Each distinct `(model_id, revision, device)` stays loaded for the process lifetime | Reuse one configuration across nodes where possible |
 
 ---

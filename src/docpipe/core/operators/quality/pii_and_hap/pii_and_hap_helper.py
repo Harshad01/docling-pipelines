@@ -15,6 +15,7 @@ import re2 as re
 from data_processing.utils import TransformUtils
 
 from docpipe.core.constants.operator_constants import OperatorConstants
+from docpipe.core.operators.quality.pii_and_hap.domain.models import DetectionResult
 from docpipe.utils.infrastructure.logging import get_logger
 
 logger = get_logger(__name__)
@@ -52,6 +53,26 @@ METADATA_HAP_FIELD_NAME = OperatorConstants.PIIHAP.REDACTION_TYPE_HAP
 DEFAULT_HAP_THRESHOLD_VALUE = 0.8
 MIN_HAP_THRESHOLD_VALUE = 0.0
 MAX_HAP_THRESHOLD_VALUE = 1.0
+
+
+def find_detected_spans(*, text: str, detection: DetectionResult) -> list[tuple[int, int]]:
+    """Return where the detected text stands in ``text``.
+
+    Language models count characters badly, so a position counts only when it points to the reported text.
+    Otherwise every occurrence of that text is returned.
+    """
+    start = min(max(detection.start, 0), len(text))
+    end = min(max(detection.end, start), len(text))
+    words = [re.escape(word) for word in (detection.text or "").split()]
+    if not words or text[start:end] == detection.text:
+        return [(start, end)]
+
+    pattern = r"(?i)" + r"[\s\p{Z}]+".join(words)
+    spans = [match.span() for match in re.finditer(pattern, text)]
+    if not spans:
+        logger.warning("A detected text of type %s was not found, its reported position is used", detection.detection)
+        return [(start, end)]
+    return spans
 
 
 def get_fields_to_redact(expected_redactions: set[str] | list[str], pii_list: list[str]) -> list[str]:
@@ -352,7 +373,7 @@ class GuardRailsPIIAndHAPExtractor:
 
         Args:
             detected_field: Name of the detected field
-            input_dict: Dictionary containing table, content, and detection info
+            input_dict: Dictionary containing table, content, and the spans to mask
 
         Returns:
             Tuple of (updated table, updated content)
@@ -361,9 +382,10 @@ class GuardRailsPIIAndHAPExtractor:
         content_column_name = OperatorConstants.Columns.DOC_COLUMN_DEFAULT
 
         if redaction_flag:
-            input_dict["doc_content"] = self.redact(
-                input_dict["doc_content"], input_dict["detection_dict"], detected_field
-            )
+            for start, end in input_dict["spans"]:
+                input_dict["doc_content"] = self.redact(
+                    input_dict["doc_content"], {"start": start, "end": end}, detected_field
+                )
             input_dict["updated_content_list"][input_dict["row_index"]] = input_dict["doc_content"]
             new_content = pa.array(input_dict["updated_content_list"])
             table = input_dict["table"].set_column(

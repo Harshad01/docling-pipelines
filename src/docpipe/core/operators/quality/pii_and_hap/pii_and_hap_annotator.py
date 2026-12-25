@@ -40,6 +40,7 @@ from docpipe.core.operators.quality.pii_and_hap.pii_and_hap_helper import (
     DEFAULT_REDACTIONS,
     METADATA_HAP_FIELD_NAME,
     GuardRailsPIIAndHAPExtractor,
+    find_detected_spans,
     get_detected_field,
     get_fields_to_redact,
     initialize_table_columns,
@@ -725,6 +726,7 @@ class PIIAndHAPAnnotator(AbstractOperator):  # type: ignore[misc]
                 max_size=self.max_chunk_size,
             )
 
+            chunk_start = 0
             for doc_content_chunk in doc_content_chunks:
                 payload = self.get_payload_for_detections(doc_content_chunk)
 
@@ -748,18 +750,24 @@ class PIIAndHAPAnnotator(AbstractOperator):  # type: ignore[misc]
 
                 # Convert domain models back to dict format for compatibility with existing code
                 for detection in response.detections:
+                    spans = [
+                        (chunk_start + start, chunk_start + end)
+                        for start, end in find_detected_spans(text=doc_content_chunk, detection=detection)
+                    ]
                     detection_dict = {
                         "detection": detection.detection,
                         "detection_type": detection.detection_type,
                         "score": detection.score,
-                        "start": detection.start,
-                        "end": detection.end,
+                        "start": spans[0][0],
+                        "end": spans[0][1],
+                        "spans": spans,
                     }
                     if detection.text:
                         detection_dict["text"] = detection.text
                     if detection.evidences:
                         detection_dict["evidences"] = detection.evidences
                     all_detections.append(detection_dict)
+                chunk_start += len(doc_content_chunk)
 
             processed_response = {"detections": all_detections}
             doc_info.update({"processed_response": processed_response, "success": True})
@@ -899,7 +907,7 @@ class PIIAndHAPAnnotator(AbstractOperator):  # type: ignore[misc]
                         "table": table,
                         "updated_content_list": new_doc_content,
                         "doc_content": document_content,
-                        "detection_dict": detection_dict,
+                        "spans": detection_dict.pop("spans"),
                         "row_index": doc_info["idx"],
                     }
                     table, doc_contents = self.extractor.redact_if_needed(detected_field, input_to_redact)

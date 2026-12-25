@@ -7,9 +7,11 @@ import json
 import re
 
 
-def split_text_into_chunks(*, text, min_size=3000, max_size=4000):
+def split_text_into_chunks(*, text: str, min_size: int = 3000, max_size: int = 4000) -> list[str]:
     """
-    Split text into chunks based on paragraph boundaries.
+    Split text into chunks at blank lines.
+
+    The chunks joined together give the text again, so a position in a chunk can be moved to the text.
 
     Args:
         text: Text to split
@@ -19,35 +21,22 @@ def split_text_into_chunks(*, text, min_size=3000, max_size=4000):
     Returns:
         List of text chunks
     """
-    paragraphs = re.split(r"\n\s*\n", text)
+    if not text.strip():
+        return []
 
     chunks = []
-    current_chunk = ""
+    start = end = 0
+    paragraph_ends = [match.end() for match in re.finditer(r"\n\s*\n", text)]
+    for paragraph_end in [*paragraph_ends, len(text)]:
+        if paragraph_end - start > max_size:
+            # A chunk that is still too small takes the paragraph anyway, so paragraphs are never cut.
+            cut = end if end - start >= min_size else paragraph_end
+            chunks.append(text[start:cut])
+            start = cut
+        end = paragraph_end
 
-    for paragraph in paragraphs:
-        # Prepare the paragraph with spacing
-        if current_chunk:
-            candidate = current_chunk + "\n\n" + paragraph
-        else:
-            candidate = paragraph
-
-        if len(candidate) <= max_size:
-            current_chunk = candidate
-        else:
-            if len(current_chunk) >= min_size:
-                chunks.append(current_chunk.strip())
-                current_chunk = paragraph
-            else:
-                # If current_chunk is too small and adding makes it too big,
-                # add anyway to avoid fragmenting paragraphs.
-                current_chunk = candidate
-                chunks.append(current_chunk.strip())
-                current_chunk = ""
-
-    # Handle any remaining chunk
-    if current_chunk.strip():
-        chunks.append(current_chunk.strip())
-
+    if start < len(text):
+        chunks.append(text[start:])
     return chunks
 
 
