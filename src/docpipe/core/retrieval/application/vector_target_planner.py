@@ -39,6 +39,7 @@ class VectorPlan:
 
     @property
     def incomplete(self) -> bool:
+        """Whether a store was skipped."""
         return bool(self.notes)
 
 
@@ -87,7 +88,7 @@ class VectorTargetPlanner:
     ) -> VectorSearchTarget | str:
         """Return the target, or the note code of the first check the store fails."""
         embedding = store.embedding
-        if embedding is None or not embedding.model_id or embedding.dimension_size is None:
+        if embedding is None or not embedding.model_id:
             return NO_EMBEDDING_MODEL
         if embedding.embedding_type not in (None, "dense"):
             return EMBEDDING_TYPE_UNSUPPORTED
