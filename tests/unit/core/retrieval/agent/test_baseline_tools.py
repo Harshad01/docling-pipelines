@@ -76,6 +76,15 @@ def test_a_passage_names_its_document_when_the_store_does():
     assert "document_name" not in outcome.items[1]
 
 
+def test_a_very_long_document_name_is_cut():
+    named = VectorHit(document_id="d1", text="Revenue: 5", score=0.9, document_name="n" * 219)
+    tools = build(derivative(vector_store()), searcher=FakeSearcher(hits={"index-1": [named]}))
+
+    outcome = tools["vector_search"].run(raw_arguments={"query": "revenue"}, deadline=CallDeadline.start())
+
+    assert outcome.items[0]["document_name"] == "n" * 100
+
+
 def test_the_request_limit_is_the_default_and_the_ceiling_of_the_per_store_limit():
     searcher = FakeSearcher()
     tools = build(derivative(vector_store()), searcher=searcher)

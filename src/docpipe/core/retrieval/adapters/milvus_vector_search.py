@@ -5,7 +5,8 @@
 
 import json
 from collections.abc import Sequence
-from typing import ClassVar
+from dataclasses import replace
+from typing import Any, ClassVar
 
 from pymilvus import AnnSearchRequest, RRFRanker
 from pymilvus.exceptions import MilvusException
@@ -62,6 +63,7 @@ class MilvusVectorSearch(VectorSearchPort):
                 collection_name=collection, index_name=index, timeout=self._remaining(deadline=deadline)
             )["metric_type"]
             client.load_collection(collection_name=collection, timeout=self._remaining(deadline=deadline))
+            target = self._with_known_name_field(client=client, target=target, deadline=deadline)
             vector = [list(query_vector)]
             search_params = {"metric_type": metric}
             # A JSON string is a valid Milvus string, so quotes in an ID cannot end the value.
@@ -113,6 +115,21 @@ class MilvusVectorSearch(VectorSearchPort):
             return self._hits(target=target, rows=rows, l2=metric == "L2")
         finally:
             connection.close()
+
+    @classmethod
+    def _with_known_name_field(
+        cls, *, client: Any, target: VectorSearchTarget, deadline: CallDeadline
+    ) -> VectorSearchTarget:
+        """Drop a name field that the collection lacks, because Milvus refuses a search that asks for it."""
+        if target.name_field is None:
+            return target
+        collection = client.describe_collection(
+            collection_name=target.index_name, timeout=cls._remaining(deadline=deadline)
+        )
+        known = {field["name"] for field in collection["fields"]}
+        if target.name_field in known or collection.get("enable_dynamic_field"):
+            return target
+        return replace(target, name_field=None)
 
     @staticmethod
     def _remaining(*, deadline: CallDeadline) -> float:

@@ -5,7 +5,7 @@ A passage of `vector_search` carries the ID of its document, but not its name. I
 ## What Changes
 
 - A passage names its document in `document_name`, when the vector store has a column for it.
-- The instructions of the agent say that a passage counts for a company, person or period only when the passage or its document name shows that it is the right one.
+- The instructions tell the agent to check whose passage it is before it uses a value: in the passage, in the document name or in another passage of the same document.
 
 ## Capabilities
 

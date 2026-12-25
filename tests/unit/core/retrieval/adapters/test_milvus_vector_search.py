@@ -77,6 +77,7 @@ def test_dense_search_uses_mapped_fields_and_index_metric(connection):
 @pytest.mark.parametrize("sparse_field", [None, "keywords"])
 def test_a_mapped_name_column_is_read_with_the_passage(connection, sparse_field):
     _, _, client = connection
+    client.describe_collection.return_value = {"fields": [{"name": "title"}]}
     call = client.search if sparse_field is None else client.hybrid_search
     call.return_value = [
         [{"distance": 0.5, "entity": {"doc": key, "body": "revenue", "title": name}} for key, name in NAMES.items()]
@@ -86,6 +87,16 @@ def test_a_mapped_name_column_is_read_with_the_passage(connection, sparse_field)
 
     assert call.call_args.kwargs["output_fields"] == ["doc", "body", "title"]
     assert [hit.document_name for hit in hits] == ["acme_q4.pdf", None, None]
+
+
+def test_a_name_column_that_the_collection_lacks_is_not_asked_for(connection):
+    _, _, client = connection
+    client.describe_collection.return_value = {"fields": [{"name": "doc"}, {"name": "body"}]}
+
+    hits = search(name_field="title")
+
+    assert client.search.call_args.kwargs["output_fields"] == ["doc", "body"]
+    assert [hit.document_id for hit in hits] == ["a", "b"]
 
 
 def test_sparse_field_uses_dense_and_bm25_with_rrf(connection):
