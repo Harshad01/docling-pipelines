@@ -151,10 +151,10 @@ def test_detection_with_unknown_label_is_ignored():
 
 
 def test_unapplicable_detection_fails_and_removes_only_that_document():
-    """A detection that cannot be redacted (no positions) fails its document; other rows are kept."""
-    _SCRIPT["bad a@b.io"] = [_email_detection(start=None, end=None)]
+    """A detection that cannot be redacted (no position, text not found) fails its document; other rows are kept."""
+    _SCRIPT["bad"] = [_email_detection(start=None, end=None)]
 
-    out, metadata = _annotator(redaction=True).transform(_table(["bad a@b.io", _EMAIL]))
+    out, metadata = _annotator(redaction=True).transform(_table(["bad", _EMAIL]))
 
     assert out[0]["content"].to_pylist() == [_EMAIL]
     assert [doc["name"] for doc in metadata[Metrics.External.FAILED_DOCS]] == ["doc0.txt"]

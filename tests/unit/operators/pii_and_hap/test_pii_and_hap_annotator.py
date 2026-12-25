@@ -1379,3 +1379,75 @@ def test_huggingface_hap_debug_logs_contain_no_document_text(huggingface_hap_ope
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+def _masked(service, *, text: str, detections, **config) -> str:
+    """Mask ``text`` with a detector that reports ``detections(part)`` for each part of it."""
+    service.detect_pii_hap.side_effect = lambda payload: PIIHAPDetectionResponse(
+        detections=detections(payload["input"])
+    )
+    settings = {"provider": "litellm", "provider_config": {"model_id": "openai/m"}, "redaction": True}
+    operator = PIIAndHAPAnnotator(settings | {"expected_redactions": ["pii"]} | config)
+    (table,), _ = operator.transform(_hf_table([text]))
+    return table["content"][0].as_py()
+
+
+def _pii(text: str, *, start: int | None, detection: str = "PersonName") -> DetectionResult:
+    end = None if start is None else start + len(text)
+    return DetectionResult(detection=detection, detection_type="pii", score=0.9, start=start, end=end, text=text)
+
+
+@pytest.mark.parametrize("sizes", [{}, {"min_chunk_size_kb": 10, "max_chunk_size_kb": 40}])
+def test_the_mask_covers_the_text_in_every_part_and_after_blank_lines(mock_pii_hap_service, sizes):
+    mail = "bob@example.com"
+    text = f"  Überschrift\n\n\n\nFirst paragraph of the text.\n \n\nSecond paragraph.\n\n\nMail {mail} now.\n"
+
+    def detect(part):
+        return [_pii(mail, start=part.find(mail), detection="EmailAddress")] if mail in part else []
+
+    assert _masked(mock_pii_hap_service, text=text, detections=detect, **sizes) == text.replace(mail, "*" * len(mail))
+
+
+def test_wrong_positions_are_replaced_by_every_place_of_the_reported_text(mock_pii_hap_service):
+    text = "Über uns: Maria Rossi, maria.rossi@example.com. Approved by MARIA\nROSSI."
+    found = [_pii("Rossi", start=0), _pii("maria.rossi@example.com", start=3), _pii("Maria Rossi", start=500)]
+
+    masked = _masked(mock_pii_hap_service, text=text, detections=lambda _: found)
+
+    assert masked == f"Über uns: {'*' * 11}, {'*' * 23}. Approved by {'*' * 11}."
+
+
+def test_a_reported_text_that_is_not_in_the_document_keeps_its_position(mock_pii_hap_service, caplog):
+    masked = _masked(mock_pii_hap_service, text="Hello Bob", detections=lambda _: [_pii("Robert", start=6)])
+
+    assert masked == "Hello ***"
+    assert "Robert" not in caplog.text
+
+
+@pytest.mark.parametrize("start", [1, None])
+@pytest.mark.parametrize(
+    ("text", "name", "expected"),
+    [
+        ("Hi Jose\u0301 Diaz.", "Jos\u00e9 Diaz", "Hi **********."),
+        ("Hi Vie\u0302\u0323t Ng.", "Vi\u1ec7t Ng", "Hi *********."),
+        ("An der Stra\u00dfe 5.", "STRASSE 5", "An der ********."),
+        ("Hi Ali Ali Ali.", "Ali Ali", "Hi ***********."),
+    ],
+)
+def test_other_spellings_and_overlapping_places_are_masked(mock_pii_hap_service, text, name, expected, start):
+    assert _masked(mock_pii_hap_service, text=text, detections=lambda _: [_pii(name, start=start)]) == expected
+
+
+@pytest.mark.parametrize("start", [None, 0, 500])
+@pytest.mark.parametrize(("redaction", "rows"), [(True, 0), (False, 1)])
+def test_a_detection_that_cannot_be_placed_fails_only_when_masking(mock_pii_hap_service, redaction, rows, start):
+    unplaced = _pii("Robert", start=start)
+    if start == 0:
+        unplaced.end = 0
+    mock_pii_hap_service.detect_pii_hap.side_effect = lambda payload: PIIHAPDetectionResponse(detections=[unplaced])
+    settings = {"provider": "litellm", "provider_config": {"model_id": "openai/m"}, "expected_redactions": ["pii"]}
+
+    (table,), metadata = PIIAndHAPAnnotator(settings | {"redaction": redaction}).transform(_hf_table(["Hello Bob"]))
+
+    assert table.num_rows == rows
+    assert metadata["failed_docs_count"] == 1 - rows

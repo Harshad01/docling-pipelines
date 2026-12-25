@@ -7,9 +7,11 @@ import json
 import re
 
 
-def split_text_into_chunks(*, text, min_size=3000, max_size=4000):
+def split_text_into_chunks(*, text: str, min_size: int = 3000, max_size: int = 4000) -> list[str]:
     """
-    Split text into chunks based on paragraph boundaries.
+    Split text into chunks at blank lines.
+
+    The chunks joined together give the text again, so a position in a chunk can be moved to the text.
 
     Args:
         text: Text to split
@@ -19,35 +21,29 @@ def split_text_into_chunks(*, text, min_size=3000, max_size=4000):
     Returns:
         List of text chunks
     """
-    paragraphs = re.split(r"\n\s*\n", text)
+    if not text.strip():
+        return []
 
     chunks = []
-    current_chunk = ""
-
-    for paragraph in paragraphs:
-        # Prepare the paragraph with spacing
-        if current_chunk:
-            candidate = current_chunk + "\n\n" + paragraph
+    chunk_start = paragraph_start = 0
+    length = 0  # Counts every blank line as two characters, so extra blank lines do not move a boundary.
+    blank_lines = [match.span() for match in re.finditer(r"\n\s*\n", text)]
+    for paragraph_end, next_paragraph in [*blank_lines, (len(text), len(text))]:
+        paragraph_length = paragraph_end - paragraph_start
+        candidate = length + 2 + paragraph_length if length else paragraph_length
+        if candidate <= max_size:
+            length = candidate
+        elif length >= min_size:
+            chunks.append(text[chunk_start:paragraph_start])
+            chunk_start, length = paragraph_start, paragraph_length
         else:
-            candidate = paragraph
+            # A chunk that is still too small takes the paragraph anyway, so paragraphs are never cut.
+            chunks.append(text[chunk_start:next_paragraph])
+            chunk_start, length = next_paragraph, 0
+        paragraph_start = next_paragraph
 
-        if len(candidate) <= max_size:
-            current_chunk = candidate
-        else:
-            if len(current_chunk) >= min_size:
-                chunks.append(current_chunk.strip())
-                current_chunk = paragraph
-            else:
-                # If current_chunk is too small and adding makes it too big,
-                # add anyway to avoid fragmenting paragraphs.
-                current_chunk = candidate
-                chunks.append(current_chunk.strip())
-                current_chunk = ""
-
-    # Handle any remaining chunk
-    if current_chunk.strip():
-        chunks.append(current_chunk.strip())
-
+    if chunk_start < len(text):
+        chunks.append(text[chunk_start:])
     return chunks
 
 

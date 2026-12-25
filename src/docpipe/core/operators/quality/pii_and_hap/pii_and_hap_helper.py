@@ -8,6 +8,7 @@ This module provides utility functions for managing PII and HAP detection result
 including table column management, field mapping, and redaction logic.
 """
 
+import unicodedata
 from typing import Any
 
 import pyarrow as pa
@@ -15,6 +16,7 @@ import re2 as re
 from data_processing.utils import TransformUtils
 
 from docpipe.core.constants.operator_constants import OperatorConstants
+from docpipe.core.operators.quality.pii_and_hap.domain.models import DetectionResult
 from docpipe.utils.infrastructure.logging import get_logger
 
 logger = get_logger(__name__)
@@ -52,6 +54,53 @@ METADATA_HAP_FIELD_NAME = OperatorConstants.PIIHAP.REDACTION_TYPE_HAP
 DEFAULT_HAP_THRESHOLD_VALUE = 0.8
 MIN_HAP_THRESHOLD_VALUE = 0.0
 MAX_HAP_THRESHOLD_VALUE = 1.0
+
+
+def fold_text(text: str) -> tuple[str, list[tuple[int, int]]]:
+    """Return ``text`` without differences in case and accent encoding, and the source span of each character."""
+    folded: list[str] = []
+    source_spans: list[tuple[int, int]] = []
+    start = 0
+    while start < len(text):
+        # A letter and its accents are normalized together, because accents can be stored in any order.
+        end = start + 1
+        while end < len(text) and unicodedata.combining(text[end]):
+            end += 1
+        characters = unicodedata.normalize("NFKD", text[start:end]).casefold()
+        folded.append(characters)
+        source_spans.extend([(start, end)] * len(characters))
+        start = end
+    return "".join(folded), source_spans
+
+
+def find_detected_spans(
+    *, text: str, folded: tuple[str, list[tuple[int, int]]], detection: DetectionResult
+) -> list[tuple[int, int]]:
+    """Return where the detected text stands in ``text``; ``folded`` is ``fold_text(text)``.
+
+    Language models count characters badly, so a position counts only when it points to the reported text.
+    Otherwise every occurrence of that text is returned. The result is empty when there is no usable position either.
+    """
+    reported = []
+    if isinstance(detection.start, int) and isinstance(detection.end, int):
+        start, end = max(detection.start, 0), min(detection.end, len(text))
+        if start < end:
+            reported = [(start, end)]
+    words = fold_text(detection.text or "")[0].split()
+    if not words or (reported and text[slice(*reported[0])] == detection.text):
+        return reported
+
+    pattern = re.compile(r"[\s\p{Z}]+".join(re.escape(word) for word in words))
+    folded_text, source_spans = folded
+    spans = []
+    match = pattern.search(folded_text)
+    while match:
+        spans.append((source_spans[match.start()][0], source_spans[match.end() - 1][1]))
+        # Occurrences can overlap: "Ali Ali" stands twice in "Ali Ali Ali".
+        match = pattern.search(folded_text, match.start() + 1)
+    if not spans:
+        logger.warning("A detected text of type %s was not found in the document", detection.detection)
+    return spans or reported
 
 
 def get_fields_to_redact(expected_redactions: set[str] | list[str], pii_list: list[str]) -> list[str]:
@@ -352,7 +401,7 @@ class GuardRailsPIIAndHAPExtractor:
 
         Args:
             detected_field: Name of the detected field
-            input_dict: Dictionary containing table, content, and detection info
+            input_dict: Dictionary containing table, content, and the spans to mask
 
         Returns:
             Tuple of (updated table, updated content)
@@ -361,9 +410,14 @@ class GuardRailsPIIAndHAPExtractor:
         content_column_name = OperatorConstants.Columns.DOC_COLUMN_DEFAULT
 
         if redaction_flag:
-            input_dict["doc_content"] = self.redact(
-                input_dict["doc_content"], input_dict["detection_dict"], detected_field
-            )
+            if not input_dict["spans"]:
+                # The document fails instead of passing on with readable data.
+                msg = "A detection has no usable position, so it cannot be masked"
+                raise ValueError(msg)
+            for start, end in input_dict["spans"]:
+                input_dict["doc_content"] = self.redact(
+                    input_dict["doc_content"], {"start": start, "end": end}, detected_field
+                )
             input_dict["updated_content_list"][input_dict["row_index"]] = input_dict["doc_content"]
             new_content = pa.array(input_dict["updated_content_list"])
             table = input_dict["table"].set_column(
