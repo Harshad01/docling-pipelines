@@ -2,7 +2,7 @@
 
 ### Requirement: No unmasked copy after redaction
 
-When the `redaction` operator has a pattern, it SHALL set every other format column that `extract_operator` can write (`content_json`, `content_markdown`, `content_html`, `content_text`, `content_doctags`, `content_doclang`) to null for all documents it returns, also for documents without a match. The column that it masks SHALL be kept. The columns and their types SHALL stay in the table.
+When the `redaction` operator has a pattern, it SHALL set every other format column that `extract_operator` can write (`content_json`, `content_markdown`, `content_html`, `content_text`, `content_doctags`, `content_doclang`) to null for all documents it returns, also for documents without a match. When it masks another column than `content`, it SHALL set `content` to null too. The column that it masks SHALL be kept. The columns and their types SHALL stay in the table.
 
 #### Scenario: Chunks of a redacted document
 
@@ -17,7 +17,17 @@ When the `redaction` operator has a pattern, it SHALL set every other format col
 #### Scenario: Masked column is a format column
 
 - **WHEN** the operator is configured to mask `content_markdown`
-- **THEN** `content_markdown` holds the masked text and the other format columns are null
+- **THEN** `content_markdown` holds the masked text, and `content` and the other format columns are null
+
+#### Scenario: Language detection after redaction
+
+- **WHEN** a document had `content_markdown` before redaction and `lang_detect` runs next
+- **THEN** it reads the masked document column
+
+#### Scenario: Empty batch
+
+- **WHEN** a batch has no documents
+- **THEN** its columns have the same types as those of a batch with documents
 
 #### Scenario: No pattern
 

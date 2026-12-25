@@ -45,7 +45,16 @@ class TestUnmaskedCopies:
         [masked], _ = RedactionOperator(config=config).transform(_table_with_copies("text"))
 
         assert masked["content_markdown"].to_pylist() == ["******"]
-        assert masked["content_json"].to_pylist() == [None]
+        assert masked["content"].to_pylist() == masked["content_json"].to_pylist() == [None]
+
+    def test_an_empty_batch_has_the_same_schema_as_a_full_one(self):
+        operator = RedactionOperator(config={"redaction_regex": "Zorbex"})
+        table = _table_with_copies("Zorbex came")
+
+        [full], _ = operator.transform(table)
+        [empty], _ = operator.transform(table.slice(0, 0))
+
+        assert empty.schema.equals(full.schema)
 
     def test_nothing_is_emptied_without_a_pattern(self):
         table = _table_with_copies("Zorbex came")

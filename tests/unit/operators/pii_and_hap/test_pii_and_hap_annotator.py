@@ -1345,6 +1345,16 @@ def test_masking_empties_the_unmasked_copies_and_detection_alone_does_not(
     assert result.schema.field("content_json").type == pa.string()
 
 
+def test_masking_writes_to_the_configured_column(huggingface_hap_operator_factory):
+    table = _hf_table(_HF_DOCS[:2]).append_column("content_markdown", pa.array(_HF_DOCS[:2]))
+
+    (result,), _ = huggingface_hap_operator_factory(hap_redaction=True, doc_column="content_markdown").transform(table)
+
+    masked, clean = result["content_markdown"].to_pylist()
+    assert "idiot" not in masked and clean == _HF_DOCS[1]
+    assert result["content"].to_pylist() == [None, None]
+
+
 def test_huggingface_hap_scoring_failure_removes_only_that_document(huggingface_hap_operator_factory):
     operator = huggingface_hap_operator_factory(partial_ingest=True)
     failing = f"{_HF_SCORING_FAILURE_MARKER} secret customer sentence."

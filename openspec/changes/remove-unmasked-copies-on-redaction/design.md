@@ -6,7 +6,7 @@
 
 **Goals:** after a masking step, no format column holds text that the step did not mask.
 
-**Non-Goals:** masking inside the Docling JSON; cleaning stored documents; masking chunks when the step stands after the chunker.
+**Non-Goals:** changing entities that were extracted before the masking step, because the flow asked for these values by name; masking inside the Docling JSON; cleaning stored documents; masking chunks when the step stands after the chunker.
 
 ## Decisions
 

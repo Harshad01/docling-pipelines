@@ -328,7 +328,8 @@ class OperatorUtils:
         The chunker and the document set read these copies, and nobody masked them. They are emptied for documents
         without a match too, because they hold text that the masked column does not have, such as page headers.
         """
-        for name in OperatorConstants.Extraction.FORMAT_COLUMN_MAPPING.values():
+        copies = OperatorConstants.Extraction.FORMAT_COLUMN_MAPPING.values()
+        for name in (OperatorConstants.Columns.DOC_COLUMN_DEFAULT, *copies):
             index = table.schema.get_field_index(name)
             if name != masked_column and index >= 0:
                 field = table.schema.field(index).with_nullable(True)
@@ -1586,7 +1587,7 @@ class OperatorUtils:
     ) -> list[Any]:
         """Return the document content as a list of markdown strings.
 
-        If ``content_markdown`` is present in *table*, its values are returned directly
+        If ``content_markdown`` is present in *table*, its non-null values are returned directly
         without allocating a new table or deserializing DocLang XML.
         Otherwise, if *doc_format* is ``"doclang"``, the column values are converted
         from DocLang XML to markdown via :meth:`doclang_to_markdown`.
@@ -1601,8 +1602,16 @@ class OperatorUtils:
             A list of document content strings in markdown/plain-text format.
         """
         markdown_col = OperatorConstants.Columns.CONTENT_MARKDOWN
-        if markdown_col in table.column_names:
+        if markdown_col in table.column_names and (col_name == markdown_col or not table[markdown_col].null_count):
             return table[markdown_col].to_pylist()
+
+        if markdown_col in table.column_names and col_name in table.column_names:
+            # Rows without a Markdown copy, for example after redaction, are read from the content column.
+            originals = OperatorUtils.get_markdown_content_col(
+                table.drop_columns([markdown_col]), col_name=col_name, doc_format=doc_format
+            )
+            copies = table[markdown_col].to_pylist()
+            return [original if copy is None else copy for copy, original in zip(copies, originals, strict=True)]
 
         if doc_format == OperatorConstants.DocFormat.DOCLANG and col_name in table.column_names:
             return [OperatorUtils.doclang_to_markdown(v or "") for v in table[col_name].to_pylist()]
@@ -1649,7 +1658,10 @@ class OperatorUtils:
         col_idx = table.schema.get_field_index(col_name)
         markdown_col = OperatorConstants.Columns.CONTENT_MARKDOWN
         if markdown_col in table.column_names and col_name != markdown_col:
-            return table.set_column(col_idx, col_name, table[markdown_col])
+            if not table[markdown_col].null_count:
+                return table.set_column(col_idx, col_name, table[markdown_col])
+            contents = OperatorUtils.get_markdown_content_col(table, col_name=col_name, doc_format=doc_format)
+            return table.set_column(col_idx, col_name, pa.array(contents))
 
         stripped = [OperatorUtils.doclang_to_markdown(v or "") for v in table[col_name].to_pylist()]
         return table.set_column(col_idx, col_name, pa.array(stripped))

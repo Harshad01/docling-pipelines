@@ -5,7 +5,9 @@
 ## What Changes
 
 - A step that masks text sets the other format columns (`content_json`, `content_markdown`, `content_html`, `content_text`, `content_doctags`, `content_doclang`) to null for every document it returns.
-- The column that the step masks itself is kept, also when it is one of these formats.
+- The column that the step masks itself is kept, also when it is one of these formats. In that case `content` is emptied too.
+- `pii_and_hap_extract_redact` writes the masked text back to the column that it checked. Before, it always wrote to `content`.
+- Language detection, readability and the quality steps read the document column when a document has no `content_markdown`.
 - Nothing changes for a step that only detects, or that has no pattern.
 
 ## Capabilities
@@ -20,6 +22,7 @@
 
 ## Impact
 
-- Code: one helper in `operator_utils.py`, used by `redaction.py` and `pii_and_hap_annotator.py`.
+- Code: `operator_utils.py`, `redaction.py`, `pii_and_hap_annotator.py` and its helper.
 - Flows that mask text lose the Docling structure of their documents: no page boxes, native tables or headings on the chunks. The chunker cuts the masked document column instead.
+- Entities that `extract_operator` read from the document before masking are not changed.
 - Documents that were stored before this change are not cleaned. They have to be processed again.

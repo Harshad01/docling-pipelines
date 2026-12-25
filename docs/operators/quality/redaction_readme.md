@@ -43,7 +43,7 @@ The RedactionOperator scans each document's content column for text matching a g
 
 The operator also modifies the content column in-place, replacing matched text with the masking character.
 
-It also sets the other format columns that `extract_operator` can write (`content_json`, `content_markdown`, `content_html`, `content_text`, `content_doctags`, `content_doclang`) to null, because they hold the unmasked text. This applies to all documents, also those without a match. Chunks of these documents are cut from the masked text and have no `structure`. Put this operator before the chunker: it does not mask chunks.
+It also sets the other format columns that `extract_operator` can write (`content_json`, `content_markdown`, `content_html`, `content_text`, `content_doctags`, `content_doclang`) to null, because they hold the unmasked text. This applies to all documents, also those without a match. Chunks of these documents are cut from the masked text and have no `structure`. Put this operator before the chunker: it does not mask chunks. It also does not mask entities that `extract_operator` has already extracted.
 
 ## Examples
 
