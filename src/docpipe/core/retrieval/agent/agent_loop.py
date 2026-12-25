@@ -259,7 +259,11 @@ class AgentLoop:
             )
             if not kept or len(candidate.to_json()) <= allowed:
                 return candidate
-            kept.pop()
+            if len(kept) == 1 and "document_name" in kept[0]:
+                # The only item is worth more without its name than not at all.
+                kept[0] = {key: value for key, value in kept[0].items() if key != "document_name"}
+            else:
+                kept.pop()
 
     def _finish(self, *, state: _RunState, answer: str | None) -> LoopResult:
         """Freeze the counters of the run into its result."""

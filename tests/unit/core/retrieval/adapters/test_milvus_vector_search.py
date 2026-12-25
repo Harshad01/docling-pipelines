@@ -99,6 +99,16 @@ def test_a_name_column_that_the_collection_lacks_is_not_asked_for(connection):
     assert [hit.document_id for hit in hits] == ["a", "b"]
 
 
+def test_a_failed_look_at_the_collection_costs_only_the_name(connection):
+    _, _, client = connection
+    client.describe_collection.side_effect = MilvusException(message="no permission")
+
+    hits = search(name_field="title")
+
+    assert client.search.call_args.kwargs["output_fields"] == ["doc", "body"]
+    assert [hit.document_id for hit in hits] == ["a", "b"]
+
+
 def test_sparse_field_uses_dense_and_bm25_with_rrf(connection):
     _, handle, client = connection
     client.hybrid_search.return_value = [[{"distance": 0.031, "entity": {"doc": "a", "body": "invoice"}}]]

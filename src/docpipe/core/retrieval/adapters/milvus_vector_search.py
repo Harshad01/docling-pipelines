@@ -123,9 +123,13 @@ class MilvusVectorSearch(VectorSearchPort):
         """Drop a name field that the collection lacks, because Milvus refuses a search that asks for it."""
         if target.name_field is None:
             return target
-        collection = client.describe_collection(
-            collection_name=target.index_name, timeout=cls._remaining(deadline=deadline)
-        )
+        try:
+            collection = client.describe_collection(
+                collection_name=target.index_name, timeout=cls._remaining(deadline=deadline)
+            )
+        except MilvusException:
+            # The name is an extra, so the search goes on without it.
+            return replace(target, name_field=None)
         known = {field["name"] for field in collection["fields"]}
         if target.name_field in known or collection.get("enable_dynamic_field"):
             return target
