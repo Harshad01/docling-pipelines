@@ -7,4 +7,4 @@
 ## 2. Checks
 
 - [x] 2.1 Unit tests with a mapped, a missing and an empty name
-- [ ] 2.2 Ask the question that was answered for the wrong company again, several times, with and without the change
+- [x] 2.2 Ask the question that was answered for the wrong company again, several times, with and without the change (result in `design.md`)
