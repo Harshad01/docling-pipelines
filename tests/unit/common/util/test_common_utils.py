@@ -196,6 +196,9 @@ class TestSplitTextIntoChunks(unittest.TestCase):
         text = "Para1\n\n\n\n\nPara2\n\nPara3"
         result = split_text_into_chunks(text=text, min_size=6, max_size=8)
         self.assertEqual(result, ["Para1\n\n\n\n\nPara2\n\n", "Para3"])
+        self.assertEqual(
+            split_text_into_chunks(text="A\n\n\n\n\n\nB\n\nC", min_size=3, max_size=7), ["A\n\n\n\n\n\nB\n\nC"]
+        )
 
     def test_split_text_large_paragraph(self):
         """Test with paragraph larger than max_size."""

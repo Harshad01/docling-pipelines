@@ -56,42 +56,50 @@ MIN_HAP_THRESHOLD_VALUE = 0.0
 MAX_HAP_THRESHOLD_VALUE = 1.0
 
 
-def fold_text(text: str) -> tuple[str, list[int]]:
-    """Return ``text`` without differences in case and accent encoding, and the source index of each character."""
-    folded = [
-        (character, index)
-        for index, source in enumerate(text)
-        for character in unicodedata.normalize("NFKD", source).casefold()
-    ]
-    return "".join(character for character, _ in folded), [index for _, index in folded]
+def fold_text(text: str) -> tuple[str, list[tuple[int, int]]]:
+    """Return ``text`` without differences in case and accent encoding, and the source span of each character."""
+    folded: list[str] = []
+    source_spans: list[tuple[int, int]] = []
+    start = 0
+    while start < len(text):
+        # A letter and its accents are normalized together, because accents can be stored in any order.
+        end = start + 1
+        while end < len(text) and unicodedata.combining(text[end]):
+            end += 1
+        characters = unicodedata.normalize("NFKD", text[start:end]).casefold()
+        folded.append(characters)
+        source_spans.extend([(start, end)] * len(characters))
+        start = end
+    return "".join(folded), source_spans
 
 
 def find_detected_spans(
-    *, text: str, folded: tuple[str, list[int]], detection: DetectionResult
+    *, text: str, folded: tuple[str, list[tuple[int, int]]], detection: DetectionResult
 ) -> list[tuple[int, int]]:
     """Return where the detected text stands in ``text``; ``folded`` is ``fold_text(text)``.
 
     Language models count characters badly, so a position counts only when it points to the reported text.
-    Otherwise every occurrence of that text is returned. The result is empty when there is no position either.
+    Otherwise every occurrence of that text is returned. The result is empty when there is no usable position either.
     """
     reported = []
     if isinstance(detection.start, int) and isinstance(detection.end, int):
-        start = min(max(detection.start, 0), len(text))
-        reported = [(start, min(max(detection.end, start), len(text)))]
+        start, end = max(detection.start, 0), min(detection.end, len(text))
+        if start < end:
+            reported = [(start, end)]
     words = fold_text(detection.text or "")[0].split()
     if not words or (reported and text[slice(*reported[0])] == detection.text):
         return reported
 
     pattern = re.compile(r"[\s\p{Z}]+".join(re.escape(word) for word in words))
-    folded_text, source_index = folded
+    folded_text, source_spans = folded
     spans = []
     match = pattern.search(folded_text)
     while match:
-        spans.append((source_index[match.start()], source_index[match.end() - 1] + 1))
+        spans.append((source_spans[match.start()][0], source_spans[match.end() - 1][1]))
         # Occurrences can overlap: "Ali Ali" stands twice in "Ali Ali Ali".
         match = pattern.search(folded_text, match.start() + 1)
     if not spans:
-        logger.warning("A detected text of type %s was not found, its reported position is used", detection.detection)
+        logger.warning("A detected text of type %s was not found in the document", detection.detection)
     return spans or reported
 
 

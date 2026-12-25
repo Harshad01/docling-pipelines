@@ -25,15 +25,22 @@ def split_text_into_chunks(*, text: str, min_size: int = 3000, max_size: int = 4
         return []
 
     chunks = []
-    chunk_start = paragraph_end = next_start = 0
+    chunk_start = paragraph_start = 0
+    length = 0  # Counts every blank line as two characters, so extra blank lines do not move a boundary.
     blank_lines = [match.span() for match in re.finditer(r"\n\s*\n", text)]
-    for end, after_blank_line in [*blank_lines, (len(text), len(text))]:
-        if end - chunk_start > max_size:
+    for paragraph_end, next_paragraph in [*blank_lines, (len(text), len(text))]:
+        paragraph_length = paragraph_end - paragraph_start
+        candidate = length + 2 + paragraph_length if length else paragraph_length
+        if candidate <= max_size:
+            length = candidate
+        elif length >= min_size:
+            chunks.append(text[chunk_start:paragraph_start])
+            chunk_start, length = paragraph_start, paragraph_length
+        else:
             # A chunk that is still too small takes the paragraph anyway, so paragraphs are never cut.
-            cut = next_start if paragraph_end - chunk_start >= min_size else after_blank_line
-            chunks.append(text[chunk_start:cut])
-            chunk_start = cut
-        paragraph_end, next_start = end, after_blank_line
+            chunks.append(text[chunk_start:next_paragraph])
+            chunk_start, length = next_paragraph, 0
+        paragraph_start = next_paragraph
 
     if chunk_start < len(text):
         chunks.append(text[chunk_start:])

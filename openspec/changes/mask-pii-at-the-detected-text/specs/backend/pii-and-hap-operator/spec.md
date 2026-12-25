@@ -34,8 +34,8 @@ When a detection reports a text and that text does not stand at the reported pos
 
 ### Requirement: A detection that cannot be placed fails the document
 
-When masking is on and a detection has neither a text that is found nor a position, the operator SHALL report the document as failed and SHALL NOT pass it on. When the operator only detects, it SHALL count the detection.
+When masking is on and a detection has neither a text that is found nor a position inside the checked part, the operator SHALL report the document as failed and SHALL NOT pass it on. When the operator only detects, it SHALL count the detection.
 
 #### Scenario: Neither text nor position
-- **WHEN** masking is on, and a detection reports a text that the document does not hold and `null` as its position
+- **WHEN** masking is on, and a detection reports a text that the document does not hold and `null`, an empty range or a range behind the end as its position
 - **THEN** the document is reported as failed and is not in the output

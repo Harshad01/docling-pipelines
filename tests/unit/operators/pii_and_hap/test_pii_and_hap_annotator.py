@@ -1429,6 +1429,7 @@ def test_a_reported_text_that_is_not_in_the_document_keeps_its_position(mock_pii
     ("text", "name", "expected"),
     [
         ("Hi Jose\u0301 Diaz.", "Jos\u00e9 Diaz", "Hi **********."),
+        ("Hi Vie\u0302\u0323t Ng.", "Vi\u1ec7t Ng", "Hi *********."),
         ("An der Stra\u00dfe 5.", "STRASSE 5", "An der ********."),
         ("Hi Ali Ali Ali.", "Ali Ali", "Hi ***********."),
     ],
@@ -1437,11 +1438,13 @@ def test_other_spellings_and_overlapping_places_are_masked(mock_pii_hap_service,
     assert _masked(mock_pii_hap_service, text=text, detections=lambda _: [_pii(name, start=start)]) == expected
 
 
+@pytest.mark.parametrize("start", [None, 0, 500])
 @pytest.mark.parametrize(("redaction", "rows"), [(True, 0), (False, 1)])
-def test_a_detection_that_cannot_be_placed_fails_only_when_masking(mock_pii_hap_service, redaction, rows):
-    mock_pii_hap_service.detect_pii_hap.side_effect = lambda payload: PIIHAPDetectionResponse(
-        detections=[_pii("Robert", start=None)]
-    )
+def test_a_detection_that_cannot_be_placed_fails_only_when_masking(mock_pii_hap_service, redaction, rows, start):
+    unplaced = _pii("Robert", start=start)
+    if start == 0:
+        unplaced.end = 0
+    mock_pii_hap_service.detect_pii_hap.side_effect = lambda payload: PIIHAPDetectionResponse(detections=[unplaced])
     settings = {"provider": "litellm", "provider_config": {"model_id": "openai/m"}, "expected_redactions": ["pii"]}
 
     (table,), metadata = PIIAndHAPAnnotator(settings | {"redaction": redaction}).transform(_hf_table(["Hello Bob"]))
