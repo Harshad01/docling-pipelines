@@ -3,13 +3,92 @@
 
 import re
 import time
+from unittest.mock import patch
 
 import pyarrow as pa
 import pytest
+from docling_core.types.doc import DocItemLabel, DoclingDocument, TableCell, TableData
 
 from docpipe.core.constants.constants import DocpipeConstants, Metrics
 from docpipe.core.constants.operator_constants import OperatorConstants
+from docpipe.core.operators.functional.chunker import ChunkerOperator
 from docpipe.core.operators.quality.redaction import RedactionOperator
+from tests.fixtures.docling_structure.chunking import hybrid_chunker
+
+_COPIES = tuple(OperatorConstants.Extraction.FORMAT_COLUMN_MAPPING.values())
+
+
+def _table_with_copies(*contents: str) -> pa.Table:
+    """Documents whose other formats all hold the word Zorbex, also when the content does not."""
+    rows = [
+        {"id": str(number), "name": "a.pdf", "content": content} | dict.fromkeys(_COPIES, "Zorbex")
+        for number, content in enumerate(contents)
+    ]
+    return pa.Table.from_pylist(rows)
+
+
+class TestUnmaskedCopies:
+    """The other formats of a document hold its text too."""
+
+    def test_every_copy_is_emptied_and_keeps_its_type(self):
+        table = _table_with_copies("Zorbex came", "nobody came")
+
+        [masked], _ = RedactionOperator(config={"redaction_regex": "Zorbex"}).transform(table)
+
+        assert masked["content"].to_pylist() == ["****** came", "nobody came"]
+        assert "Zorbex" not in str(masked.to_pylist())
+        assert all(masked.schema.field(name).type == pa.string() for name in _COPIES)
+
+    def test_the_masked_column_is_kept_when_it_is_a_format_column(self):
+        config = {"redaction_regex": "Zorbex", "doc_column": "content_markdown"}
+
+        [masked], _ = RedactionOperator(config=config).transform(_table_with_copies("text"))
+
+        assert masked["content_markdown"].to_pylist() == ["******"]
+        assert masked["content"].to_pylist() == ["******"]
+        assert masked["content_json"].to_pylist() == [None]
+
+    def test_an_empty_batch_has_the_same_schema_as_a_full_one(self):
+        operator = RedactionOperator(config={"redaction_regex": "Zorbex"})
+        table = _table_with_copies("Zorbex came")
+
+        [full], _ = operator.transform(table)
+        [empty], _ = operator.transform(table.slice(0, 0))
+
+        assert empty.schema.equals(full.schema)
+
+    def test_nothing_is_emptied_without_a_pattern(self):
+        table = _table_with_copies("Zorbex came")
+
+        [same], _ = RedactionOperator(config={}).transform(table)
+
+        assert same.equals(table)
+
+    def test_a_masked_word_is_in_no_chunk(self):
+        document = DoclingDocument(name="a")
+        document.add_heading("Report on Zorbex")
+        document.add_text(label=DocItemLabel.TEXT, text="The patient Zorbex came on Monday.")
+        cell = TableCell(
+            text="Zorbex", start_row_offset_idx=0, end_row_offset_idx=1, start_col_offset_idx=0, end_col_offset_idx=1
+        )
+        document.add_table(data=TableData(num_rows=1, num_cols=1, table_cells=[cell]))
+        table = pa.table(
+            {
+                "id": ["1"],
+                "name": ["a.pdf"],
+                "content": [document.export_to_markdown()],
+                "content_json": [document.model_dump_json()],
+            }
+        )
+
+        [masked], _ = RedactionOperator(config={"redaction_regex": "Zorbex"}).transform(table)
+        with patch.object(ChunkerOperator, "_get_docling_chunker", return_value=hybrid_chunker(max_tokens=64)):
+            [chunked], _ = ChunkerOperator({"chunk_type": "hybrid"}).transform(masked)
+
+        assert "Zorbex" not in str(chunked.to_pylist())
+        [chunks] = chunked["chunked_content"].to_pylist()
+        assert "The patient ****** came on Monday." in str(chunks)
+        assert all(chunk["structure"] is None for chunk in chunks)
 
 
 class TestRedactionOperator:

@@ -266,3 +266,16 @@ def test_get_doclang_deserializer_is_none_when_docling_core_is_absent(monkeypatc
     assert OperatorUtils.get_doclang_deserializer() is None
     assert OperatorUtils.get_doclang_deserializer() is None
     assert len(calls) == 1
+
+
+def test_a_row_without_a_markdown_copy_is_read_from_the_content_column():
+    import pyarrow as pa
+
+    table = pa.table({"content": ["masked ***", "old"], "content_markdown": pa.array([None, "copy"], type=pa.string())})
+
+    for doc_format in ("markdown", "doclang"):
+        contents = OperatorUtils.get_markdown_content_col(table, col_name="content", doc_format=doc_format)
+        assert "masked ***" in contents[0] and contents[1] == "copy"
+
+    stripped = OperatorUtils.strip_doclang_column(table, col_name="content", doc_format="doclang")
+    assert "masked ***" in stripped["content"][0].as_py() and stripped["content"][1].as_py() == "copy"

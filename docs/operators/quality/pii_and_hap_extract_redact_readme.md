@@ -282,6 +282,8 @@ All original columns are preserved. The operator appends:
 
 When `display_pii: true`, additional `*_info` columns are added for each PII type containing the actual detected values. **Never enable in production.**
 
+When `redaction` or `hap_redaction` is on, the operator sets the other format columns that `extract_operator` can write (`content_json`, `content_markdown`, `content_html`, `content_text`, `content_doctags`, `content_doclang`) to null for all documents, because they hold the unmasked text. Chunks of these documents are cut from the masked text and have no `structure`. Put this operator before the chunker: it does not mask chunks. It also does not mask entities that `extract_operator` has already extracted.
+
 ---
 
 ## Examples

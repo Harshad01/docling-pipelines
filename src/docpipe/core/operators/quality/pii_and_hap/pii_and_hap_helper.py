@@ -358,14 +358,15 @@ class GuardRailsPIIAndHAPExtractor:
             Tuple of (updated table, updated content)
         """
         redaction_flag = self.hap_redaction if detected_field == METADATA_HAP_FIELD_NAME else self.redaction
-        content_column_name = OperatorConstants.Columns.DOC_COLUMN_DEFAULT
+        content_column_name = input_dict["doc_column"]
 
         if redaction_flag:
             input_dict["doc_content"] = self.redact(
                 input_dict["doc_content"], input_dict["detection_dict"], detected_field
             )
             input_dict["updated_content_list"][input_dict["row_index"]] = input_dict["doc_content"]
-            new_content = pa.array(input_dict["updated_content_list"])
+            content_type = input_dict["table"].schema.field(content_column_name).type
+            new_content = pa.array(input_dict["updated_content_list"], type=content_type)
             table = input_dict["table"].set_column(
                 input_dict["table"].column_names.index(content_column_name),
                 content_column_name,
