@@ -1392,10 +1392,9 @@ def _masked(service, *, text: str, detections, **config) -> str:
     return table["content"][0].as_py()
 
 
-def _pii(text: str, *, start: int, detection: str = "PersonName") -> DetectionResult:
-    return DetectionResult(
-        detection=detection, detection_type="pii", score=0.9, start=start, end=start + len(text), text=text
-    )
+def _pii(text: str, *, start: int | None, detection: str = "PersonName") -> DetectionResult:
+    end = None if start is None else start + len(text)
+    return DetectionResult(detection=detection, detection_type="pii", score=0.9, start=start, end=end, text=text)
 
 
 @pytest.mark.parametrize("sizes", [{}, {"min_chunk_size_kb": 10, "max_chunk_size_kb": 40}])
@@ -1423,3 +1422,29 @@ def test_a_reported_text_that_is_not_in_the_document_keeps_its_position(mock_pii
 
     assert masked == "Hello ***"
     assert "Robert" not in caplog.text
+
+
+@pytest.mark.parametrize("start", [1, None])
+@pytest.mark.parametrize(
+    ("text", "name", "expected"),
+    [
+        ("Hi Jose\u0301 Diaz.", "Jos\u00e9 Diaz", "Hi **********."),
+        ("An der Stra\u00dfe 5.", "STRASSE 5", "An der ********."),
+        ("Hi Ali Ali Ali.", "Ali Ali", "Hi ***********."),
+    ],
+)
+def test_other_spellings_and_overlapping_places_are_masked(mock_pii_hap_service, text, name, expected, start):
+    assert _masked(mock_pii_hap_service, text=text, detections=lambda _: [_pii(name, start=start)]) == expected
+
+
+@pytest.mark.parametrize(("redaction", "rows"), [(True, 0), (False, 1)])
+def test_a_detection_that_cannot_be_placed_fails_only_when_masking(mock_pii_hap_service, redaction, rows):
+    mock_pii_hap_service.detect_pii_hap.side_effect = lambda payload: PIIHAPDetectionResponse(
+        detections=[_pii("Robert", start=None)]
+    )
+    settings = {"provider": "litellm", "provider_config": {"model_id": "openai/m"}, "expected_redactions": ["pii"]}
+
+    (table,), metadata = PIIAndHAPAnnotator(settings | {"redaction": redaction}).transform(_hf_table(["Hello Bob"]))
+
+    assert table.num_rows == rows
+    assert metadata["failed_docs_count"] == 1 - rows

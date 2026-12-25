@@ -41,6 +41,7 @@ from docpipe.core.operators.quality.pii_and_hap.pii_and_hap_helper import (
     METADATA_HAP_FIELD_NAME,
     GuardRailsPIIAndHAPExtractor,
     find_detected_spans,
+    fold_text,
     get_detected_field,
     get_fields_to_redact,
     initialize_table_columns,
@@ -749,17 +750,21 @@ class PIIAndHAPAnnotator(AbstractOperator):  # type: ignore[misc]
                 )
 
                 # Convert domain models back to dict format for compatibility with existing code
+                folded = fold_text(doc_content_chunk) if response.detections else ("", [])
                 for detection in response.detections:
                     spans = [
                         (chunk_start + start, chunk_start + end)
-                        for start, end in find_detected_spans(text=doc_content_chunk, detection=detection)
+                        for start, end in find_detected_spans(
+                            text=doc_content_chunk, folded=folded, detection=detection
+                        )
                     ]
+                    first_start, first_end = spans[0] if spans else (None, None)
                     detection_dict = {
                         "detection": detection.detection,
                         "detection_type": detection.detection_type,
                         "score": detection.score,
-                        "start": spans[0][0],
-                        "end": spans[0][1],
+                        "start": first_start,
+                        "end": first_end,
                         "spans": spans,
                     }
                     if detection.text:

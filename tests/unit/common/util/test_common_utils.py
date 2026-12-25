@@ -191,6 +191,12 @@ class TestSplitTextIntoChunks(unittest.TestCase):
             self.assertEqual("".join(result), text)
         self.assertEqual(split_text_into_chunks(text=" \n\n ", min_size=4, max_size=5), [])
 
+    def test_split_text_blank_lines_do_not_count_toward_the_minimum(self):
+        """Paragraphs that belong together stay together, however many blank lines follow them."""
+        text = "Para1\n\n\n\n\nPara2\n\nPara3"
+        result = split_text_into_chunks(text=text, min_size=6, max_size=8)
+        self.assertEqual(result, ["Para1\n\n\n\n\nPara2\n\n", "Para3"])
+
     def test_split_text_large_paragraph(self):
         """Test with paragraph larger than max_size."""
         text = "A" * 5000 + "\n\n" + "B" * 5000

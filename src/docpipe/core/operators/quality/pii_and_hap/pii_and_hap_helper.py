@@ -8,6 +8,7 @@ This module provides utility functions for managing PII and HAP detection result
 including table column management, field mapping, and redaction logic.
 """
 
+import unicodedata
 from typing import Any
 
 import pyarrow as pa
@@ -55,24 +56,43 @@ MIN_HAP_THRESHOLD_VALUE = 0.0
 MAX_HAP_THRESHOLD_VALUE = 1.0
 
 
-def find_detected_spans(*, text: str, detection: DetectionResult) -> list[tuple[int, int]]:
-    """Return where the detected text stands in ``text``.
+def fold_text(text: str) -> tuple[str, list[int]]:
+    """Return ``text`` without differences in case and accent encoding, and the source index of each character."""
+    folded = [
+        (character, index)
+        for index, source in enumerate(text)
+        for character in unicodedata.normalize("NFKD", source).casefold()
+    ]
+    return "".join(character for character, _ in folded), [index for _, index in folded]
+
+
+def find_detected_spans(
+    *, text: str, folded: tuple[str, list[int]], detection: DetectionResult
+) -> list[tuple[int, int]]:
+    """Return where the detected text stands in ``text``; ``folded`` is ``fold_text(text)``.
 
     Language models count characters badly, so a position counts only when it points to the reported text.
-    Otherwise every occurrence of that text is returned.
+    Otherwise every occurrence of that text is returned. The result is empty when there is no position either.
     """
-    start = min(max(detection.start, 0), len(text))
-    end = min(max(detection.end, start), len(text))
-    words = [re.escape(word) for word in (detection.text or "").split()]
-    if not words or text[start:end] == detection.text:
-        return [(start, end)]
+    reported = []
+    if isinstance(detection.start, int) and isinstance(detection.end, int):
+        start = min(max(detection.start, 0), len(text))
+        reported = [(start, min(max(detection.end, start), len(text)))]
+    words = fold_text(detection.text or "")[0].split()
+    if not words or (reported and text[slice(*reported[0])] == detection.text):
+        return reported
 
-    pattern = r"(?i)" + r"[\s\p{Z}]+".join(words)
-    spans = [match.span() for match in re.finditer(pattern, text)]
+    pattern = re.compile(r"[\s\p{Z}]+".join(re.escape(word) for word in words))
+    folded_text, source_index = folded
+    spans = []
+    match = pattern.search(folded_text)
+    while match:
+        spans.append((source_index[match.start()], source_index[match.end() - 1] + 1))
+        # Occurrences can overlap: "Ali Ali" stands twice in "Ali Ali Ali".
+        match = pattern.search(folded_text, match.start() + 1)
     if not spans:
         logger.warning("A detected text of type %s was not found, its reported position is used", detection.detection)
-        return [(start, end)]
-    return spans
+    return spans or reported
 
 
 def get_fields_to_redact(expected_redactions: set[str] | list[str], pii_list: list[str]) -> list[str]:
@@ -382,6 +402,10 @@ class GuardRailsPIIAndHAPExtractor:
         content_column_name = OperatorConstants.Columns.DOC_COLUMN_DEFAULT
 
         if redaction_flag:
+            if not input_dict["spans"]:
+                # The document fails instead of passing on with readable data.
+                msg = "A detection has no usable position, so it cannot be masked"
+                raise ValueError(msg)
             for start, end in input_dict["spans"]:
                 input_dict["doc_content"] = self.redact(
                     input_dict["doc_content"], {"start": start, "end": end}, detected_field
