@@ -101,6 +101,22 @@ class TestNodeLevelResumption:
         monkeypatch.setattr(NOOPOperator, "transform", _patched)
 
     @staticmethod
+    def _record_input_sizes(*, monkeypatch) -> list[int]:
+        """Collect the number of rows of every non-empty input of the resumed node."""
+        from docpipe.core.operators.functional.noop import NOOPOperator
+
+        sizes: list[int] = []
+        patched_transform = NOOPOperator.transform
+
+        def _recording(self, table):
+            if self.sleep == _FAILING_MARKER and table.num_rows:
+                sizes.append(table.num_rows)
+            return patched_transform(self, table)
+
+        monkeypatch.setattr(NOOPOperator, "transform", _recording)
+        return sizes
+
+    @staticmethod
     def _run(*, flow_def: dict, job_id: str) -> None:
         from docpipe.lib.docpipe_flow_manager import DocpipeFlowManager
 
@@ -154,6 +170,122 @@ class TestNodeLevelResumption:
             (node,) = records[doc_id].failed_nodes
             assert node.failure_count == 2
             assert "simulated failure" in node.error_message
+
+    def test_all_documents_resume_on_one_branch(self, monkeypatch, tmp_path):
+        job_id = str(uuid.uuid4())
+        fail = {"enabled": True}
+        self._patch_noop(monkeypatch=monkeypatch, fail=fail)
+        documents = tmp_path / "documents"
+        documents.mkdir()
+        for index in range(3):
+            (documents / f"doc_{index}.txt").write_text(f"Document {index}")
+        flow_def = _make_flow(docs_path=str(documents), job_id=job_id, max_retry_attempts=3)
+        flow_def["global_config"]["enable_micro_batching"] = True
+        flow_def["flow"][2:2] = [
+            {
+                "type": "branching",
+                "name": "split",
+                "depends_on": ["first_node"],
+                "config": {"branches": {"sibling": {}, "retry": {}}},
+            },
+            {"type": "noop", "name": "sibling_node", "depends_on": ["split.sibling"], "config": {"sleep_sec": 0}},
+        ]
+        flow_def["flow"][-1]["depends_on"] = ["split.retry"]
+        flow_def["flow"].append(
+            {
+                "type": "merge",
+                "name": "join",
+                "depends_on": ["sibling_node", _FAILING_NODE_NAME],
+                "config": {
+                    "merge_type": "columns",
+                    "column_option": "inner_join",
+                    "input_links": [{"link_name": "sibling_node"}, {"link_name": _FAILING_NODE_NAME}],
+                },
+            }
+        )
+
+        with pytest.raises(Exception):  # noqa: B017
+            self._run(flow_def=flow_def, job_id=job_id)
+        assert len(_records(job_id=job_id)) == 3
+
+        fail["enabled"] = False
+        self._run(flow_def=flow_def, job_id=job_id)
+        assert not _records(job_id=job_id)
+
+    @pytest.mark.parametrize("fresh_documents", [0, 2])
+    def test_resumed_documents_are_split_into_micro_batches(self, monkeypatch, tmp_path, fresh_documents):
+        job_id = str(uuid.uuid4())
+        fail = {"enabled": True}
+        self._patch_noop(monkeypatch=monkeypatch, fail=fail)
+        documents = tmp_path / "documents"
+        documents.mkdir()
+        for index in range(5):
+            (documents / f"doc_{index}.txt").write_text(f"Document {index}")
+        flow_def = _make_flow(docs_path=str(documents), job_id=job_id, max_retry_attempts=3)
+        flow_def["global_config"].update(enable_micro_batching=True, micro_batch_size=2, continue_on_batch_failure=True)
+        flow_def["flow"][0]["config"]["max_files"] = 10
+
+        with pytest.raises(Exception):  # noqa: B017
+            self._run(flow_def=flow_def, job_id=job_id)
+        assert len(_records(job_id=job_id)) == 5
+
+        fail["enabled"] = False
+        for index in range(fresh_documents):
+            (documents / f"fresh_{index}.txt").write_text(f"Fresh document {index}")
+        input_sizes = self._record_input_sizes(monkeypatch=monkeypatch)
+        self._run(flow_def=flow_def, job_id=job_id)
+
+        assert sum(input_sizes) == 5 + fresh_documents
+        assert max(input_sizes) <= 2
+        assert not _records(job_id=job_id)
+
+    def test_node_after_a_resumed_node_does_not_replay_its_old_input(self, monkeypatch, tmp_path):
+        """The first failing node passes its failed rows on, so the node after it fails for the same documents."""
+        from docpipe.core.operators.functional.noop import NOOPOperator
+
+        job_id = str(uuid.uuid4())
+        fail = {"enabled": True}
+        last_marker = _FAILING_MARKER + 1
+        last_node_inputs: list[list[str]] = []
+        original_transform = NOOPOperator.transform
+
+        def _report_failed_rows(self, table):
+            marker, self.sleep = self.sleep, 0
+            tables, metadata = original_transform(self, table)
+            if marker == last_marker:
+                last_node_inputs.append(table["id"].to_pylist())
+            if marker in (_FAILING_MARKER, last_marker) and fail["enabled"]:
+                for doc_id in table["id"].to_pylist():
+                    self.record_failed_document(metadata=metadata, doc_id=doc_id, doc_name="", reason="simulated")
+            return tables, metadata
+
+        monkeypatch.setattr(NOOPOperator, "transform", _report_failed_rows)
+        documents = tmp_path / "documents"
+        documents.mkdir()
+        for index in range(3):
+            (documents / f"doc_{index}.txt").write_text(f"Document {index}")
+        flow_def = _make_flow(docs_path=str(documents), job_id=job_id, max_retry_attempts=3)
+        flow_def["flow"].append(
+            {
+                "type": "noop",
+                "name": "last_node",
+                "depends_on": [_FAILING_NODE_NAME],
+                "config": {"sleep_sec": last_marker},
+            }
+        )
+
+        self._run(flow_def=flow_def, job_id=job_id)
+        records = _records(job_id=job_id)
+        assert len(records) == 3
+        assert all(len(record.failed_nodes) == 2 for record in records.values())
+
+        fail["enabled"] = False
+        last_node_inputs.clear()
+        self._run(flow_def=flow_def, job_id=job_id)
+
+        (doc_ids,) = last_node_inputs
+        assert sorted(doc_ids) == sorted(records)
+        assert not _records(job_id=job_id)
 
     def test_resumption_disabled_when_flag_is_false(self, monkeypatch):
         job_id = str(uuid.uuid4())

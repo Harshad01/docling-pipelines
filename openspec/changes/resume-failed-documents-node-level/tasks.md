@@ -45,3 +45,9 @@
 
 - [x] 8.1 [backend] Make resumption opt-in: default `enable_failed_doc_resumption` to `false` in `is_resumption_enabled` (`resumption_factory.py`) and `global_config_metadata.py`, and stop injecting `True` in `docpipe_cli.py`, `docpipe_flow_manager.py` and `job_management_service.py`.
 - [x] 8.2 [backend] Update `docs/reference/GLOBAL_CONFIG.md` and adjust the unit tests (`test_docpipe_cli.py`, `test_docpipe_flow_manager.py`, `test_job_management_service.py`, `test_job_management_service_with_tracker.py`, `test_resumption_service.py`) to the new default. Verify with `pytest`.
+
+## 9. Micro-batches and Repeated Failures on Resume
+
+- [x] 9.1 [backend] Place resumed documents in their own batches of `micro_batch_size` (`batch_manager.py`, `abstract_orchestrator.py`).
+- [x] 9.2 [backend] Resume a document only at the first failed node of a path and drop the failure records of the later nodes (`resumption_service.py`).
+- [x] 9.3 [backend] Cover both in `tests/unit/core/orchestration/test_resumption_service.py` and `tests/integration/orchestration/test_node_level_resumption.py`.

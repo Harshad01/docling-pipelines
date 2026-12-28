@@ -243,6 +243,29 @@ class ResumptionService:
         return plan, unresolved
 
     @staticmethod
+    def split_superseded(
+        *, plan: dict[str, list[dict[str, Any]]]
+    ) -> tuple[dict[str, list[dict[str, Any]]], list[dict[str, Any]]]:
+        """Split off the entries of nodes that run after another resumed node of the same document.
+
+        A node can pass its failed rows on, so the nodes after it fail for the same document. The earlier node sends
+        them a new row when it resumes; their saved input is the row it had failed on.
+
+        Returns:
+            ``(plan, superseded)``: the plan without the superseded entries, and those entries.
+        """
+        kept: dict[str, list[dict[str, Any]]] = {}
+        superseded: list[dict[str, Any]] = []
+        for key, entries in plan.items():
+            resumed_at = {(entry["doc_id"], entry["target_node_id"]) for entry in entries}
+            for entry in entries:
+                if any((entry["doc_id"], node_id) in resumed_at for node_id in entry["pending_node_ids"]):
+                    superseded.append(entry)
+                else:
+                    kept.setdefault(key, []).append(entry)
+        return kept, superseded
+
+    @staticmethod
     def _resolve_entry(
         *, entry: dict[str, Any], op_flow: list[dict[str, Any]], node_ids: list[str]
     ) -> dict[str, Any] | None:
@@ -502,6 +525,16 @@ class ResumptionService:
                     self._save_record(job_id=job_id, record=record.model_copy(update={"failed_nodes": remaining}))
                 else:
                     self._delete_record(job_id=job_id, doc_id=doc_id)
+
+    def drop_failed_nodes(self, *, job_id: str, entries: list[dict[str, Any]]) -> None:
+        """Forget the failure of each entry's node, so a new failure there is stored with its own run and batch."""
+        for entry in entries:
+            self.clear_node_success(
+                job_id=job_id,
+                node_id=entry["target_node_id"],
+                node_name=entry.get("target_node_name") or "",
+                doc_ids=[entry["doc_id"]],
+            )
 
     @staticmethod
     def to_deferred_records(*, record: ResumptionRecord) -> list[DeferredRecord]:
