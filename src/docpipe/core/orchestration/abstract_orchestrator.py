@@ -5,7 +5,6 @@
 
 import sys
 import threading
-import uuid
 from abc import ABC, abstractmethod
 from operator import itemgetter
 from queue import Queue
@@ -30,7 +29,7 @@ from docpipe.core.models.session_info import SessionInfo, get_session_info, set_
 from docpipe.core.operators.abstract_operator import OperatorCategory
 from docpipe.core.operators.operator_utils import OperatorUtils
 from docpipe.core.orchestration.abstract_operator_executor import AbstractOperatorExecutor
-from docpipe.core.orchestration.batch_manager import BatchInfo, BatchManager
+from docpipe.core.orchestration.batch_manager import BatchManager
 from docpipe.core.orchestration.flow_execution_event_handler import FlowExecutionEventHandler
 from docpipe.core.orchestration.models.execution_event_context import NodeInputRef, NodeTableSummary, SinkDatasetInfo
 from docpipe.core.orchestration.operator_factory import OperatorFactory
@@ -1578,9 +1577,10 @@ class AbstractOrchestrator(ABC):
     ):
         """Attach deferred (resumed) documents to batches and store the plan in the global config.
 
-        Batches that only hold deferred documents are created when no fresh documents exist. Deferred entries whose
-        target node is not part of the flow fall back to root ingestion on the next run (their records are dropped).
-        All entries of a document that failed at several nodes are placed in the same batch.
+        With micro-batching, deferred documents get batches of their own, so ``micro_batch_size`` limits them as it
+        limits fresh documents. Deferred entries whose target node is not part of the flow fall back to root ingestion
+        on the next run (their records are dropped). All entries of a document that failed at several nodes are placed
+        in the same batch.
         """
         from docpipe.core.orchestration.adapters.resumption_factory import create_resumption_service
         from docpipe.core.orchestration.application.services.resumption_service import (
@@ -1588,26 +1588,30 @@ class AbstractOrchestrator(ABC):
             resumption_batch_key,
         )
 
-        if not batches:
-            batch_id = str(uuid.uuid4())
-            batches = [BatchInfo(batch_id=batch_id, batch_num=0, table=ingested_table.slice(0, 0))]
-            if global_config.get(DocpipeConstants.ENABLE_MICRO_BATCHING, False):
-                global_config[DocpipeConstants.BATCH_COUNT] = 1
-        batch_keys = [
-            resumption_batch_key(
-                batch_id=batch.batch_id if global_config.get(DocpipeConstants.ENABLE_MICRO_BATCHING, False) else None
+        batch_keys = [resumption_batch_key(batch_id=None)]
+        batching_enabled, batch_size = self.batch_manager.configure_batching(global_config=global_config)
+        if batching_enabled and batch_size:
+            fresh_batches = [batch for batch in batches if batch.table.num_rows > 0]
+            resumed_batches = self.batch_manager.create_resumed_batches(
+                ingested_table=ingested_table,
+                num_documents=len({entry["doc_id"] for entry in deferred_entries}),
+                batch_size=batch_size,
+                first_batch_num=len(fresh_batches),
             )
-            for batch in batches
-        ]
+            batches = fresh_batches + resumed_batches
+            global_config[DocpipeConstants.BATCH_COUNT] = len(batches)
+            batch_keys = [resumption_batch_key(batch_id=batch.batch_id) for batch in resumed_batches]
         plan, unresolved = ResumptionService.build_plan(
             entries=deferred_entries, op_flow=op_flow, batch_keys=batch_keys
         )
+        plan, superseded = ResumptionService.split_superseded(plan=plan)
+        service = create_resumption_service(config=global_config)
+        job_id = self.context_id or self.job_id or ""
+        if service is not None:
+            service.drop_failed_nodes(job_id=job_id, entries=superseded)
         if unresolved:
-            service = create_resumption_service(config=global_config)
             if service is not None:
-                service.discard_all_for_ids(
-                    job_id=self.context_id or self.job_id or "", doc_ids=[e["doc_id"] for e in unresolved]
-                )
+                service.discard_all_for_ids(job_id=job_id, doc_ids=[e["doc_id"] for e in unresolved])
             self.logger.warning(
                 "%s deferred entries cannot be resumed in this flow; their documents will be re-ingested next run",
                 len(unresolved),

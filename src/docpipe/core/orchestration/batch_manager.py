@@ -200,6 +200,20 @@ class BatchManager:
         # Convert to BatchInfo objects using take() which preserves schema exactly
         return self._batches_from_assignments(table=table, batch_assignments=batch_assignments, num_batches=num_batches)
 
+    @staticmethod
+    def create_resumed_batches(
+        *, ingested_table: pa.Table, num_documents: int, batch_size: int, first_batch_num: int
+    ) -> list[BatchInfo]:
+        """Create the batches of ``num_documents`` resumed documents.
+
+        Their tables are empty: the rows of a resumed document join its batch at the node where it failed.
+        """
+        num_batches = (num_documents + batch_size - 1) // batch_size
+        return [
+            BatchInfo(batch_id=str(uuid.uuid4()), batch_num=first_batch_num + index, table=ingested_table.slice(0, 0))
+            for index in range(num_batches)
+        ]
+
     def prepare_batches(
         self, *, ingested_table: pa.Table, global_config: dict, common_log_arguments: dict | None = None
     ) -> tuple[list[BatchInfo], dict[str, Any]]:

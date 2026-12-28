@@ -459,6 +459,25 @@ class TestPlanning:
         assert [(e["doc_id"], e["target_node_id"]) for e in plan["b0"]] == [("d1", "chunker"), ("d1", "embed")]
         assert [e["doc_id"] for e in plan["b1"]] == ["d2"]
 
+    def test_a_node_after_another_resumed_node_of_the_document_is_superseded(self):
+        entries = [self._entry("d1", "chunker"), self._entry("d1", "embed"), self._entry("d2", "embed")]
+        plan, _ = ResumptionService.build_plan(entries=entries, op_flow=self.FLOW, batch_keys=["b0"])
+
+        kept, superseded = ResumptionService.split_superseded(plan=plan)
+
+        assert [(e["doc_id"], e["target_node_id"]) for e in kept["b0"]] == [("d1", "chunker"), ("d2", "embed")]
+        assert [(e["doc_id"], e["target_node_id"]) for e in superseded] == [("d1", "embed")]
+
+    def test_nodes_on_different_branches_are_both_kept(self):
+        plan = {
+            "b0": [
+                {"doc_id": "d1", "target_node_id": "left", "pending_node_ids": ["split"]},
+                {"doc_id": "d1", "target_node_id": "right", "pending_node_ids": ["split"]},
+            ]
+        }
+
+        assert ResumptionService.split_superseded(plan=plan) == (plan, [])
+
     def test_document_with_one_unresolvable_node_is_unresolved_entirely(self):
         entries = [self._entry("d1", "embed"), self._entry("d1", "ghost")]
 

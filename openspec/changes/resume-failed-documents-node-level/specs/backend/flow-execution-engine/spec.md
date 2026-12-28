@@ -25,6 +25,14 @@ When a flow executes incrementally, the engine SHALL resume a previously failed 
 - **WHEN** every document in a batch is deferred to a node on one branch and the branching operator has no fresh input
 - **THEN** the engine routes no fresh rows to either branch, resumes documents at the target node from its saved branch output, and skips operators on the sibling branch that have no work
 
+#### Scenario: Failure repeated by a later node on the same path
+- **WHEN** a document failed at Node $A$ and, because Node $A$ passed the failed row on, also at a later Node $B$ on the same path
+- **THEN** the document is injected only at Node $A$, Node $B$ receives the new row of Node $A$ and not its old stored input, and a new failure at Node $B$ is recorded with the current job run and batch
+
+#### Scenario: Resumed documents respect the micro-batch size
+- **WHEN** micro-batching is enabled with `micro_batch_size` 2 and 17 documents are resumed
+- **THEN** they are placed in 9 batches of at most 2 documents, separate from the batches of fresh documents, and these batches run concurrently up to `max_concurrent_batches`
+
 #### Scenario: Document without usable stored output falls back to root ingestion
 - **WHEN** a document failed in a previous run but the stored output of the predecessor node is unavailable, the failed node cannot be found in the flow, or the failed node has several inputs
 - **THEN** the document is re-ingested from the root Ingest operator and processed through the entire pipeline
