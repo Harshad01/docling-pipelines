@@ -5,9 +5,13 @@ import { routes as flowRoutes } from './controllers/flow-controller';
 import { routes as jobRunRoutes } from './controllers/job-run-controller';
 import { routes as projectsRoutes } from './controllers/projects-controller';
 import { routes as documentClassRoutes } from './controllers/document-class-controller';
+import { routes as documentLibraryRoutes } from './controllers/document-library-controller';
+import { routes as documentSetRoutes } from './controllers/document-set-controller';
+import { routes as retrievalAgentRoutes } from './controllers/retrieval-agent-controller';
 import { routes as validationRoutes } from './controllers/validation-controller';
 import { log4js, logUtil } from '../src/utils/logger';
 import { resolveBffHost } from './bind-host';
+import { createErrorHandler } from './middleware/error-handler';
 
 const logger = log4js.getLogger('bff.server');
 
@@ -36,6 +40,9 @@ flowRoutes(router);
 jobRunRoutes(router);
 projectsRoutes(router);
 documentClassRoutes(router);
+documentLibraryRoutes(router);
+documentSetRoutes(router);
+retrievalAgentRoutes(router);
 validationRoutes(router);
 app.use('/api', router);
 
@@ -45,12 +52,7 @@ app.get('/health', (_req, res) => {
 });
 
 // Error handling middleware
-app.use((err: Error & { status?: number }, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
-  logUtil.error({ logger, message: 'BFF Error', data: err.message });
-  res.status((err as { status?: number }).status || 500).json({
-    error: err.message || 'Internal server error',
-  });
-});
+app.use(createErrorHandler(logger));
 
 // Start server
 app.listen(PORT, HOST, () => {

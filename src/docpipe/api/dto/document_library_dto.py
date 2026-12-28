@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: The Docling-pipeline Contributors
+# SPDX-License-Identifier: MIT
+
 """Document Library API DTOs.
 
 Request DTOs:
@@ -12,8 +15,9 @@ Response DTOs:
 """
 
 import re
+from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 # ============================================================================
 # FIELD DEFINITIONS (moved from field_definitions.py
@@ -92,6 +96,15 @@ final_size_field = Field(
 
 tags_field: list[str] = Field(default_factory=list, title="Tags", description="Tags assigned to the document library")
 
+project_id_field = Field(
+    default=None,
+    title="Project ID",
+    description="Identifier of the project the document library belongs to. Null for a library that has no project.",
+    min_length=36,
+    max_length=36,
+    pattern=UUID_PATTERN,
+)
+
 # ============================================================================
 # EXAMPLE PAYLOADS
 # ============================================================================
@@ -103,6 +116,7 @@ document_library_prototype_example = {
     "original_size": 1073741824,
     "final_size": 1073741824,
     "tags": ["invoice", "billing"],
+    "project_id": "fc25ac1b-b603-4011-a11c-1be0f41d7b51",
 }
 
 document_library_patch_example = {
@@ -124,6 +138,7 @@ document_library_example = {
     "tags": ["invoice", "billing"],
     "created_by": "userA",
     "href": "https://cloud.ibm.com/data_quality/v3/projects/c19cde3a-5940-4c7a-ad0f-ee18f5f29c00/rules?limit=10",
+    "project_id": "fc25ac1b-b603-4011-a11c-1be0f41d7b51",
 }
 
 document_example = {"size": 1073741824, "count": 10}
@@ -204,6 +219,7 @@ class DocumentLibraryPrototype(BaseModel):
         original_size: Optional input size in bytes
         final_size: Optional processed size in bytes
         tags: Optional list of tags
+        project_id: Optional existing project to create the library in
     """
 
     library_id: str | None = Field(
@@ -220,6 +236,7 @@ class DocumentLibraryPrototype(BaseModel):
     original_size: int | None = original_size_field
     final_size: int | None = final_size_field
     tags: list[str] | None = tags_field
+    project_id: str | None = project_id_field
 
     @field_validator("name")
     @classmethod
@@ -262,6 +279,14 @@ class DocumentLibraryPatch(BaseModel):
     final_size: int | None = final_size_field
     tags: list[str] | None = tags_field
 
+    @model_validator(mode="before")
+    @classmethod
+    def reject_project_reassignment(cls, data: Any) -> Any:
+        """Refuse a body that names a project: a library keeps the project it was created in."""
+        if isinstance(data, dict) and "project_id" in data:
+            raise ValueError("Field 'project_id' cannot be changed after the library is created")
+        return data
+
     @field_validator("name")
     @classmethod
     def validate_name_pattern(cls, v: str | None) -> str | None:
@@ -302,6 +327,7 @@ class DocumentLibrary(BaseModel):
         created_by: Optional creator username
         href: Optional hyperlink reference
         document_set_ids: List of document set IDs associated with this library
+        project_id: Optional project the library belongs to
     """
 
     library_id: str | None = Field(
@@ -333,6 +359,11 @@ class DocumentLibrary(BaseModel):
         default_factory=list,
         title="Document Set IDs",
         description="List of document set IDs associated with this library",
+    )
+    project_id: str | None = Field(
+        default=None,
+        title="Project ID",
+        description="Identifier of the project the document library belongs to. Null for a library that has no project.",
     )
 
     model_config = ConfigDict(

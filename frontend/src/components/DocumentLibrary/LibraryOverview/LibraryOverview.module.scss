@@ -1,0 +1,87 @@
+@use '@carbon/react/scss/spacing' as *;
+@use '@carbon/react/scss/type' as *;
+@use '@carbon/react/scss/theme' as *;
+@use '../../DocumentAssets/section' as *;
+
+.overview {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-07;
+}
+
+.detailsSection {
+  @include asset-section;
+}
+
+.sectionHeading {
+  @include asset-heading;
+}
+
+.detailsGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: $spacing-05;
+  margin: 0;
+}
+
+.detailItem {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-01;
+}
+
+.detailTerm {
+  @include type-style('label-01');
+  color: $text-secondary;
+}
+
+.detailValue {
+  @include type-style('body-01');
+  color: $text-primary;
+  margin: 0;
+}
+
+.tagsRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: $spacing-02;
+}
+
+.setsHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: $spacing-04;
+  margin-bottom: $spacing-04;
+}
+
+.setsHeaderHeading {
+  @include type-style('heading-03');
+  color: $text-primary;
+  margin: 0;
+}
+
+.setsActions {
+  display: flex;
+  align-items: center;
+  gap: $spacing-02;
+}
+
+.setLink {
+  @include asset-link;
+}
+
+.mutedText {
+  @include asset-muted;
+}
+
+.notice {
+  @include asset-notice;
+}
+
+.emptyState {
+  align-items: flex-start;
+  text-align: left;
+  padding: $spacing-05 0;
+}

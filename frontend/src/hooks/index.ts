@@ -14,3 +14,4 @@ export type { NodeSuggestionState, UseNodeSuggestionReturn } from './useNodeSugg
 export { usePermissionReason } from './usePermissionReason';
 export type { UsePermissionReasonReturn } from './usePermissionReason';
 export { useSiblingFlowNames } from './useSiblingFlowNames';
+export { useEnsureProjectLoaded } from './useEnsureProjectLoaded';

@@ -1,0 +1,50 @@
+@use '@carbon/react/scss/spacing' as *;
+@use '@carbon/react/scss/type' as *;
+@use '@carbon/react/scss/theme' as *;
+@use '../../DocumentAssets/section' as *;
+
+.section {
+  @include asset-section;
+}
+
+.heading {
+  @include asset-heading;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: $spacing-05;
+  margin: 0;
+}
+
+.item {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-01;
+}
+
+.term {
+  @include type-style('label-01');
+  color: $text-secondary;
+}
+
+.value {
+  @include type-style('body-01');
+  color: $text-primary;
+  margin: 0;
+}
+
+.muted {
+  @include asset-muted;
+}
+
+.aclHint {
+  @include type-style('label-01');
+  color: $text-secondary;
+  margin: $spacing-02 0 0;
+}
+
+.notice {
+  @include asset-notice;
+}

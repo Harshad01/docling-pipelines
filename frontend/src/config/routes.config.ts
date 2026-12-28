@@ -55,6 +55,10 @@ export const ROUTES = {
   CANVAS: '/flows/:flow_id/canvas',
   /** `/flows/:flow_id/runs/:run_id` — Run details; `?project_id=…` carries back-nav context. */
   FLOW_RUN_DETAILS: '/flows/:flow_id/runs/:run_id',
+  /** `/document-libraries/:library_id` — Library overview & chat; optional `?project_id=…` context. */
+  DOCUMENT_LIBRARY_DETAIL: '/document-libraries/:library_id',
+  /** `/document-sets/:document_set_id` — Read-only set page; optional `?project_id=…` context. */
+  DOCUMENT_SET_DETAIL: '/document-sets/:document_set_id',
   /** `/error` — Generic error page. */
   ERROR: '/error',
   /** `/login` — Login page. */
@@ -79,6 +83,16 @@ export const generateRoute = {
   /** `/flows/${flowId}/runs/${runId}?project_id=${projectId}` */
   runDetails: (flowId: string, runId: string, projectId: string) =>
     `/flows/${flowId}/runs/${runId}?project_id=${projectId}`,
+  /** `/document-libraries/${libraryId}` with optional `?project_id=${projectId}` */
+  documentLibrary: (libraryId: string, projectId?: string | null) => {
+    const base = `/document-libraries/${encodeURIComponent(libraryId)}`;
+    return projectId ? `${base}?project_id=${encodeURIComponent(projectId)}` : base;
+  },
+  /** `/document-sets/${documentSetId}` with optional `?project_id=${projectId}` */
+  documentSet: (documentSetId: string, projectId?: string | null) => {
+    const base = `/document-sets/${encodeURIComponent(documentSetId)}`;
+    return projectId ? `${base}?project_id=${encodeURIComponent(projectId)}` : base;
+  },
 } as const;
 
 // ---------------------------------------------------------------------------
@@ -157,6 +171,24 @@ export const routeConfig: RouteConfig[] = [
         },
       },
     ],
+  },
+  {
+    path: '/document-libraries/:library_id',
+    component: () => import('@/pages/DocumentLibrary').then((m) => ({ default: m.DocumentLibrary })),
+    meta: {
+      title: 'Document Library',
+      description: 'Document library overview and retrieval chat',
+      breadcrumbLabel: (params) => params.library_id ?? 'Document Library',
+    },
+  },
+  {
+    path: '/document-sets/:document_set_id',
+    component: () => import('@/pages/DocumentSet').then((m) => ({ default: m.DocumentSet })),
+    meta: {
+      title: 'Document Set',
+      description: 'Document set provenance, outputs, and access state',
+      breadcrumbLabel: (params) => params.document_set_id ?? 'Document Set',
+    },
   },
   {
     path: '/error',

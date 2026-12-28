@@ -1,0 +1,35 @@
+@use '@carbon/react/scss/spacing' as *;
+@use '@carbon/react/scss/type' as *;
+@use '@carbon/react/scss/theme' as *;
+@use '../../DocumentAssets/section' as *;
+
+.notice {
+  @include asset-notice;
+}
+
+.candidateList {
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-03;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.candidateRow {
+  padding: $spacing-03 $spacing-04;
+  background-color: $layer-02;
+  border: 1px solid $border-subtle-01;
+}
+
+.description {
+  @include type-style('label-01');
+  color: $text-secondary;
+  margin: $spacing-01 0 0 $spacing-06;
+}
+
+.emptyText {
+  @include asset-muted;
+  @include type-style('body-01');
+  margin: $spacing-04 0;
+}

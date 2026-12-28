@@ -1,0 +1,37 @@
+@use '@carbon/react/scss/spacing' as *;
+@use '@carbon/react/scss/type' as *;
+@use '@carbon/react/scss/theme' as *;
+@use '@carbon/react/scss/utilities/focus-outline' as *;
+
+@mixin asset-section {
+  background-color: $layer-01;
+  border: 1px solid $border-subtle-01;
+  padding: $spacing-05;
+}
+
+@mixin asset-heading {
+  @include type-style('heading-03');
+  color: $text-primary;
+  margin: 0 0 $spacing-04;
+}
+
+@mixin asset-muted {
+  color: $text-secondary;
+}
+
+@mixin asset-notice {
+  margin-bottom: $spacing-04;
+}
+
+@mixin asset-link {
+  color: $link-primary;
+  text-decoration: none;
+
+  &:hover {
+    text-decoration: underline;
+  }
+
+  &:focus-visible {
+    @include focus-outline('outline');
+  }
+}

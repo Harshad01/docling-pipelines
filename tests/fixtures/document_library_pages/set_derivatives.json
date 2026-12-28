@@ -1,0 +1,58 @@
+{
+  "document_set_id": "0c7f3d1e-6a1b-4a8b-9c52-0b1f1c2d3e4f",
+  "updated_at": "2026-04-01T11:30:00Z",
+  "vector_stores": [
+    {
+      "provider": "opensearch",
+      "path": "support_v1",
+      "connection": null,
+      "add_sparse_vector": false,
+      "embedding": {
+        "embedding_type": "dense",
+        "provider": "watsonx",
+        "model_id": "ibm/slate-125m-english-rtrvr",
+        "dimension_size": 768
+      },
+      "column_mapping": {
+        "document_id": null,
+        "text": null,
+        "vector": null,
+        "sparse": null,
+        "allowed_users": null
+      },
+      "correlatable": true
+    }
+  ],
+  "graph_stores": [
+    {
+      "backend": "neo4j",
+      "connection": "neo4j-prod",
+      "namespace": "contracts",
+      "extraction": {
+        "provider": "watsonx",
+        "model_id": "ibm/granite-3-8b-instruct",
+        "sources": ["structure", "open_llm"]
+      },
+      "resolution": {
+        "strategy": "contextual",
+        "merge_above": 0.88,
+        "embedding": {"provider": "watsonx", "model_id": "ibm/slate-30m-english-rtrvr"}
+      },
+      "retrievable": true
+    },
+    {
+      "backend": "neo4j",
+      "connection": null,
+      "namespace": "contracts",
+      "extraction": null,
+      "resolution": {"strategy": "contextual", "merge_above": 0.9, "embedding": null},
+      "retrievable": false
+    }
+  ],
+  "acl_state": "unprotected",
+  "acl_protected": false,
+  "purpose": "Support knowledge base",
+  "summary": "Published support articles and runbooks.",
+  "language": "en",
+  "conflicts": [{"provider": "neo4j", "kind": "ambiguous_library_target"}]
+}

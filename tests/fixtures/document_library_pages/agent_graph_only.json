@@ -1,0 +1,59 @@
+{
+  "request_id": "0b3a5e52-7d54-4a6d-8a3e-2f6b1e8d9c01",
+  "generated_text": "The supplier agreement renews on 1 January 2027.",
+  "results": [],
+  "status": "success",
+  "execution_time": 1840,
+  "additional_info": {
+    "agent_trace": [
+      {"step": 1, "tool": "find_entities", "item_count": 1, "incomplete": false, "duration_ms": 120},
+      {"step": 2, "tool": "get_facts", "item_count": 1, "incomplete": false, "duration_ms": 95}
+    ],
+    "agent_budget": {
+      "llm_calls": 3,
+      "max_llm_calls": 8,
+      "tool_calls": 2,
+      "max_tool_calls": 12,
+      "input_tokens": 2100,
+      "output_tokens": 180,
+      "elapsed_ms": 1840,
+      "max_elapsed_ms": 60000
+    },
+    "graph_evidence": [
+      {
+        "graph_id": "g1",
+        "fact_id": "fact-17",
+        "document_id": "doc-supplier-agreement",
+        "statement": "The supplier agreement renews on 1 January 2027.",
+        "predicate": "renews_on",
+        "roles": [{"role": "subject", "entity_id": "ent-agreement"}],
+        "attributes_json": "{\"literals\":{\"date\":[\"2027-01-01\"]},\"time\":null,\"diagnostics\":{\"rejected_roles\":[],\"value_checks\":[],\"conflicting_proposals\":[]}}",
+        "anchor_kind": "entity",
+        "anchor_id": "ent-agreement",
+        "sources": ["structure"],
+        "evidence": [
+          {
+            "document_id": "doc-supplier-agreement",
+            "chunk_sequence_number": 4,
+            "quote": "renews on 1 January 2027",
+            "quote_start": 118,
+            "quote_end": 142,
+            "source_refs": ["#/texts/12"],
+            "pages": null,
+            "source_text": "This agreement renews on 1 January 2027 unless terminated.",
+            "document_name": "supplier-agreement.docx",
+            "document_location": null
+          }
+        ]
+      }
+    ],
+    "graph_coverage": {
+      "incomplete": false,
+      "reasons": [],
+      "calls": [
+        {"graph_id": "g1", "tool": "find_entities", "incomplete": false, "reasons": []},
+        {"graph_id": "g1", "tool": "get_facts", "incomplete": false, "reasons": []}
+      ]
+    }
+  }
+}

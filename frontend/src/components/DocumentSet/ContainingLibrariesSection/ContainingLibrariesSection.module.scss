@@ -1,0 +1,39 @@
+@use '@carbon/react/scss/spacing' as *;
+@use '@carbon/react/scss/type' as *;
+@use '@carbon/react/scss/theme' as *;
+@use '../../DocumentAssets/section' as *;
+
+.section {
+  @include asset-section;
+}
+
+.heading {
+  @include asset-heading;
+}
+
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: $spacing-02;
+}
+
+.item {
+  @include type-style('body-01');
+}
+
+.link {
+  @include asset-link;
+}
+
+.muted {
+  @include asset-muted;
+  @include type-style('body-01');
+  margin: 0;
+}
+
+.notice {
+  @include asset-notice;
+}

@@ -1,0 +1,31 @@
+@use '@carbon/react/scss/spacing' as *;
+@use '@carbon/react/scss/type' as *;
+@use '@carbon/react/scss/theme' as *;
+
+.notice {
+  margin-bottom: $spacing-04;
+}
+
+.paginationBar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: $spacing-03;
+  padding: $spacing-03 $spacing-04;
+  background-color: $layer-01;
+  border-top: 1px solid $border-subtle-01;
+}
+
+.pageIndicator {
+  @include type-style('body-compact-01');
+  color: $text-secondary;
+}
+
+.centeredState {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 50vh;
+  padding: $spacing-07;
+}

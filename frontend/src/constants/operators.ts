@@ -28,6 +28,9 @@ export const OperatorCategory = {
   /** Vector database storage operators */
   VECTORDB: 'vectordb',
 
+  /** Knowledge graph extraction and persistence operators */
+  GRAPH: 'graph',
+
   /** Document storage and persistence operators */
   STORAGE: 'storage',
 
@@ -52,6 +55,12 @@ export const NodeOperator = {
 
   /** Text and entity extraction using Docling */
   EXTRACT: 'extract_operator',
+
+  /** LLM-based knowledge extraction */
+  KG_EXTRACT: 'kg_extract',
+
+  /** Knowledge graph persistence */
+  GRAPH_STORE: 'graph_store',
 
   /** Text chunking for processing */
   CHUNKER: 'chunker',
@@ -144,6 +153,7 @@ export const CATEGORY_COLORS: Record<string, string> = {
   [OperatorCategory.INGEST]: yellow[50],
   [OperatorCategory.EXTRACT]: cyan[70],
   [OperatorCategory.VECTORDB]: teal[50],
+  [OperatorCategory.GRAPH]: teal[70],
   [OperatorCategory.FUNCTIONAL]: red[90],
   [OperatorCategory.QUALITY]: purple[80],
   [OperatorCategory.STORAGE]: purple[70],

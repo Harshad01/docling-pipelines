@@ -25,6 +25,14 @@ export const OPERATOR_LABELS: Record<string, OperatorLabel> = {
     description:
       'Extract text, tables, and entities from documents using Docling. Supports PDF, DOCX, PPTX, and other document formats.',
   },
+  [NodeOperator.KG_EXTRACT]: {
+    label: 'Knowledge Extraction',
+    description: 'Extract source-backed entities, facts, and aliases from document chunks with an LLM.',
+  },
+  [NodeOperator.GRAPH_STORE]: {
+    label: 'Graph Store',
+    description: 'Store document structure and verified facts in Neo4j or a local graph file.',
+  },
   [NodeOperator.CHUNKER]: {
     label: 'Chunk Text',
     description:

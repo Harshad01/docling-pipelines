@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import type React from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useIntl } from 'react-intl';
 import { useNavigate, useParams } from 'react-router-dom';
 import { go, isConflictError } from '@/utils';
@@ -6,7 +7,7 @@ import { Tag } from '@carbon/react';
 import { Add, ChevronUp, ChevronDown } from '@carbon/icons-react';
 import { NoDataEmptyState } from '@carbon/ibm-products';
 import { PageLayout } from '@/components';
-import { CreateFlowTearsheet, FlowsTable } from '@/components/ProjectDetail';
+import { CreateFlowTearsheet, DocumentLibrariesSection, FlowsTable } from '@/components/ProjectDetail';
 import { buildFlowDefinition } from '@/lib/helpers';
 import { createFlow, patchFlow, deleteFlow, getProject, getFlowsByProjectId } from '@/services/api';
 import * as projectMapper from '@/services/api/mappers/project-mapper';
@@ -328,6 +329,7 @@ export function ProjectDetail(): React.JSX.Element | null {
               }}
             />
           )}
+          <DocumentLibrariesSection projectId={project.id} />
         </div>
 
       </div>

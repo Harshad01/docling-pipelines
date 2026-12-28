@@ -132,6 +132,55 @@ Use the overflow menu (⋮) on the flow card.
 
 ---
 
+### Document libraries
+
+The **Project detail** page includes a **Document libraries** section below the flows table. It lists libraries assigned to that project with refresh and pagination controls. Select a library name to open it.
+
+| Page | URL pattern | Purpose |
+|------|-------------|---------|
+| **Document library** | `/ui/document-libraries/:library_id?project_id=:project_id` | Read-only library details, document-set membership, and single-session chat |
+| **Document set** | `/ui/document-sets/:document_set_id` (optional `?project_id=:project_id`) | Read-only provenance, outputs, descriptive data card, ACL state, and containing libraries |
+
+A project query parameter is checked against the loaded library or the document set's live producing flows:
+
+- Opening a library with a mismatched `project_id` shows a not-found state.
+- Opening a legacy library without a project shows an unassigned state.
+- Opening a document set with a `project_id` requires at least one live producing flow in that project; otherwise it shows not found in that project.
+- Opening a document set without `project_id` supports existing orphaned or pre-card sets as an unassigned view without inventing a project breadcrumb.
+
+#### Library Overview tab
+
+The **Overview** tab shows read-only library metadata (description, purpose, creator, tags) and its member document sets table with document counts and derivative availability.
+
+- **Add document sets**: opens a dialog listing eligible document sets from the library's project, excluding current members. **Add** stays disabled until at least one set is selected. Membership updates only after the backend returns `204`.
+- **Remove**: opens a confirmation dialog and removes only the membership link; the document set remains stored.
+- If a mutation fails, confirmed membership stays unchanged and an error message appears inside the dialog.
+
+#### Library Chat tab
+
+The **Chat** tab submits questions to the retrieval agent for the current library and polls until a result or terminal error returns.
+
+- **Independent questions**: each question sends only `document_library_id` and `query`. Previous turns stay visible in the current session, but they are not sent as conversation history and the agent does not maintain server-side conversation state. A compact helper note below the composer explains these limits.
+- **Composer and scrolling**: the transcript scrolls independently while the composer stays anchored at the bottom. Press **Enter** to send a question, **Shift+Enter** to insert a newline, or click the send button. **Send** is disabled for blank input, while a question is pending, or when the library has no document sets. No questions, answers, or evidence are saved in browser storage.
+- **Stopping local polling**: leaving the **Chat** tab, clicking **New session**, signing out, changing identity, changing libraries, or reloading aborts local polling, clears prior turns, and discards late responses. Stopping local polling does not cancel server-side work that is already running.
+- **Answers, citations, and sources**: completed answers render formatted Markdown (headings, lists, code, and horizontally scrollable tables) with numbered inline citations (`[doc:...]` / `[chunk:...:n]`) that open the **Sources** panel and focus the matching evidence. **Sources** separates **Vector results** and **Graph evidence**, keeping missing page numbers as **Page unavailable**. Partial responses or incomplete graph coverage display a compact **Incomplete results** warning line under the answer with plain-text reasons. Absent text with returned evidence shows **Answer text is unavailable**; a no-answer state appears only when text, vector results, and graph evidence are all empty. Raw HTML, images, and non-`http(s)` links are rendered safely without executing scripts or loading external images.
+- **Errors and retries**: failed turns show normalized messages for validation (`400`), sign-in required (`401`), access denied (`403`), unavailable or expired results (`404`), server errors (`500`), disabled service (`501`), and busy service (`503`). Retrying requires clicking **Retry** (or **Submit again** for expired `404` results); the UI never duplicates a submission automatically.
+
+#### Document set page
+
+The **Document set** page is read-only. It shows:
+
+- **Provenance**: recorded sources, producing flow and job identifiers, runs tied at the latest valid timestamp in returned order (or all runs marked **time unavailable** when no valid timestamp exists), and operators in recorded order. Links to live producer flows and runs use each producer's own live project context; deleted flows remain visible as unavailable.
+- **Outputs**: returned vector stores and graph stores with `provider` or `backend`, any returned `connection` label (omitting network parameters, credentials, writer pointers, and graph flow/node IDs), namespace or path, and recorded `retrievable` status. Generic conflict notices appear when returned without hiding rows.
+- **Data card and access state**: curator, purpose, summary, language, collection criteria (`Not provided` when null), and three-state `propagate_source_acls` (`true`, `false`, or `Unknown`).
+- **Containing libraries**: libraries containing the set, filtered to the URL `project_id` when supplied.
+
+#### Excluded features
+
+The current UI intentionally does not include document browsing, graph browsing, library creation or editing, editing document-set data-card fields or ACL flags, persistent conversation history, bubble charts, lineage visualization, version history, comments, or tag editing. For API and BFF details, see the [Document Libraries User Guide](USER_GUIDE_DOCUMENT_LIBRARIES.md).
+
+---
+
 ### Canvas
 
 The Canvas is the visual pipeline editor. It opens when you click a flow.

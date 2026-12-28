@@ -84,7 +84,8 @@ describe('VectorDBPanelBody index type wiring', () => {
   it('passes the Milvus index_type valid values, default and applicability from metadata', () => {
     const providers = {
       milvus: {
-        properties: { index_type: { valid_values: ['FLAT', 'HNSW'], default: 'HNSW' } },
+        type: 'object',
+        properties: { index_type: { type: 'string', valid_values: ['FLAT', 'HNSW'], default: 'HNSW' } },
         applicability: APPLICABILITY,
       },
     };
@@ -94,8 +95,13 @@ describe('VectorDBPanelBody index type wiring', () => {
         operators: {
           metadata: {
             vectordb: {
+              label: 'Vector DB',
+              category: 'VectorDB',
+              description: null,
+              features: {},
+              required_features: [],
               attributes: {
-                provider_config: { providers },
+              provider_config: { type: 'object', providers },
               },
             },
           },
@@ -116,7 +122,8 @@ describe('VectorDBPanelBody index type wiring', () => {
   it('reads the OpenSearch algorithm values under the algorithm key', () => {
     const providers = {
       opensearch: {
-        properties: { algorithm: { valid_values: ['hnsw', 'ivf'], default: 'hnsw' } },
+        type: 'object',
+        properties: { algorithm: { type: 'string', valid_values: ['hnsw', 'ivf'], default: 'hnsw' } },
         applicability: { engine_algorithms: { faiss: ['hnsw', 'ivf'] } },
       },
     };
@@ -126,8 +133,13 @@ describe('VectorDBPanelBody index type wiring', () => {
         operators: {
           metadata: {
             vectordb: {
+              label: 'Vector DB',
+              category: 'VectorDB',
+              description: null,
+              features: {},
+              required_features: [],
               attributes: {
-                provider_config: { providers },
+              provider_config: { type: 'object', providers },
               },
             },
           },

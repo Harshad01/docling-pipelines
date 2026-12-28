@@ -29,6 +29,7 @@ export { LanguageDetectPanelBody } from './LanguageDetect';
 export { MergingPanelBody } from './Merging';
 export { MlEnrichmentPanelBody } from './MlEnrichment';
 export { NoopPanelBody } from './Noop';
+export { OperatorSettingsPanelBody } from './OperatorSettings/OperatorSettings';
 export { PiiAndHapPanelBody } from './PiiAndHap';
 export { ReadabilityPanelBody } from './Readability';
 export { RedactionPanelBody } from './Redaction';

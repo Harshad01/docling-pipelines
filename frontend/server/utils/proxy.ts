@@ -52,6 +52,11 @@ interface ProxyErrorOptions {
   logger: ReturnType<typeof log4js.getLogger>;
   /** Message sent to the client (and logged) when the backend gave no response body. */
   fallbackMessage: string;
+  /** Redacts upstream bodies, raw error messages, and config from logs using these safe identifiers. */
+  redactAs?: {
+    method: string;
+    route: string;
+  };
 }
 
 const encodePathSegment = (segment: string): string => {
@@ -147,9 +152,18 @@ export const handleProxyError = async ({
   err,
   logger: controllerLogger,
   fallbackMessage,
+  redactAs,
 }: ProxyErrorOptions): Promise<void> => {
   if (err instanceof InvalidPathSegmentError) {
-    logUtil.warn({ logger: controllerLogger, message: fallbackMessage, data: err.message });
+    if (redactAs) {
+      logUtil.warn({
+        logger: controllerLogger,
+        message: 'Invalid request path',
+        data: { method: redactAs.method.toUpperCase(), route: redactAs.route, status: 400 },
+      });
+    } else {
+      logUtil.warn({ logger: controllerLogger, message: fallbackMessage, data: err.message });
+    }
     res.status(400).json({ error: 'Invalid request path' });
     return;
   }
@@ -161,13 +175,21 @@ export const handleProxyError = async ({
     upstreamText = await readStreamedBody(upstreamData);
     upstreamData = parseJson(upstreamText);
   }
-  const errorMessage = err instanceof Error ? err.message : String(err);
 
-  logUtil.error({
-    logger: controllerLogger,
-    message: fallbackMessage,
-    data: { error: errorMessage, status: upstreamStatus, upstream: upstreamData ?? upstreamText },
-  });
+  if (redactAs) {
+    logUtil.error({
+      logger: controllerLogger,
+      message: fallbackMessage,
+      data: { method: redactAs.method.toUpperCase(), route: redactAs.route, status: upstreamStatus },
+    });
+  } else {
+    const errorMessage = err instanceof Error ? err.message : String(err);
+    logUtil.error({
+      logger: controllerLogger,
+      message: fallbackMessage,
+      data: { error: errorMessage, status: upstreamStatus, upstream: upstreamData ?? upstreamText },
+    });
+  }
 
   res.status(upstreamStatus ?? 500).json(upstreamData ?? { error: fallbackMessage });
 };

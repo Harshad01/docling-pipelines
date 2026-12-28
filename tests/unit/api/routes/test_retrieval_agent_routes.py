@@ -23,6 +23,7 @@ from fastapi.testclient import TestClient
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 import docpipe.api.main as api_main
+from docpipe.api.auth.config import DEFAULT_COOKIE_NAME
 from docpipe.api.auth.dependencies import LOCAL_PRINCIPAL_USERNAME, get_current_user
 from docpipe.api.auth.jwt_handler import JWTConfig, create_access_token
 from docpipe.api.auth.models import User
@@ -681,6 +682,66 @@ class TestAuthentication:
         assert run.requests[0].owner == "alice"
         assert poll_until_finished(client=client, query_id=query_id, headers=alice).status_code == 200
         assert client.get(f"{POLL}/{query_id}", headers=bob).status_code == 404
+
+    @staticmethod
+    def sign_in_with_cookie(*, client: TestClient, username: str) -> None:
+        """Make the client hold only the session cookie of ``username``, as a browser tab would."""
+        token = create_access_token({"username": username, "roles": ["viewer"]}, JWTConfig(jwt_secret_key=JWT_SECRET))
+        client.cookies.clear()
+        client.cookies.set(DEFAULT_COOKIE_NAME, token)
+
+    def test_a_cookie_submit_without_the_csrf_header_is_403_and_starts_nothing(
+        self, make_client, run, auth_enabled, jwt_secret
+    ):
+        client = make_client(run=run)
+        self.sign_in_with_cookie(client=client, username="alice")
+
+        response = client.post(SUBMIT, json=body_of())
+
+        assert response.status_code == 403
+        assert response.json()["errors"][0]["code"] == "forbidden"
+        assert run.requests == []
+
+    def test_a_cookie_session_submits_with_the_csrf_header_and_polls_without_it(
+        self, make_client, run, auth_enabled, jwt_secret
+    ):
+        client = make_client(run=run)
+        self.sign_in_with_cookie(client=client, username="alice")
+
+        submit = client.post(SUBMIT, json=body_of(), headers={"X-Requested-With": "XMLHttpRequest"})
+        poll = poll_until_finished(client=client, query_id=submit.json()["query_id"])
+
+        assert submit.status_code == 202
+        assert poll.status_code == 200
+        assert [request.owner for request in run.requests] == ["alice"]
+
+    def test_a_cookie_session_cannot_poll_the_job_of_another_session(self, make_client, run, auth_enabled, jwt_secret):
+        client = make_client(run=run)
+        self.sign_in_with_cookie(client=client, username="alice")
+        query_id = client.post(SUBMIT, json=body_of(), headers={"X-Requested-With": "XMLHttpRequest"}).json()[
+            "query_id"
+        ]
+        poll_until_finished(client=client, query_id=query_id)
+
+        self.sign_in_with_cookie(client=client, username="bob")
+        foreign = client.get(f"{POLL}/{query_id}")
+        self.sign_in_with_cookie(client=client, username="alice")
+        own = client.get(f"{POLL}/{query_id}")
+
+        assert_error(response=foreign, status_code=404, code="not_found", message=GENERIC_NOT_FOUND)
+        assert own.status_code == 200
+
+    def test_a_bearer_token_wins_over_the_session_cookie_of_another_user(
+        self, make_client, run, auth_enabled, jwt_secret
+    ):
+        client = make_client(run=run)
+        self.sign_in_with_cookie(client=client, username="bob")
+
+        response = client.post(SUBMIT, json=body_of(), headers=self.bearer(username="alice"))
+        run.wait_for_requests(count=1)
+
+        assert response.status_code == 202
+        assert run.requests[0].owner == "alice"
 
     def test_the_reserved_local_principal_is_the_owner_when_authentication_is_disabled(self, make_client, run):
         client = make_client(run=run)
